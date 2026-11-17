@@ -89,7 +89,7 @@ export class MediaService {
     uploadedById: string | null,
   ): Promise<StoredAsset> {
     const validation = validateImageUpload(file);
-    if (!validation.ok) {
+    if ('reason' in validation) {
       throw new BadImageError(validation.reason);
     }
     const image: SniffedImage = validation.image;
