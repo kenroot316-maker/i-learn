@@ -99,7 +99,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
     {
       items: [
         { label: 'Overview', href: '/admin', icon: 'grid' },
-        { label: 'Campuses', href: '/admin/campuses', icon: 'mapPin' },
+        { label: 'Campuses & features', href: '/admin/campuses', icon: 'mapPin' },
         { label: 'Users', href: '/admin/users', icon: 'users' },
         {
           label: 'Network',
@@ -125,6 +125,15 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         },
         { label: 'Faculty & Staff', href: '/admin/staff', icon: 'idCard' },
         { label: 'Audit Log', href: '/admin/audit', icon: 'shield' },
+      ],
+    },
+    {
+      heading: 'Operations',
+      items: [
+        { label: 'Academic administration', href: '/registrar', icon: 'bookOpen', roles: ['SUPER_ADMIN'] },
+        { label: 'Classes & gradebook', href: '/faculty', icon: 'chartBar', roles: ['SUPER_ADMIN'] },
+        { label: 'Finance office', href: '/finance', icon: 'wallet', roles: ['SUPER_ADMIN'] },
+        { label: 'Faith Formation', href: '/faith', icon: 'sparkle', roles: ['SUPER_ADMIN'], faithOnly: true },
       ],
     },
     {
@@ -175,12 +184,16 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       heading: 'Campus life',
       items: [{ label: 'Elections', href: '/vote', icon: 'ballot', feature: 'elections' }],
     },
+    {
+      heading: 'Network',
+      items: [{ label: 'Network control center', href: '/admin', icon: 'shield', roles: ['SUPER_ADMIN'] }],
+    },
   ],
   faculty: [
     {
       items: [
         { label: 'Overview', href: '/faculty', icon: 'grid' },
-        { label: 'My classes', href: '/faculty/classes', icon: 'bookOpen' },
+        { label: 'Classes', href: '/faculty/classes', icon: 'bookOpen' },
         { label: 'Attendance', href: '/faculty/attendance', icon: 'checkCircle' },
         {
           label: 'Scan station',
@@ -189,7 +202,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
           feature: 'attendance.idScan',
         },
         { label: 'Class record', href: '/faculty/gradebook', icon: 'chartBar' },
-        { label: 'Tasks', href: '/faculty/tasks', icon: 'clipboardCheck', feature: 'tasks' },
+        { label: 'Tasks', href: '/faculty/tasks', icon: 'clipboardCheck', feature: 'tasks', roles: ['FACULTY'] },
         { label: 'Students', href: '/faculty/students', icon: 'users' },
       ],
     },
@@ -200,6 +213,10 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
     {
       heading: 'Communication',
       items: [{ label: 'Announcements', href: '/faculty/announcements', icon: 'megaphone' }],
+    },
+    {
+      heading: 'Network',
+      items: [{ label: 'Network control center', href: '/admin', icon: 'shield', roles: ['SUPER_ADMIN'] }],
     },
   ],
 
@@ -267,6 +284,10 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       heading: 'Campus life',
       items: [{ label: 'Elections', href: '/vote', icon: 'ballot', feature: 'elections' }],
     },
+    {
+      heading: 'Network',
+      items: [{ label: 'Network control center', href: '/admin', icon: 'shield', roles: ['SUPER_ADMIN'] }],
+    },
   ],
   faith: [
     {
@@ -281,6 +302,10 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
     {
       heading: 'Campus life',
       items: [{ label: 'Elections', href: '/vote', icon: 'ballot', feature: 'elections' }],
+    },
+    {
+      heading: 'Network',
+      items: [{ label: 'Network control center', href: '/admin', icon: 'shield', roles: ['SUPER_ADMIN'] }],
     },
   ],
 
