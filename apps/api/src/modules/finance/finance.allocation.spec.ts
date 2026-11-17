@@ -1,0 +1,226 @@
+import { PaymentStatus } from '@prisma/client';
+import {
+  computeFifoAllocations,
+  CoverageRow,
+  effectiveCoverageByItem,
+} from './finance.allocations';
+
+/**
+ * The allocation engine is pure on purpose — these specs pin the FIFO split
+ * (exact, partial, overpay) and the status-based coverage recompute (a voided
+ * or refunded receipt stops covering its fee lines without any row surgery),
+ * without touching Prisma. The DB helpers in finance.allocations.ts are thin
+ * adapters over these two functions: what the specs prove is what production
+ * runs (same discipline as finance.rules.spec.ts).
+ */
+
+/** Fixture: three fee lines in allocation (creation) order. */
+const ITEMS = [
+  { id: 'item_tuition', amount: 3000 },
+  { id: 'item_misc', amount: 2000 },
+  { id: 'item_lab', amount: 2000 },
+];
+
+const NO_COVERAGE = new Map<string, number>();
+
+describe('computeFifoAllocations — the FIFO split', () => {
+  it('splits a payment across fee lines in order, oldest first', () => {
+    // The canonical ₱5,000 receipt: tuition fills to the cap, the rest rolls
+    // into the next line.
+    const { allocations, unallocated } = computeFifoAllocations(
+      [{ id: 'tuition', amount: 3000 }, { id: 'misc', amount: 2000 }],
+      NO_COVERAGE,
+      5000,
+    );
+    expect(allocations).toEqual([
+      { assessmentItemId: 'tuition', amount: 3000 },
+      { assessmentItemId: 'misc', amount: 2000 },
+    ]);
+    expect(unallocated).toBe(0);
+  });
+
+  it('partially covers the first item before moving on', () => {
+    const { allocations, unallocated } = computeFifoAllocations(ITEMS, NO_COVERAGE, 1200);
+    expect(allocations).toEqual([{ assessmentItemId: 'item_tuition', amount: 1200 }]);
+    expect(unallocated).toBe(0);
+  });
+
+  it('resumes at the first uncovered line on the next payment', () => {
+    // First payment covered 1200 of tuition; the next fills tuition, then misc.
+    const covered = new Map([['item_tuition', 1200]]);
+    const { allocations, unallocated } = computeFifoAllocations(ITEMS, covered, 4500);
+    expect(allocations).toEqual([
+      { assessmentItemId: 'item_tuition', amount: 1800 },
+      { assessmentItemId: 'item_misc', amount: 2000 },
+      { assessmentItemId: 'item_lab', amount: 700 },
+    ]);
+    expect(unallocated).toBe(0);
+  });
+
+  it('keeps an overpayment remainder unallocated as credit/advance', () => {
+    const { allocations, unallocated } = computeFifoAllocations(
+      [{ id: 'tuition', amount: 3000 }, { id: 'misc', amount: 2000 }],
+      NO_COVERAGE,
+      6000,
+    );
+    expect(allocations).toEqual([
+      { assessmentItemId: 'tuition', amount: 3000 },
+      { assessmentItemId: 'misc', amount: 2000 },
+    ]);
+    expect(unallocated).toBe(1000);
+  });
+
+  it('never allocates more than the payment amount', () => {
+    const total = ITEMS.reduce((s, i) => s + i.amount, 0);
+    const { allocations, unallocated } = computeFifoAllocations(ITEMS, NO_COVERAGE, total);
+    expect(allocations.reduce((s, a) => s + a.amount, 0)).toBe(total);
+    expect(unallocated).toBe(0);
+  });
+
+  it('skips items already fully covered by prior CONFIRMED payments', () => {
+    const covered = new Map([
+      ['item_tuition', 3000],
+      ['item_misc', 2000],
+    ]);
+    const { allocations, unallocated } = computeFifoAllocations(ITEMS, covered, 2500);
+    expect(allocations).toEqual([{ assessmentItemId: 'item_lab', amount: 2000 }]);
+    expect(unallocated).toBe(500);
+  });
+
+  it('allocates nothing when every line is already covered', () => {
+    const covered = new Map(ITEMS.map((i) => [i.id, i.amount] as const));
+    const { allocations, unallocated } = computeFifoAllocations(ITEMS, covered, 1000);
+    expect(allocations).toEqual([]);
+    expect(unallocated).toBe(1000);
+  });
+
+  it('allocates nothing for a zero-amount payment', () => {
+    const { allocations, unallocated } = computeFifoAllocations(ITEMS, NO_COVERAGE, 0);
+    expect(allocations).toEqual([]);
+    expect(unallocated).toBe(0);
+  });
+
+  it('allocates nothing with no fee lines (credit stays whole)', () => {
+    const { allocations, unallocated } = computeFifoAllocations([], NO_COVERAGE, 800);
+    expect(allocations).toEqual([]);
+    expect(unallocated).toBe(800);
+  });
+
+  it('rounds to centavos — float noise never leaks into a split', () => {
+    const { allocations, unallocated } = computeFifoAllocations(
+      [{ id: 'a', amount: 1000.1 }, { id: 'b', amount: 500.25 }],
+      NO_COVERAGE,
+      1500.35,
+    );
+    expect(allocations).toEqual([
+      { assessmentItemId: 'a', amount: 1000.1 },
+      { assessmentItemId: 'b', amount: 500.25 },
+    ]);
+    expect(unallocated).toBe(0);
+  });
+
+  it('a covered amount larger than the line never drives the room negative', () => {
+    // Defensive: over-covered data (should not exist) must not produce a
+    // negative allocation on the next run.
+    const covered = new Map([['item_tuition', 3200]]);
+    const { allocations } = computeFifoAllocations(ITEMS, covered, 5000);
+    expect(allocations.find((a) => a.assessmentItemId === 'item_tuition')).toBeUndefined();
+    expect(allocations[0].assessmentItemId).toBe('item_misc');
+  });
+});
+
+describe('effectiveCoverageByItem — what still counts after void/refund', () => {
+  const rows = (overrides: Partial<CoverageRow>[]): CoverageRow[] =>
+    overrides.map((o, i) => ({
+      assessmentItemId: `item_${i}`,
+      amount: 100,
+      paymentStatus: PaymentStatus.CONFIRMED,
+      ...o,
+    }));
+
+  it('sums CONFIRMED allocations per item', () => {
+    const covered = effectiveCoverageByItem([
+      { assessmentItemId: 'tuition', amount: 3000, paymentStatus: PaymentStatus.CONFIRMED },
+      { assessmentItemId: 'tuition', amount: 500, paymentStatus: PaymentStatus.CONFIRMED },
+      { assessmentItemId: 'misc', amount: 750, paymentStatus: PaymentStatus.CONFIRMED },
+    ]);
+    expect(covered.get('tuition')).toBe(3500);
+    expect(covered.get('misc')).toBe(750);
+  });
+
+  it('excludes VOIDED payments — a voided OR re-opens the lines it covered', () => {
+    // OR-2026-0005 covered tuition 3000, then was voided. The rows stay (audit
+    // trail) but coverage drops to zero: the statement recomputes by status.
+    const covered = effectiveCoverageByItem([
+      { assessmentItemId: 'tuition', amount: 3000, paymentStatus: PaymentStatus.VOIDED },
+      { assessmentItemId: 'misc', amount: 1000, paymentStatus: PaymentStatus.CONFIRMED },
+    ]);
+    expect(covered.has('tuition')).toBe(false);
+    expect(covered.get('misc')).toBe(1000);
+  });
+
+  it('excludes REFUNDED payments — handed-back money stops covering', () => {
+    // Seed case: OR-2026-0004 (Maria, ₱5,000) is REFUNDED — if it had carried
+    // allocations they must not count.
+    const covered = effectiveCoverageByItem([
+      { assessmentItemId: 'tuition', amount: 5000, paymentStatus: PaymentStatus.REFUNDED },
+    ]);
+    expect(covered.size).toBe(0);
+  });
+
+  it('excludes PENDING payments — not money yet', () => {
+    const covered = effectiveCoverageByItem(
+      rows([{ assessmentItemId: 'tuition', paymentStatus: PaymentStatus.PENDING }]),
+    );
+    expect(covered.size).toBe(0);
+  });
+
+  it('a later void frees exactly one payment’s share, not everyone’s', () => {
+    // Two receipts covered tuition; voiding one leaves the other's share.
+    const covered = effectiveCoverageByItem([
+      { assessmentItemId: 'tuition', amount: 2000, paymentStatus: PaymentStatus.CONFIRMED },
+      { assessmentItemId: 'tuition', amount: 1000, paymentStatus: PaymentStatus.VOIDED },
+    ]);
+    expect(covered.get('tuition')).toBe(2000);
+  });
+});
+
+describe('void → reissue lifecycle (composed, the H5 path)', () => {
+  it('a voided payment’s line re-opens and the replacement allocates fresh', () => {
+    // 1. OR-0007 (₱5,000) allocates tuition 3000 + misc 2000.
+    const first = computeFifoAllocations(
+      ITEMS.slice(0, 2),
+      NO_COVERAGE,
+      5000,
+    );
+    expect(first.allocations).toHaveLength(2);
+
+    // 2. The OR is voided — rows kept, coverage now ignores them.
+    const coveredAfterVoid = effectiveCoverageByItem([
+      ...first.allocations.map((a) => ({
+        assessmentItemId: a.assessmentItemId,
+        amount: a.amount,
+        paymentStatus: PaymentStatus.VOIDED,
+      })),
+    ]);
+
+    // 3. The replacement receipt (₱5,000) re-allocates the SAME lines fresh.
+    const reissue = computeFifoAllocations(ITEMS.slice(0, 2), coveredAfterVoid, 5000);
+    expect(reissue.allocations).toEqual([
+      { assessmentItemId: 'item_tuition', amount: 3000 },
+      { assessmentItemId: 'item_misc', amount: 2000 },
+    ]);
+    expect(reissue.unallocated).toBe(0);
+  });
+
+  it('a refund frees its share for the next payment without row deletion', () => {
+    // OR-0008 covered tuition 3000 then was refunded; OR-0009 (₱1,500) lands.
+    const covered = effectiveCoverageByItem([
+      { assessmentItemId: 'item_tuition', amount: 3000, paymentStatus: PaymentStatus.REFUNDED },
+    ]);
+    const next = computeFifoAllocations(ITEMS, covered, 1500);
+    expect(next.allocations).toEqual([
+      { assessmentItemId: 'item_tuition', amount: 1500 },
+    ]);
+  });
+});

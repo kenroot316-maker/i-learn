@@ -1,0 +1,565 @@
+<title>AASS Build Audit</title>
+<style>
+  /* Lucerne — the AASS design system, applied. Light-only by design (§1). */
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #f5f5f7;
+    --ink: #1d1d1f;
+    --ink-2: #6e6e73;
+    --ink-3: #86868b;
+    --hairline: rgba(0, 0, 0, 0.08);
+    --accent: #0071e3;
+    --success: #1a7f37;
+    --warning: #b25000;
+    --danger: #e30000;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
+      Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    padding-inline: 20px;
+  }
+
+  .page {
+    max-width: 1100px;
+    margin-inline: auto;
+    padding-block: 40px 96px;
+  }
+
+  /* ------------------------------- masthead ------------------------------- */
+
+  .eyebrow {
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  h1 {
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    margin: 8px 0 0;
+    text-wrap: balance;
+  }
+
+  .lede {
+    font-size: 17px;
+    color: var(--ink-2);
+    margin: 10px 0 0;
+    max-width: 62ch;
+    text-wrap: pretty;
+  }
+
+  .stamp {
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px solid var(--hairline);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+
+  /* --------------------------------- layout -------------------------------- */
+
+  section { margin-top: 48px; }
+
+  h2 {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 0 0 4px;
+  }
+
+  .sub {
+    font-size: 13px;
+    color: var(--ink-2);
+    margin: 0 0 20px;
+    max-width: 66ch;
+  }
+
+  p { margin: 0 0 14px; max-width: 68ch; text-wrap: pretty; }
+  p:last-child { margin-bottom: 0; }
+
+  /* --------------------------------- figures ------------------------------- */
+
+  .figures {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 16px;
+  }
+
+  .fig {
+    border: 1px solid var(--hairline);
+    border-radius: 16px;
+    padding: 18px 20px;
+  }
+
+  .fig .n {
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+
+  .fig .k {
+    font-size: 13px;
+    color: var(--ink-2);
+    margin-top: 6px;
+  }
+
+  .fig .h {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 8px;
+  }
+
+  /* --------------------------------- tables -------------------------------- */
+
+  .scroller {
+    overflow-x: auto;
+    border: 1px solid var(--hairline);
+    border-radius: 16px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    min-width: 520px;
+  }
+
+  thead th {
+    text-align: left;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--hairline);
+    white-space: nowrap;
+  }
+
+  tbody td {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--hairline);
+    vertical-align: top;
+  }
+
+  tbody tr:last-child td { border-bottom: 0; }
+
+  td.name { font-weight: 500; }
+  td.dim { color: var(--ink-2); }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    background: var(--surface);
+    border-radius: 5px;
+    padding: 1px 5px;
+    white-space: nowrap;
+  }
+
+  /* --------------------------------- badges -------------------------------- */
+
+  .pill {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .p-done { background: rgba(26, 127, 55, 0.1); color: var(--success); }
+  .p-miss { background: rgba(227, 0, 0, 0.1); color: var(--danger); }
+  .p-work { background: rgba(178, 80, 0, 0.1); color: var(--warning); }
+  .p-info { background: rgba(0, 113, 227, 0.1); color: var(--accent); }
+  .p-gray { background: var(--surface); color: var(--ink-2); }
+
+  /* ---------------------------------- cards -------------------------------- */
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+  }
+
+  .card {
+    border: 1px solid var(--hairline);
+    border-radius: 16px;
+    padding: 18px 20px;
+  }
+
+  .card h3 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0 0 8px;
+  }
+
+  .card p { font-size: 13.5px; color: var(--ink-2); margin: 0; max-width: none; }
+  .card.flag { border-color: rgba(178, 80, 0, 0.35); }
+  .card.flag h3 { color: var(--warning); }
+  .card.stop { border-color: rgba(227, 0, 0, 0.3); }
+  .card.stop h3 { color: var(--danger); }
+
+  ul { margin: 0; padding-left: 20px; max-width: 68ch; }
+  li { margin-bottom: 8px; }
+  li:last-child { margin-bottom: 0; }
+
+  footer {
+    margin-top: 56px;
+    padding-top: 20px;
+    border-top: 1px solid var(--hairline);
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+
+  @media (max-width: 640px) {
+    .page { padding-block: 28px 64px; }
+    h1 { font-size: 24px; }
+    .lede { font-size: 15px; }
+    .fig .n { font-size: 26px; }
+  }
+</style>
+
+<div class="page">
+  <header>
+    <p class="eyebrow">AASS · Automated Advance School System</p>
+    <h1>Build audit and verified state</h1>
+    <p class="lede">
+      A file-by-file check of the AASS platform against what its own project memory
+      claimed. The foundation is sound and unusually well specified. The product
+      surface is what is missing.
+    </p>
+    <div class="stamp">
+      <span><strong>Audited</strong> October 13, 2026</span>
+      <span><strong>Method</strong> file inventory + source review</span>
+      <span><strong>Baseline commit</strong> <code>d2ca52c</code></span>
+    </div>
+  </header>
+
+  <section>
+    <h2>At a glance</h2>
+    <p class="sub">Figures are as they stood at audit time, while three build agents were mid-flight.</p>
+    <div class="figures">
+      <div class="fig">
+        <div class="n">0</div>
+        <div class="k">portal routes built</div>
+        <div class="h">of 39 across 7 role portals</div>
+      </div>
+      <div class="fig">
+        <div class="n">4</div>
+        <div class="k">API modules missing</div>
+        <div class="h">academic, enrollment, attendance, grading</div>
+      </div>
+      <div class="fig">
+        <div class="n">3</div>
+        <div class="k">API layers complete</div>
+        <div class="h">foundation, admin, community</div>
+      </div>
+      <div class="fig">
+        <div class="n">117</div>
+        <div class="k">files under version control</div>
+        <div class="h">no repository existed before this audit</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What the system is</h2>
+    <p class="sub">One engine, many kinds of school.</p>
+    <p>
+      AASS is a multi-tenant SaaS for Philippine school networks: junior high, senior
+      high and college running on a single level-type-driven engine, serving Catholic
+      and non-Catholic campuses from one configurable platform. The denominational
+      split is a first-class feature — module <strong>M11 Faith Formation</strong> —
+      rather than a fork of the codebase.
+    </p>
+    <p>
+      The stack is a NestJS and Prisma API over PostgreSQL, a Next.js web client, and a
+      shared contract package that holds the canonical vocabulary. Tenant isolation is
+      enforced in the database itself through row-level security, not in query filters.
+    </p>
+  </section>
+
+  <section>
+    <h2>Verified state</h2>
+    <p class="sub">
+      Every row was checked against the files on disk. The project's own memory
+      summaries proved accurate, though they understated the size of the gap.
+    </p>
+    <div class="scroller">
+      <table>
+        <thead>
+          <tr>
+            <th>Area</th>
+            <th>Layer</th>
+            <th>State</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="name">Schema, RLS policies, seed data</td>
+            <td class="dim">Foundation</td>
+            <td><span class="pill p-done">Complete</span></td>
+          </tr>
+          <tr>
+            <td class="name">Auth, tenancy, students, health, tenant context</td>
+            <td class="dim">API</td>
+            <td><span class="pill p-done">Complete</span></td>
+          </tr>
+          <tr>
+            <td class="name">Users, announcements, audit, campus detail and patch</td>
+            <td class="dim">API · admin</td>
+            <td><span class="pill p-done">Complete</span></td>
+          </tr>
+          <tr>
+            <td class="name">Portal payloads, finance, faith gate</td>
+            <td class="dim">API · community</td>
+            <td><span class="pill p-done">Complete</span></td>
+          </tr>
+          <tr>
+            <td class="name">Academic, enrollment, attendance, grading</td>
+            <td class="dim">API · academic</td>
+            <td><span class="pill p-miss">Absent</span></td>
+          </tr>
+          <tr>
+            <td class="name">Design system, UI primitives, 60 icons, shell, session routing</td>
+            <td class="dim">Web</td>
+            <td><span class="pill p-done">Complete</span></td>
+          </tr>
+          <tr>
+            <td class="name">Admin console — 6 routes</td>
+            <td class="dim">Web</td>
+            <td><span class="pill p-work">In progress</span></td>
+          </tr>
+          <tr>
+            <td class="name">Registrar and faculty — 12 routes</td>
+            <td class="dim">Web</td>
+            <td><span class="pill p-work">In progress</span></td>
+          </tr>
+          <tr>
+            <td class="name">Student, parent, finance, faith — 21 routes</td>
+            <td class="dim">Web</td>
+            <td><span class="pill p-work">In progress</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-top:14px; font-size:13.5px; color: var(--ink-2);">
+      <code>apps/api/src/portals/academic-portal.module.ts</code> still declared
+      <code>imports: []</code> — the academic API had never been started. Before this
+      audit the web app held three pages in total: the landing page, sign-in, and a
+      role-resolver dashboard.
+    </p>
+  </section>
+
+  <section>
+    <h2>How it actually connects</h2>
+    <p class="sub">
+      The seams between the pieces, and the two traps I found in them. These are the
+      places a parallel build breaks.
+    </p>
+    <div class="cards">
+      <div class="card">
+        <h3>Tenancy is enforced in the database</h3>
+        <p>
+          Tenant-scoped access passes through a helper that pins a PostgreSQL session
+          variable; row-level security policies bind to it. A buggy controller cannot
+          leak another campus's rows. This is the strongest part of the architecture.
+        </p>
+      </div>
+      <div class="card">
+        <h3>One client handles auth</h3>
+        <p>
+          The fetch helper attaches the bearer token and the tenant header, and
+          redirects on expiry. Pages should never re-implement it — every route that
+          does is a place the tenant header can go missing.
+        </p>
+      </div>
+      <div class="card flag">
+        <h3>Trap: silently stripped fields</h3>
+        <p>
+          The API runs validation with <code>whitelist: true</code>. Any request field
+          not declared with a validator on its DTO is dropped without an error — the
+          call returns 200 with the value missing. This is the likeliest source of
+          quiet data loss in the academic modules. Relayed to the agent building them.
+        </p>
+      </div>
+      <div class="card flag">
+        <h3>Trap: an undocumented role gate</h3>
+        <p>
+          The session module already exported a role gate that redirects wrong-role
+          users to their own portal. Neither the briefs nor the project memory
+          mentioned it, so agents were about to hand-roll their own. Relayed to all
+          three mid-build.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Caveat: five tables without RLS</h3>
+        <p>
+          Users, persons, organizations, campuses and guardian links carry no
+          row-level policies, so they must be scoped in application code. This is the
+          one place isolation is not guaranteed by the database.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Clean module partition</h3>
+        <p>
+          Each portal owns its own module registry. Three agents wire their feature
+          modules into separate files, so concurrent writers cannot collide on shared
+          wiring.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>The design system is the strongest asset</h2>
+    <p class="sub">
+      “Lucerne” is a binding contract, not a suggestion — and it is precisely the
+      white-and-black, high-density direction the product needs.
+    </p>
+    <p>
+      Pure white surfaces with near-black ink, hairline borders, depth from soft
+      shadows rather than colour fills. One accent blue, reserved for links, focus
+      and live states. Buttons are black, white-with-border, or plain ghost.
+    </p>
+    <p>
+      Its written rules are unusually rigorous. Information density over decoration.
+      One decorative element per page, maximum. An 8-point grid with identical chrome
+      across adjacent pages. Sentence case everywhere. Real domain content — Filipino
+      names, peso amounts, DepEd mark components, CHED programme codes — never
+      placeholder text. And an explicit review question for every screen: could a
+      screenshot of this sit beside a Stripe dashboard without embarrassment?
+    </p>
+    <p>
+      That last rule is the answer to the “does not look AI-generated” requirement,
+      and it is already codified. The risk is not the standard. The risk is whether
+      39 pages get built to it.
+    </p>
+  </section>
+
+  <section>
+    <h2>The parallel build</h2>
+    <p class="sub">Three agents, following a protocol the project had already written for itself.</p>
+    <div class="scroller">
+      <table>
+        <thead>
+          <tr>
+            <th>Agent</th>
+            <th>Scope</th>
+            <th>State</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="name">AGENT‑ADMIN</td>
+            <td class="dim">6 admin console pages · API already done</td>
+            <td><span class="pill p-info">Running</span></td>
+          </tr>
+          <tr>
+            <td class="name">AGENT‑ACADEMIC</td>
+            <td class="dim">4 API modules + 12 registrar and faculty pages · critical path</td>
+            <td><span class="pill p-info">Running</span></td>
+          </tr>
+          <tr>
+            <td class="name">AGENT‑COMMUNITY</td>
+            <td class="dim">21 student, parent, finance and faith pages · API already done</td>
+            <td><span class="pill p-info">Running</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-top:14px;">
+      They share a written memory and a file-based message board, keep separate logs,
+      and can be reached mid-task. Two findings from this audit were pushed to them
+      while they worked — the validation trap and the role gate above.
+    </p>
+  </section>
+
+  <section>
+    <h2>What I could not verify</h2>
+    <p class="sub">Stated plainly, because it bounds everything above.</p>
+    <p>
+      Every claim here comes from reading source and listing files. A tooling outage
+      refused all shell access during the audit, so I ran no type check, no build, no
+      test, and did not start either application. The claims of a clean build in the
+      project README belong to an earlier session, on a machine state I cannot
+      confirm. Integration verification is the step that turns this from a
+      well-specified system into a working one — and it is still ahead.
+    </p>
+  </section>
+
+  <section>
+    <h2>Two risks that are not about the code</h2>
+    <div class="cards">
+      <div class="card stop">
+        <h3>The build host is compromised</h3>
+        <p>
+          A remote-access trojan with SYSTEM-level access was found on this machine on
+          the same day as this audit and has not been removed — roughly two weeks of
+          remote access before it was discovered. The system under construction would
+          hold minors' records, national student identifiers and payment data. Code
+          and credentials produced on this host should not be treated as safe to
+          release.
+        </p>
+      </div>
+      <div class="card flag">
+        <h3>There was no version control</h3>
+        <p>
+          With three concurrent writers and no way to diff or revert, a single bad
+          write was unrecoverable. That is now addressed: the baseline is committed,
+          and a large local installer was excluded so it cannot enter history
+          permanently.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What happens next</h2>
+    <p class="sub">The order matters, and the first step is not the obvious one.</p>
+    <ul>
+      <li>
+        <strong>Move the build off this host, or clean it first.</strong> Everything
+        below is worth less than the data this system will hold.
+      </li>
+      <li>
+        <strong>Integrate and verify.</strong> Re-apply row-level security, re-seed,
+        type check, build, and run both applications against a live database. This is
+        the real proof, and only the orchestrator can do it.
+      </li>
+      <li>
+        <strong>Review the 39 pages against the design contract</strong> before they
+        are called done. The contract is only worth what the review enforces.
+      </li>
+      <li>
+        <strong>Carry forward the deferred scope</strong> — the identity provider and
+        multi-factor work, the guardian document vault, and the remaining modules —
+        in the order the delivery plan sets out.
+      </li>
+    </ul>
+  </section>
+
+  <footer>
+    Audited by reading the repository, not by running it. Point-in-time snapshot:
+    the agents' output continued to land after these figures were taken.
+  </footer>
+</div>

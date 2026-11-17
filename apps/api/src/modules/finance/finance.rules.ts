@@ -1,0 +1,100 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { PaymentStatus } from '@prisma/client';
+
+/**
+ * Pure finance rules — the void/reissue state machine (H5) and the bulk
+ * assessment target resolution (H6), kept free of Prisma so the unit specs can
+ * pin them without a database. The controller calls these exact functions, so
+ * what the specs prove is what production runs.
+ */
+
+/** Round to centavos — money never carries float noise into a comparison. */
+export function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Only CONFIRMED payments can be voided: PENDING money never settled (cancel
+ * by refusing it), REFUNDED already handed back, VOIDED already voided.
+ * Everything else is a 409 — the receipt exists but its money is not live.
+ */
+export function assertVoidable(status: PaymentStatus): void {
+  if (status === PaymentStatus.CONFIRMED) return;
+  throw new ConflictException(
+    `Only confirmed payments can be voided — this one is ${status.toLowerCase()}.`,
+  );
+}
+
+/**
+ * The settled money behind a balance: ONLY CONFIRMED counts. PENDING is not
+ * money yet, REFUNDED was handed back, and VOIDED was cancelled before it ever
+ * counted — the same arithmetic as outstandingBalance() in tenant-helpers, so a
+ * voided OR instantly stops reducing what the student owes. This is the shared
+ * sum behind the aging report's "paid" column.
+ */
+export function settledTotal(rows: Array<{ amount: number; status: PaymentStatus }>): number {
+  return round2(
+    rows.reduce((sum, row) => (row.status === PaymentStatus.CONFIRMED ? sum + row.amount : sum), 0),
+  );
+}
+
+/**
+ * Bulk assessment targets (H6): the enrolled students who do NOT yet have an
+ * assessment for the academic year. Existing assessments are skipped — never
+ * duplicated (Assessment is @@unique([studentId, academicYearId]), so a second
+ * create would explode mid-loop and strand the whole batch). Duplicate ids in
+ * the enrollment list collapse: a student must never be charged twice in one run.
+ */
+export function pickBulkTargets(
+  enrolledStudentIds: string[],
+  existingStudentIds: string[],
+): { targets: string[]; skipped: number } {
+  const existing = new Set(existingStudentIds);
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  let skipped = 0;
+  for (const studentId of enrolledStudentIds) {
+    if (seen.has(studentId)) continue;
+    seen.add(studentId);
+    if (existing.has(studentId)) skipped += 1;
+    else targets.push(studentId);
+  }
+  return { targets, skipped };
+}
+
+/** A bulk run may not sweep the whole campus unbounded — hard cap, 400 past it. */
+export const BULK_ASSESSMENT_CAP = 500;
+
+export function assertBulkCap(count: number, cap: number = BULK_ASSESSMENT_CAP): void {
+  if (count > cap) {
+    throw new BadRequestException(
+      `This bulk assessment would target ${count} students — the limit is ${cap}. ` +
+        'Narrow the scope (a section instead of a grade level) or run it in batches.',
+    );
+  }
+}
+
+/**
+ * Scope-conditional field validation for the bulk endpoint: SECTION needs a
+ * sectionId, GRADE_LEVEL needs a gradeLevel, and neither accepts the other's
+ * field (a typo'd payload must not silently resolve to the wrong students).
+ */
+export function assertBulkScopeFields(scope: string, sectionId?: string, gradeLevel?: string): void {
+  if (scope === 'SECTION') {
+    if (!sectionId) throw new BadRequestException('sectionId is required when scope is SECTION.');
+    if (gradeLevel) {
+      throw new BadRequestException('gradeLevel only applies when scope is GRADE_LEVEL.');
+    }
+    return;
+  }
+  if (scope === 'GRADE_LEVEL') {
+    if (!gradeLevel) {
+      throw new BadRequestException('gradeLevel is required when scope is GRADE_LEVEL.');
+    }
+    if (sectionId) {
+      throw new BadRequestException('sectionId only applies when scope is SECTION.');
+    }
+    return;
+  }
+  throw new BadRequestException('scope must be SECTION or GRADE_LEVEL.');
+}

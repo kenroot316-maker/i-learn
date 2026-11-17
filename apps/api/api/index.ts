@@ -1,0 +1,101 @@
+/**
+ * Vercel serverless entrypoint for the AASS API.
+ *
+ * WHY THIS EXISTS: `src/main.ts` boots a long-running server with
+ * `app.listen(PORT)` — the right shape for local dev, docker and Railway-style
+ * hosts, but not for Vercel functions, which invoke an exported request
+ * handler per (warm) instance. This file builds the SAME Nest application
+ * (same AppModule, same `v1` global prefix, same ValidationPipe, same CORS)
+ * on an `ExpressAdapter` and exports it as a serverless handler instead.
+ *
+ * Shape (per the NestJS + @vendia/serverless-express pattern):
+ *   express()  →  ExpressAdapter  →  NestFactory.create(AppModule, adapter)
+ *   →  app.init()  (no listen)  →  serverlessExpress({ app: expressApp })
+ *
+ * The Nest app is built ONCE per lambda instance and cached in a module-level
+ * promise, so a warm invocation pays ~0ms of bootstrap; a cold invocation pays
+ * the Nest init + Prisma connect, which is what `maxDuration` has to absorb.
+ * `PrismaService` lives in that same module scope, so the database connection
+ * pool is reused across invocations of one instance — pair this with the Neon
+ * POOLED connection string (`?pgbouncer=true&connection_limit=1`).
+ *
+ * Path handling: `vercel.json` rewrites `/(.*)` → `/api`, so the function
+ * receives the ORIGINAL request path (`/v1/...`) — the global prefix stays
+ * `v1` and nothing here strips or re-adds it.
+ *
+ * `src/main.ts` is UNCHANGED: `npm run dev` / `node dist/src/main.js` remain
+ * the local and long-running-host story.
+ */
+import 'reflect-metadata';
+import express from 'express';
+import { ValidationPipe } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { ExpressAdapter } from '@nestjs/platform-express';
+import { AppModule } from '../src/app.module';
+
+/** Mirrors src/main.ts — one place would be nicer, but main.ts must not change. */
+const GLOBAL_PREFIX = 'v1';
+
+const expressApp = express();
+const adapter = new ExpressAdapter(expressApp);
+
+type InvokeHandler = (req: unknown, res: unknown) => Promise<unknown>;
+
+let handlerPromise: Promise<InvokeHandler> | undefined;
+
+async function buildHandler(): Promise<InvokeHandler> {
+  const app = await NestFactory.create(AppModule, adapter, {
+    // Lambda logs are billed bytes; Nest's bootstrap banner is noise there.
+    logger: false,
+  });
+  app.setGlobalPrefix(GLOBAL_PREFIX);
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  app.enableCors({
+    origin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
+    credentials: true,
+  });
+  // Initialise the dependency graph and mount middleware on expressApp.
+  // Deliberately NO app.listen — the platform owns the socket.
+  await app.init();
+  // The Express instance IS a (req, res) handler — Vercel invokes Node
+  // functions with plain request/response pairs (NOT Lambda events), so the
+  // serverless-express lambda-event wrapper is wrong here: its event-source
+  // sniffer throws "Unable to determine event source" on every request.
+  // Returning expressApp directly keeps the Nest middleware/router intact.
+  return expressApp as unknown as InvokeHandler;
+}
+
+/**
+ * Cached bootstrap. A failed cold start clears the promise so the next
+ * invocation retries instead of caching the failure forever.
+ */
+function getHandler(): Promise<InvokeHandler> {
+  if (!handlerPromise) {
+    handlerPromise = buildHandler().catch((error) => {
+      handlerPromise = undefined;
+      throw error;
+    });
+  }
+  return handlerPromise;
+}
+
+/** The per-invocation entry Vercel calls; awaits the cached Nest app. */
+async function handler(req: unknown, res: unknown): Promise<unknown> {
+  const invoke = await getHandler();
+  return invoke(req, res);
+}
+
+// ---- export surface -------------------------------------------------------
+// `export default` compiles to `exports.default`; the explicit module.exports
+// assignments make the CJS surface unambiguous for every resolver style:
+// @vercel/node accepts `module.exports`, `module.exports.default`, or
+// `module.exports.handler` — all three point at the same function here.
+export default handler;
+
+(module as { exports: Record<string, unknown> }).exports = handler as unknown as Record<
+  string,
+  unknown
+>;
+const exported = (module as { exports: Record<string, unknown> }).exports;
+exported.default = handler;
+exported.handler = handler;

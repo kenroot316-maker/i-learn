@@ -1,0 +1,159 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { PaymentStatus } from '@prisma/client';
+import {
+  assertBulkCap,
+  assertBulkScopeFields,
+  assertVoidable,
+  BULK_ASSESSMENT_CAP,
+  pickBulkTargets,
+  settledTotal,
+} from './finance.rules';
+
+/**
+ * The finance rules are pure on purpose — these specs pin the void/reissue
+ * state machine (H5), the settled-money exclusion that every balance leans on,
+ * and the bulk-assessment (H6) scope resolution, without touching Prisma.
+ */
+
+describe('assertVoidable — the void state machine (H5)', () => {
+  it('lets a CONFIRMED payment void', () => {
+    expect(() => assertVoidable(PaymentStatus.CONFIRMED)).not.toThrow();
+  });
+
+  it('refuses every other status with 409', () => {
+    for (const status of [
+      PaymentStatus.PENDING,
+      PaymentStatus.REFUNDED,
+      PaymentStatus.VOIDED,
+    ] as const) {
+      try {
+        assertVoidable(status);
+        fail(`expected ${status} to throw`);
+      } catch (e) {
+        expect(e).toBeInstanceOf(ConflictException);
+        expect((e as ConflictException).message).toContain(status.toLowerCase());
+      }
+    }
+  });
+
+  it('never allows a pending payment to void — it was never money', () => {
+    expect(() => assertVoidable(PaymentStatus.PENDING)).toThrow(ConflictException);
+  });
+
+  it('never re-voids a VOIDED payment', () => {
+    expect(() => assertVoidable(PaymentStatus.VOIDED)).toThrow(/already|voided/i);
+  });
+});
+
+describe('settledTotal — what counts against a balance', () => {
+  it('sums CONFIRMED payments only, rounded to centavos', () => {
+    expect(
+      settledTotal([
+        { amount: 1000.5, status: PaymentStatus.CONFIRMED },
+        { amount: 250.253, status: PaymentStatus.CONFIRMED },
+      ]),
+    ).toBe(1250.75);
+  });
+
+  it('excludes PENDING — not money yet', () => {
+    expect(settledTotal([{ amount: 500, status: PaymentStatus.PENDING }])).toBe(0);
+  });
+
+  it('excludes REFUNDED — the money was handed back', () => {
+    expect(
+      settledTotal([
+        { amount: 500, status: PaymentStatus.CONFIRMED },
+        { amount: 500, status: PaymentStatus.REFUNDED },
+      ]),
+    ).toBe(500);
+  });
+
+  it('excludes VOIDED — a voided OR stops reducing what the student owes (H5)', () => {
+    expect(
+      settledTotal([
+        { amount: 3000, status: PaymentStatus.CONFIRMED },
+        { amount: 1200, status: PaymentStatus.VOIDED },
+      ]),
+    ).toBe(3000);
+  });
+
+  it('is empty-safe', () => {
+    expect(settledTotal([])).toBe(0);
+  });
+});
+
+describe('pickBulkTargets — bulk assessment resolution (H6)', () => {
+  it('charges every enrolled student who has no assessment yet, in order', () => {
+    const { targets, skipped } = pickBulkTargets(['s1', 's2', 's3'], []);
+    expect(targets).toEqual(['s1', 's2', 's3']);
+    expect(skipped).toBe(0);
+  });
+
+  it('skips students who already carry an assessment for the year', () => {
+    const { targets, skipped } = pickBulkTargets(['s1', 's2', 's3'], ['s2']);
+    expect(targets).toEqual(['s1', 's3']);
+    expect(skipped).toBe(1);
+  });
+
+  it('never duplicates a student who appears twice in the enrollment list', () => {
+    const { targets, skipped } = pickBulkTargets(['s1', 's1', 's2'], []);
+    expect(targets).toEqual(['s1', 's2']);
+    expect(skipped).toBe(0);
+  });
+
+  it('a duplicate that is also already-assessed counts as skipped exactly once', () => {
+    const { targets, skipped } = pickBulkTargets(['s1', 's1'], ['s1']);
+    expect(targets).toEqual([]);
+    expect(skipped).toBe(1);
+  });
+
+  it('skips every student when the year is already fully assessed', () => {
+    const { targets, skipped } = pickBulkTargets(['s1', 's2'], ['s1', 's2']);
+    expect(targets).toEqual([]);
+    expect(skipped).toBe(2);
+  });
+});
+
+describe('assertBulkCap — the runaway-sweep guard', () => {
+  it('allows a target set at the cap', () => {
+    expect(() => assertBulkCap(BULK_ASSESSMENT_CAP)).not.toThrow();
+  });
+
+  it('throws 400 past the cap, naming the size and the limit', () => {
+    try {
+      assertBulkCap(BULK_ASSESSMENT_CAP + 1);
+      fail('expected over-cap run to throw');
+    } catch (e) {
+      expect(e).toBeInstanceOf(BadRequestException);
+      const message = (e as BadRequestException).message;
+      expect(message).toContain(String(BULK_ASSESSMENT_CAP + 1));
+      expect(message).toContain(String(BULK_ASSESSMENT_CAP));
+    }
+  });
+});
+
+describe('assertBulkScopeFields — scope-conditional payload validation', () => {
+  it('SECTION needs a sectionId', () => {
+    expect(() => assertBulkScopeFields('SECTION', 'sec_1')).not.toThrow();
+    expect(() => assertBulkScopeFields('SECTION')).toThrow(BadRequestException);
+    expect(() => assertBulkScopeFields('SECTION')).toThrow(/sectionId is required/);
+  });
+
+  it('GRADE_LEVEL needs a gradeLevel', () => {
+    expect(() => assertBulkScopeFields('GRADE_LEVEL', undefined, 'G7')).not.toThrow();
+    expect(() => assertBulkScopeFields('GRADE_LEVEL')).toThrow(/gradeLevel is required/);
+  });
+
+  it('rejects cross-scope fields — a typo must not silently charge the wrong students', () => {
+    expect(() => assertBulkScopeFields('SECTION', 'sec_1', 'G7')).toThrow(
+      /gradeLevel only applies/,
+    );
+    expect(() => assertBulkScopeFields('GRADE_LEVEL', 'sec_1', 'G7')).toThrow(
+      /sectionId only applies/,
+    );
+  });
+
+  it('rejects an unknown scope outright', () => {
+    expect(() => assertBulkScopeFields('CAMPUS')).toThrow(BadRequestException);
+  });
+});

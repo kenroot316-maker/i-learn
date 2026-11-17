@@ -1,0 +1,35 @@
+{
+  "name": "i-learn",
+  "version": "0.1.0",
+  "private": true,
+  "description": "I-LEARN — independent cloud-based school management platform for Philippine schools.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build -w packages/shared && npm run build -w apps/api && npm run build -w apps/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test -w apps/api",
+    "db:push": "npm run db:push -w apps/api",
+    "db:seed": "npm run db:seed -w apps/api",
+    "db:rls": "node scripts/db/apply-rls.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.1",
+    "pg": "^8.23.1",
+    "prettier": "^3.3.3",
+    "typescript": "^5.5.4"
+  },
+  "trustedDependencies": [
+    "@aass/api",
+    "@nestjs/core"
+  ],
+  "dependencies": {
+    "@nestjs/common": "^11.2.10"
+  }
+}

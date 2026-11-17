@@ -1,0 +1,215 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../common/prisma.service';
+import { tenantStorage } from '../../common/tenant-context';
+import { withTenant } from '../../common/with-tenant';
+import { AuthUser } from '../auth/jwt-auth.guard';
+
+/** Payload for one governance audit entry (one per mutating endpoint call). */
+export interface AuditEntry {
+  /** Null = network-wide event; set = campus-scoped event (RLS-checked write). */
+  campusId?: string | null;
+  userId: string;
+  actorName: string;
+  action: string;
+  entity: string;
+  entityId?: string | null;
+  meta?: Record<string, unknown>;
+}
+
+export interface AuditFilters {
+  campusId?: string;
+  entity?: string;
+  action?: string;
+  q?: string;
+  limit?: number;
+}
+
+const DEFAULT_LIMIT = 200;
+const MAX_LIMIT = 500;
+/** Ceiling on a single CSV export — a spreadsheet, not a data-warehouse dump. */
+export const EXPORT_LIMIT = 5000;
+
+/**
+ * Governance audit trail (docs/04 M-governance). Writes are RLS-aware:
+ * network rows (campusId null) are written outside tenant scope, campus rows
+ * inside withTenant(). Reads union per-campus scopes for network-level roles —
+ * AuditLog carries FORCE RLS with a "campusId IS NULL OR = tenant" policy, so
+ * a plain (tenant-less) query only ever sees the network rows.
+ *
+ * META CONVENTION (before/after) — mutations are encouraged to record what
+ * changed as `meta: { before: {...}, after: {...}, ...otherContext }`. The
+ * admin audit drawer renders those two keys as a side-by-side diff instead of
+ * raw JSON; anything else stays a JSON view. Not every action has a natural
+ * pair (a create has no `before`), so both keys are optional — but when a
+ * writer HAS both, it should send both.
+ */
+@Injectable()
+export class AuditService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** Record a mutation. Never throws into the caller's response path on its own — call and await normally so failures surface. */
+  async write(entry: AuditEntry): Promise<void> {
+    const campusId = entry.campusId ?? null;
+    const data = {
+      campusId,
+      userId: entry.userId,
+      actorName: entry.actorName,
+      action: entry.action,
+      entity: entry.entity,
+      entityId: entry.entityId ?? null,
+      meta: entry.meta ? (entry.meta as Prisma.InputJsonValue) : undefined,
+    };
+    if (campusId) {
+      await withTenant(this.prisma, campusId, (tx) => tx.auditLog.create({ data }));
+    } else {
+      await this.prisma.auditLog.create({ data });
+    }
+  }
+
+  /**
+   * Audit rows visible to the caller:
+   * - CAMPUS_ADMIN / PRINCIPAL: strictly own-campus rows (x-tenant-id header,
+   *   falling back to the JWT campus claim). PRINCIPAL joins here (C5): the
+   *   principal signs off on what the campus actually did, so the trail they
+   *   audit is their own campus's — never the network's.
+   * - SUPER_ADMIN / HR_OFFICER: every campus plus network rows (campusId null),
+   *   computed as a per-campus union because RLS hides campus rows without a tenant session.
+   */
+  async readVisible(
+    caller: AuthUser,
+    filters: AuditFilters = {},
+    /** The export raises the ceiling — the list feed keeps MAX_LIMIT. */
+    ceiling: number = MAX_LIMIT,
+  ): Promise<
+    Array<{
+      id: string;
+      campusId: string | null;
+      actorName: string;
+      action: string;
+      entity: string;
+      entityId: string | null;
+      meta: Prisma.JsonValue | null;
+      createdAt: Date;
+    }>
+  > {
+    // The caller's limit is a floor-guarded request, never above `ceiling`:
+    // the list endpoint caps at 500 so an interactive feed cannot be walked,
+    // while the CSV export raises the same clamp to EXPORT_LIMIT — the cap
+    // named in the contract (C5), which a smaller MAX_LIMIT would silently
+    // override and make unreachable.
+    const take = Math.min(Math.max(filters.limit ?? DEFAULT_LIMIT, 1), ceiling);
+    const where: Prisma.AuditLogWhereInput = {};
+    if (filters.entity) where.entity = { contains: filters.entity, mode: 'insensitive' };
+    if (filters.action) where.action = { contains: filters.action, mode: 'insensitive' };
+    if (filters.q) {
+      where.OR = [
+        { actorName: { contains: filters.q, mode: 'insensitive' } },
+        { action: { contains: filters.q, mode: 'insensitive' } },
+        { entity: { contains: filters.q, mode: 'insensitive' } },
+      ];
+    }
+    const orderBy = [{ createdAt: 'desc' as const }];
+
+    if (caller.role === 'CAMPUS_ADMIN' || caller.role === 'PRINCIPAL') {
+      const own = tenantStorage.getStore()?.campusId ?? caller.campusId ?? null;
+      if (!own) return [];
+      // AuditLog carries FORCE RLS: a tenant-less plain query sees only the
+      // network rows (campusId null), so the campus-scoped read MUST run inside
+      // withTenant or the principal/admin would see an empty feed — the scope
+      // was right, the session var was missing.
+      return withTenant(this.prisma, own, (tx) =>
+        tx.auditLog.findMany({ where: { ...where, campusId: own }, orderBy, take }),
+      );
+    }
+
+    // Network-level roles (SUPER_ADMIN, HR_OFFICER).
+    if (filters.campusId) {
+      const campusId = filters.campusId;
+      return withTenant(this.prisma, campusId, (tx) =>
+        tx.auditLog.findMany({ where: { ...where, campusId }, orderBy, take }),
+      );
+    }
+    const campuses = await this.prisma.campus.findMany({ select: { id: true } });
+    const perCampus = await Promise.all(
+      campuses.map((campus) =>
+        withTenant(this.prisma, campus.id, (tx) =>
+          tx.auditLog.findMany({ where: { ...where, campusId: campus.id }, orderBy, take }),
+        ),
+      ),
+    );
+    const network = await this.prisma.auditLog.findMany({
+      where: { ...where, campusId: null },
+      orderBy,
+      take,
+    });
+    return [...network, ...perCampus.flat()]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, take);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* CSV export — a pure builder so the escaping rules are unit-testable         */
+/* -------------------------------------------------------------------------- */
+
+/** One flattened audit row as the CSV sees it (dates already ISO strings). */
+export interface AuditCsvRow {
+  id: string;
+  createdAt: string;
+  campusId: string | null;
+  actorName: string;
+  action: string;
+  entity: string;
+  entityId: string | null;
+  meta: Prisma.JsonValue | null;
+}
+
+/**
+ * RFC 4180 field escaping: wrap a field in double quotes when it carries a
+ * comma, quote, CR or LF, and double the quotes inside. Everything else goes
+ * through verbatim — so a plain id or timestamp never gains bytes it didn't
+ * have. Applied per-field by `auditToCsv`, never to a whole line.
+ */
+export function escapeCsvField(value: unknown): string {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/**
+ * The audit feed as CSV, newest first (the same order the JSON feed ships).
+ * Meta is embedded as compact JSON in one quoted cell — a spreadsheet user can
+ * still read it, and nothing is lost on the way out. The caller is responsible
+ * for the row cap (EXPORT_LIMIT); the builder renders whatever it is handed.
+ */
+export function auditToCsv(rows: AuditCsvRow[]): string {
+  const header = [
+    'id',
+    'timestamp',
+    'campusId',
+    'actor',
+    'action',
+    'entity',
+    'entityId',
+    'meta',
+  ];
+  const lines = [header.join(',')];
+  for (const row of rows) {
+    lines.push(
+      [
+        row.id,
+        row.createdAt,
+        row.campusId ?? '',
+        row.actorName,
+        row.action,
+        row.entity,
+        row.entityId ?? '',
+        row.meta === null || row.meta === undefined ? '' : JSON.stringify(row.meta),
+      ]
+        .map(escapeCsvField)
+        .join(','),
+    );
+  }
+  // Trailing CRLF per RFC 4180 — Excel's importer expects the final terminator.
+  return lines.join('\r\n') + '\r\n';
+}

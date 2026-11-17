@@ -1,0 +1,33 @@
+# Never upload local credentials or developer-only state.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+**/node_modules/**
+**/.git/**
+**/.vercel/**
+**/coverage/**
+**/*.map
+**/*.tsbuildinfo
+**/*.log
+**/*.zip
+
+# Production deployment hygiene: audit artifacts and local databases are never runtime inputs.
+**/analysis/**
+**/agent-ctx/**
+**/.zscripts/**
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/dev.pid
+**/test_credentials.*
+**/*credential*.csv
+**/*Credential*.csv
+**/vercel_env_*.json
+**/vercel_files_*.json
+**/db_introspection.json
+**/db_payment_nullable.js
+**/download/*password*.sql
+**/download/*credential*.*
+**/download/*Credential*.*

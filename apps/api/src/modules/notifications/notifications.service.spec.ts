@@ -1,0 +1,234 @@
+import { NotificationsService } from './notifications.service';
+
+/**
+ * Unit tests for the inbox mechanics — mirrors the excuses.service.spec.ts
+ * mocking style: a prisma double where withTenant() runs its fn against the
+ * same mock tx, and the service is constructed by hand. No database.
+ */
+
+const CAMPUS = 'campus-1';
+const ME = 'user-me';
+
+const caller = { sub: 'registrar-user-1', email: 'registrar@aass.local', role: 'REGISTRAR', name: 'Rina Reyes' };
+
+/** A prisma double where withTenant() runs its fn against the same mock tx. */
+function mockPrisma(tx: Record<string, unknown>) {
+  return {
+    $transaction: (fn: (mock: unknown) => unknown) =>
+      Promise.resolve(fn({ $executeRaw: async () => 0, ...tx })),
+  };
+}
+
+const auditWrite = jest.fn().mockResolvedValue(undefined);
+
+function service(tx: Record<string, unknown>) {
+  return new NotificationsService(mockPrisma(tx) as never, { write: auditWrite } as never);
+}
+
+/* ---------------------------------- emit ----------------------------------- */
+
+describe('NotificationsService.emit — the fan-out', () => {
+  it('writes one row per recipient (N rows for N users)', async () => {
+    const createMany = jest.fn().mockResolvedValue({ count: 3 });
+    const tx = { notification: { createMany } };
+
+    const written = await service(tx).emit(CAMPUS, ['u-1', 'u-2', 'u-3'], {
+      type: 'GRADE_FINALIZED',
+      title: 'Grades are in',
+      link: '/student/grades',
+    });
+
+    expect(written).toBe(3);
+    expect(createMany).toHaveBeenCalledTimes(1);
+    const { data } = createMany.mock.calls[0][0];
+    expect(data).toHaveLength(3);
+    expect(data.map((row: { userId: string }) => row.userId)).toEqual(['u-1', 'u-2', 'u-3']);
+    for (const row of data) {
+      expect(row).toEqual({
+        campusId: CAMPUS,
+        userId: row.userId,
+        type: 'GRADE_FINALIZED',
+        title: 'Grades are in',
+        body: null,
+        link: '/student/grades',
+      });
+    }
+  });
+
+  it('tolerates an empty recipient list as a no-op', async () => {
+    const createMany = jest.fn();
+    const tx = { notification: { createMany } };
+
+    const written = await service(tx).emit(CAMPUS, [], {
+      type: 'GRADE_FINALIZED',
+      title: 'Grades are in',
+    });
+
+    expect(written).toBe(0);
+    expect(createMany).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates repeated user ids instead of double-notifying', async () => {
+    const createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = { notification: { createMany } };
+
+    const written = await service(tx).emit(CAMPUS, ['u-1', 'u-1', 'u-1'], {
+      type: 'ANNOUNCEMENT',
+      title: 'Fire drill',
+    });
+
+    expect(written).toBe(1);
+    expect(createMany.mock.calls[0][0].data).toHaveLength(1);
+  });
+});
+
+/* ------------------------------ unreadCount -------------------------------- */
+
+describe('NotificationsService.unreadCount — the badge math', () => {
+  it('counts only the caller’s rows with no readAt', async () => {
+    const count = jest.fn().mockResolvedValue(7);
+    const tx = { notification: { count } };
+
+    const unread = await service(tx).unreadCount(CAMPUS, ME);
+
+    expect(unread).toBe(7);
+    expect(count).toHaveBeenCalledWith({
+      where: { campusId: CAMPUS, userId: ME, readAt: null },
+    });
+  });
+});
+
+/* ------------------------------- listMine ---------------------------------- */
+
+describe('NotificationsService.listMine — page shape and ordering', () => {
+  it('asks prisma for the caller’s rows newest-first and reports unread separately', async () => {
+    const rows = [
+      { id: 'n-2', campusId: CAMPUS, userId: ME, type: 'ANNOUNCEMENT', title: 'New', body: null, link: null, readAt: null, createdAt: new Date('2026-10-16T02:00:00.000Z') },
+      { id: 'n-1', campusId: CAMPUS, userId: ME, type: 'EXCUSE_DECISION', title: 'Old', body: 'ok', link: '/parent/payments', readAt: new Date('2026-10-15T09:00:00.000Z'), createdAt: new Date('2026-10-15T08:00:00.000Z') },
+    ];
+    // Two counts run in parallel: the filtered total and the unread total.
+    const count = jest
+      .fn()
+      .mockImplementation(({ where }) =>
+        Promise.resolve(where.readAt === null ? 1 : 12),
+      );
+    const findMany = jest.fn().mockResolvedValue(rows);
+    const tx = { notification: { count, findMany } };
+
+    const payload = await service(tx).listMine(CAMPUS, ME, { limit: 8, offset: 0 });
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: { campusId: CAMPUS, userId: ME },
+      orderBy: { createdAt: 'desc' },
+      take: 8,
+      skip: 0,
+    });
+    expect(payload.total).toBe(12);
+    expect(payload.unreadCount).toBe(1);
+    expect(payload.items.map((n) => n.id)).toEqual(['n-2', 'n-1']); // newest first, as prisma was asked
+    expect(payload.items[0].readAt).toBeNull();
+    expect(payload.items[1].readAt).toBe('2026-10-15T09:00:00.000Z'); // wire dates are ISO strings
+  });
+
+  it('honours unreadOnly and clamps an oversized limit to the ceiling', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const count = jest.fn().mockResolvedValue(0);
+    const tx = { notification: { count, findMany } };
+
+    await service(tx).listMine(CAMPUS, ME, { limit: 1000, unreadOnly: true });
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { campusId: CAMPUS, userId: ME, readAt: null },
+        take: 50, // MAX_LIMIT, not 1000
+      }),
+    );
+  });
+});
+
+/* ------------------------------- markRead ---------------------------------- */
+
+describe('NotificationsService.markRead — only your own row moves', () => {
+  it('pins the where clause to the caller’s userId', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = { notification: { updateMany } };
+
+    const result = await service(tx).markRead(CAMPUS, ME, 'n-1');
+
+    expect(result).toEqual({ marked: 1 });
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'n-1', campusId: CAMPUS, userId: ME, readAt: null },
+      data: { readAt: expect.any(Date) },
+    });
+  });
+
+  it('a foreign or unknown id is a quiet no-op, not an error', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+    const tx = { notification: { updateMany } };
+
+    const result = await service(tx).markRead(CAMPUS, ME, 'someone-elses-row');
+
+    expect(result).toEqual({ marked: 0 });
+  });
+});
+
+/* ------------------------------ markAllRead -------------------------------- */
+
+describe('NotificationsService.markAllRead — the sweep', () => {
+  it('marks every unread row of the caller and reports the count', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 5 });
+    const tx = { notification: { updateMany } };
+
+    const result = await service(tx).markAllRead(CAMPUS, ME);
+
+    expect(result).toEqual({ marked: 5 });
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { campusId: CAMPUS, userId: ME, readAt: null },
+      data: { readAt: expect.any(Date) },
+    });
+  });
+});
+
+/* -------------------------------- announce --------------------------------- */
+
+describe('NotificationsService.announce — the campus broadcast', () => {
+  it('fans the announcement out to every user linked to the campus', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ id: 'u-1' }, { id: 'u-2' }, { id: 'u-3' }]);
+    const createMany = jest.fn().mockResolvedValue({ count: 3 });
+    const tx = { user: { findMany }, notification: { createMany } };
+
+    const result = await service(tx).announce(
+      CAMPUS,
+      { title: 'Enrollment for SY 2027 opens Monday', link: '/registrar/enrollment' },
+      caller as never,
+    );
+
+    expect(result).toEqual({ delivered: 3 });
+    // Organization-level accounts (no campusId) can never match this query.
+    expect(findMany).toHaveBeenCalledWith({ where: { campusId: CAMPUS }, select: { id: true } });
+    const { data } = createMany.mock.calls[0][0];
+    expect(data).toHaveLength(3);
+    for (const row of data) {
+      expect(row.type).toBe('ANNOUNCEMENT');
+      expect(row.title).toBe('Enrollment for SY 2027 opens Monday');
+      expect(row.campusId).toBe(CAMPUS);
+    }
+    expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'notification.announced', entity: 'Notification' }),
+    );
+  });
+
+  it('a campus with no users delivers nothing and still audits', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const createMany = jest.fn();
+    const tx = { user: { findMany }, notification: { createMany } };
+
+    const result = await service(tx).announce(CAMPUS, { title: 'Hello' }, caller as never);
+
+    expect(result).toEqual({ delivered: 0 });
+    expect(createMany).not.toHaveBeenCalled();
+    expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'notification.announced', meta: expect.objectContaining({ delivered: 0 }) }),
+    );
+  });
+});

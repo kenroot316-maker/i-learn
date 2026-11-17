@@ -1,0 +1,31 @@
+# Frontend deployment: never bundle local environment files or source archives.
+.env
+.env.*
+!.env.example
+node_modules/**
+.vercel/**
+.next/**
+coverage/**
+**/*.spec.*
+**/*.test.*
+**/*.map
+**/*.zip
+
+# Never ship local audit material, credentials, databases, or operator-only scripts.
+**/analysis/**
+**/agent-ctx/**
+**/.zscripts/**
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/dev.pid
+**/test_credentials.*
+**/*credential*.csv
+**/*Credential*.csv
+**/vercel_env_*.json
+**/vercel_files_*.json
+**/db_introspection.json
+**/db_payment_nullable.js
+**/download/*password*.sql
+**/download/*credential*.*
+**/download/*Credential*.*

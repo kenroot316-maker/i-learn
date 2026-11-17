@@ -1,0 +1,32 @@
+# API deployment: keep runtime source and generated Prisma assets, omit secrets/tests.
+.env
+.env.*
+!.env.example
+node_modules/**
+.vercel/**
+coverage/**
+**/*.spec.ts
+**/*.test.ts
+**/*.spec.js
+**/*.test.js
+**/*.map
+**/*.tsbuildinfo
+
+# Keep operator diagnostics and local credentials out of the API deployment bundle.
+**/analysis/**
+**/agent-ctx/**
+**/.zscripts/**
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/dev.pid
+**/test_credentials.*
+**/*credential*.csv
+**/*Credential*.csv
+**/vercel_env_*.json
+**/vercel_files_*.json
+**/db_introspection.json
+**/db_payment_nullable.js
+**/download/*password*.sql
+**/download/*credential*.*
+**/download/*Credential*.*

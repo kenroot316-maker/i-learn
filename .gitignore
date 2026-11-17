@@ -1,0 +1,62 @@
+# Dependencies
+node_modules/
+
+# Builds
+dist/
+.next/
+out/
+build/
+*.tsbuildinfo
+
+# Environment
+.env
+.env.local
+.env.*.local
+# Vercel CLI: project link files and the deploy scripts' secret env sources
+# (scripts/deploy/*.sh read .env.vercel.<project> — never commit them).
+.vercel/
+.env.vercel.*
+
+# Testing
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfvars
+
+# Local installers (large binaries — never commit)
+*.exe
+*.msi
+*.dll
+*.node
+
+# Uploaded media — NEVER commit. Real student photographs land here at
+# runtime (`media.service.ts` writes `uploads/<campusId>/<uuid>.<ext>`), so
+# this path is a live hazard, not just a build artifact: a single `git add -A`
+# would bake children's images into permanent history. The seed also writes
+# synthetic demo assets here (`seed.ts` → `solidPng()`), which are regenerable
+# and equally not worth committing. Recreate the directory on demand.
+apps/api/uploads/
+
+# Pre-build filesystem snapshots
+.snapshots/
+
+# Browser-pass output — screenshots, the throwaway Chrome profile and results.json.
+# Regenerable at any time with `node scripts/verify/browser-pass/shots.mjs`; the
+# .png files are renders of seeded demo data and are not worth versioning.
+.browser-pass/
+
+# download artifacts served from /downloads (regenerable, do not commit binaries)
+apps/web/public/downloads/*.zip
