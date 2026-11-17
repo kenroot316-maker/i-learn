@@ -23,8 +23,7 @@
  * receives the ORIGINAL request path (`/v1/...`) — the global prefix stays
  * `v1` and nothing here strips or re-adds it.
  *
- * `src/main.ts` is UNCHANGED: `npm run dev` / `node dist/src/main.js` remain
- * the local and long-running-host story.
+ * `src/main.ts` is also kept aligned for local and long-running-host use.
  */
 import 'reflect-metadata';
 import express from 'express';
@@ -33,7 +32,7 @@ import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { AppModule } from '../src/app.module';
 
-/** Mirrors src/main.ts — one place would be nicer, but main.ts must not change. */
+/** Mirrors src/main.ts. */
 const GLOBAL_PREFIX = 'v1';
 
 const expressApp = express();
@@ -50,10 +49,32 @@ async function buildHandler(): Promise<InvokeHandler> {
   });
   app.setGlobalPrefix(GLOBAL_PREFIX);
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+
+  const configuredOrigins = process.env.CORS_ORIGIN
+    ?.split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+
+  if (process.env.NODE_ENV === 'production' && !configuredOrigins?.length) {
+    throw new Error('CORS_ORIGIN must be configured explicitly in production.');
+  }
+
+  const allowedOrigins = configuredOrigins?.length
+    ? configuredOrigins
+    : ['http://localhost:3000'];
+
   app.enableCors({
-    origin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
+    // cors accepts a callback for an allowlist; a comma-separated string is not
+    // a valid list and would be emitted as an invalid Access-Control-Allow-Origin.
+    origin: (
+      origin: string | undefined,
+      callback: (error: Error | null, allow?: boolean) => void,
+    ) => {
+      callback(null, !origin || allowedOrigins.includes(origin));
+    },
     credentials: true,
   });
+
   // Initialise the dependency graph and mount middleware on expressApp.
   // Deliberately NO app.listen — the platform owns the socket.
   await app.init();
@@ -86,10 +107,10 @@ async function handler(req: unknown, res: unknown): Promise<unknown> {
 }
 
 // ---- export surface -------------------------------------------------------
-// `export default` compiles to `exports.default`; the explicit module.exports
-// assignments make the CJS surface unambiguous for every resolver style:
-// @vercel/node accepts `module.exports`, `module.exports.default`, or
-// `module.exports.handler` — all three point at the same function here.
+// export default compiles to exports.default; the explicit module.exports
+// assignments make the CJS surface unambiguous for every resolver style.
+// @vercel/node accepts module.exports, module.exports.default, or
+// module.exports.handler — all three point at the same function here.
 export default handler;
 
 (module as { exports: Record<string, unknown> }).exports = handler as unknown as Record<
