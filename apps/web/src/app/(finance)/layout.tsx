@@ -6,7 +6,7 @@ import { SessionProvider, useRequireRole } from '@/lib/session';
 
 /** FINANCE OFFICE portal chrome. Session bootstrap + role gate live here. */
 function FinanceGate({ children }: { children: ReactNode }) {
-  const { ready } = useRequireRole(['ACCOUNTING']);
+  const { ready } = useRequireRole(['ACCOUNTING', 'SUPER_ADMIN']);
   return <AppShell portal="finance">{ready ? children : null}</AppShell>;
 }
 
