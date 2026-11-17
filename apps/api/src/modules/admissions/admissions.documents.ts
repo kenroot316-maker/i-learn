@@ -80,7 +80,7 @@ export function sniffDocument(buffer: Buffer): DocumentSniffResult {
   }
 
   const image = sniffImage(buffer);
-  if (image.ok) {
+  if ('image' in image) {
     return {
       ok: true,
       document: {
