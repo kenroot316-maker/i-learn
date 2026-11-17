@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'I-LEARN — I-LEARN School Management System',
+  title: 'I-LEARN — School Management System',
   description:
     'Cloud-based, multi-tenant school management for Philippine JHS, SHS, and College — Catholic and non-Catholic, one platform.',
 };
