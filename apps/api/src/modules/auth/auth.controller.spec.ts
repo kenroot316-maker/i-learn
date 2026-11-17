@@ -1,0 +1,134 @@
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
+import { AuthController } from './auth.controller';
+
+describe('AuthController self-service password change', () => {
+  const currentPassword = 'Current-Password-42';
+  const newPassword = 'New-Strong-Password-57';
+  const user = {
+    id: 'user-1',
+    email: 'admin@example.test',
+    name: 'Network Administrator',
+    campusId: null as string | null,
+    active: true,
+    passwordHash: '',
+  };
+
+  const prisma = {
+    user: {
+      findUnique: jest.fn(),
+      update: jest.fn(),
+    },
+  };
+  const jwt = { signAsync: jest.fn() };
+  const audit = { write: jest.fn() };
+  let controller: AuthController;
+
+  const request = {
+    user: {
+      sub: 'user-1',
+      email: user.email,
+      role: 'SUPER_ADMIN',
+      campusId: null,
+      name: user.name,
+    },
+  };
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    user.passwordHash = await bcrypt.hash(currentPassword, 10);
+    prisma.user.findUnique.mockResolvedValue({ ...user });
+    prisma.user.update.mockResolvedValue({ id: user.id });
+    audit.write.mockResolvedValue(undefined);
+    controller = new AuthController(prisma as never, jwt as never, audit as never);
+  });
+
+  it('changes only the authenticated user password and writes a secret-free audit event', async () => {
+    const result = await controller.changePassword(
+      { currentPassword, newPassword },
+      request,
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { id: request.user.sub },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        campusId: true,
+        active: true,
+        passwordHash: true,
+      },
+    });
+    const update = prisma.user.update.mock.calls[0][0];
+    expect(update.where).toEqual({ id: request.user.sub });
+    expect(await bcrypt.compare(newPassword, update.data.passwordHash)).toBe(true);
+    expect(update.data.passwordHash).not.toBe(newPassword);
+    expect(audit.write).toHaveBeenCalledWith({
+      campusId: null,
+      userId: request.user.sub,
+      actorName: user.name,
+      action: 'user.password_changed',
+      entity: 'User',
+      entityId: request.user.sub,
+      meta: { method: 'self-service' },
+    });
+    expect(JSON.stringify(audit.write.mock.calls)).not.toContain(currentPassword);
+    expect(JSON.stringify(audit.write.mock.calls)).not.toContain(newPassword);
+  });
+
+  it('rejects an incorrect current password without writing a new hash', async () => {
+    await expect(
+      controller.changePassword(
+        { currentPassword: 'Wrong-current-password', newPassword },
+        request,
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it('rejects a short or known-default new password', async () => {
+    await expect(
+      controller.changePassword({ currentPassword, newPassword: 'short' }, request),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      controller.changePassword(
+        { currentPassword, newPassword: 'ChangeMe_123' },
+        request,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects reusing the current password', async () => {
+    await expect(
+      controller.changePassword(
+        { currentPassword, newPassword: currentPassword },
+        request,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it('rejects deleted or inactive accounts', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce(null);
+    await expect(
+      controller.changePassword({ currentPassword, newPassword }, request),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    prisma.user.findUnique.mockResolvedValueOnce({ ...user, active: false });
+    await expect(
+      controller.changePassword({ currentPassword, newPassword }, request),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+});

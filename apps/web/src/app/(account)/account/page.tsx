@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
@@ -70,6 +70,12 @@ export default function AccountPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [securityError, setSecurityError] = useState<string | null>(null);
+  const [securityNotice, setSecurityNotice] = useState<string | null>(null);
 
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -95,6 +101,33 @@ export default function AccountPage() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function changePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSecurityError(null);
+    setSecurityNotice(null);
+
+    if (newPassword !== confirmPassword) {
+      setSecurityError('The new password and confirmation do not match.');
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      await api<{ success: boolean }>('/auth/password', {
+        method: 'PATCH',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setSecurityNotice('Your password has been updated. Keep it private and do not reuse it on other sites.');
+    } catch (e) {
+      setSecurityError((e as Error).message);
+    } finally {
+      setChangingPassword(false);
+    }
+  }
 
   async function saveContact() {
     if (!profile) return;
@@ -374,14 +407,8 @@ export default function AccountPage() {
               !NON_STAFF_ROLES.includes(user.role) && <MyAttendance />}
 
             {/* ------------------------ Sign-in & security ----------------------- */}
-            {/*
-              One honest card for every role. There is deliberately NO change-
-              password form: the API has no self-service password endpoint (users/
-              passwords.ts mints ADMIN-issued passwords only), so a form here could
-              only end in an error. The state says who can actually change it.
-            */}
             <Card>
-              <CardHeader title="Sign-in & security" sub="This device's session" />
+              <CardHeader title="Sign-in & security" sub="Manage your password and this device's session" />
               <div className="space-y-4 px-5 pb-5">
                 <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
                   <ReadOnly label="Signed in as" value={user?.email ?? profile.contact.email} />
@@ -390,15 +417,57 @@ export default function AccountPage() {
                   <ReadOnly label="Account status" value={profile.status ?? null} />
                 </div>
 
-                <div className="flex flex-wrap items-start gap-3 rounded-xl border border-hairline bg-surface/60 px-4 py-3.5">
-                  <Icon name="lock" className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-medium text-ink">Password is managed by your school</p>
-                    <p className="mt-0.5 text-[13px] leading-relaxed text-ink-2">
-                      There is no self-service password change yet. To change or reset your
-                      password, contact your school administrator — they can issue you a new one.
+                <div className="border-t border-hairline pt-4">
+                  <div className="mb-3">
+                    <h3 className="text-[14px] font-semibold text-ink">Change password</h3>
+                    <p className="mt-1 text-[12px] leading-relaxed text-ink-3">
+                      Confirm your current password. Use a new password with at least 10 characters.
                     </p>
                   </div>
+                  {securityError && <div className="mb-3"><ErrorNote>{securityError}</ErrorNote></div>}
+                  {securityNotice && (
+                    <div role="status" className="mb-3 rounded-xl border border-success/15 bg-success/5 px-4 py-3 text-[13px] text-success">
+                      {securityNotice}
+                    </div>
+                  )}
+                  <form onSubmit={changePassword} className="space-y-3">
+                    <Field label="Current password" required>
+                      <Input
+                        type="password"
+                        autoComplete="current-password"
+                        value={currentPassword}
+                        onChange={(event) => setCurrentPassword(event.target.value)}
+                        required
+                      />
+                    </Field>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="New password" required>
+                        <Input
+                          type="password"
+                          autoComplete="new-password"
+                          minLength={10}
+                          value={newPassword}
+                          onChange={(event) => setNewPassword(event.target.value)}
+                          required
+                        />
+                      </Field>
+                      <Field label="Confirm new password" required>
+                        <Input
+                          type="password"
+                          autoComplete="new-password"
+                          minLength={10}
+                          value={confirmPassword}
+                          onChange={(event) => setConfirmPassword(event.target.value)}
+                          required
+                        />
+                      </Field>
+                    </div>
+                    <div className="flex justify-end">
+                      <Button type="submit" loading={changingPassword} disabled={!currentPassword || !newPassword || !confirmPassword}>
+                        Update password
+                      </Button>
+                    </div>
+                  </form>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-4">
