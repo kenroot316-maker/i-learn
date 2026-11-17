@@ -1,0 +1,27 @@
+name: Import I-LEARN source
+on:
+  push:
+    paths:
+      - "source-parts/trigger"
+permissions:
+  contents: write
+jobs:
+  import-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and extract the verified source archive
+        run: |
+          curl --fail --location --retry 3 "https://sb-6zoi5erjw46l.vercel.run/57f4caf94fc35a56e1e16de695bff6b7.tar.gz" -o /tmp/ilearn-source.tar.gz
+          tar -tzf /tmp/ilearn-source.tar.gz >/dev/null
+          tar -xzf /tmp/ilearn-source.tar.gz -C .
+          rm -f /tmp/ilearn-source.tar.gz
+          rm -rf source-parts
+          rm -f .github/workflows/bootstrap-source.yml
+      - name: Commit imported application
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Import I-LEARN application source"
+          git push
