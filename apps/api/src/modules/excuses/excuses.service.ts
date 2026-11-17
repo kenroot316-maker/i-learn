@@ -103,7 +103,7 @@ export class ExcusesService {
     // A past-day filing is the retroactive case — flagged on the letter so the
     // review queue shows it was filed after the fact.
     const dateCheck = checkLetterDate(date, new Date());
-    if (!dateCheck.ok) throw new BadRequestException(dateCheck.message);
+    if ('message' in dateCheck) throw new BadRequestException(dateCheck.message);
     const reason = dto.reason.trim();
     if (!reason) throw new BadRequestException('Please tell the school why your child was absent.');
 
@@ -271,7 +271,7 @@ export class ExcusesService {
         decision,
         note: dto.decisionNote,
       });
-      if (!verdict.ok) {
+      if ('status' in verdict) {
         throw verdict.status === 409
           ? new ConflictException(verdict.message)
           : new BadRequestException(verdict.message);
