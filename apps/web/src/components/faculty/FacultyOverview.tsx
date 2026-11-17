@@ -91,7 +91,7 @@ export function FacultyOverview() {
           actions={
             <>
               <Link href="/registrar/academic">
-                <Button variant="secondary"><Icon name="settings" className="h-4 w-4" /> Academic setup</Button>
+                <Button variant="secondary"><Icon name="bookOpen" className="h-4 w-4" /> Academic setup</Button>
               </Link>
               <Link href="/registrar/students">
                 <Button><Icon name="users" className="h-4 w-4" /> Student register</Button>
