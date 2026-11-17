@@ -17,14 +17,21 @@ import {
 
 const quickActions = [
   { href: '/admin/users', icon: 'users', title: 'Manage users', description: 'Accounts, roles and access' },
-  { href: '/admin/campuses', icon: 'building', title: 'Manage campuses', description: 'Campus setup and configuration' },
+  { href: '/admin/campuses', icon: 'building', title: 'Manage campuses', description: 'Campus setup and feature configuration' },
   { href: '/admin/announcements', icon: 'megaphone', title: 'Announcements', description: 'Share an update with your community' },
   { href: '/admin/audit', icon: 'shield', title: 'Audit activity', description: 'Review important system changes' },
 ] as const;
 
+const superAdminActions = [
+  { href: '/registrar', icon: 'bookOpen', title: 'Academic administration', description: 'Admissions, enrollment and academic setup' },
+  { href: '/faculty', icon: 'chartBar', title: 'Classes & gradebook', description: 'Class records, attendance and student oversight' },
+  { href: '/finance', icon: 'wallet', title: 'Finance office', description: 'Fees, assessments, payments and reports' },
+  { href: '/faith', icon: 'sparkle', title: 'Faith Formation', description: 'Formation records, events and service hours' },
+] as const;
+
 /** /admin — visual network command center using the existing live API data. */
 export default function AdminOverviewPage() {
-  const { campuses, user } = useSession();
+  const { campuses, user, faithEnabled } = useSession();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
@@ -62,6 +69,13 @@ export default function AdminOverviewPage() {
   const faithCoverage = campuses.length ? (faithCampuses / campuses.length) * 100 : 0;
   const activePercent = users.length ? (activeAccounts / users.length) * 100 : 0;
   const firstName = user?.name?.trim().split(/\s+/)[0] || 'Administrator';
+  const visibleQuickActions = useMemo(
+    () =>
+      user?.role === 'SUPER_ADMIN'
+        ? [...quickActions, ...superAdminActions.filter((action) => action.href !== '/faith' || faithEnabled)]
+        : [...quickActions],
+    [user?.role, faithEnabled],
+  );
 
   const roleCounts = useMemo(
     () => Object.entries(users.reduce<Record<string, number>>((acc, u) => {
@@ -133,7 +147,7 @@ export default function AdminOverviewPage() {
           <p className="mt-0.5 text-[13px] text-ink-3">Go straight to the work you do most</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {quickActions.map((action) => (
+          {visibleQuickActions.map((action) => (
             <Link href={action.href} key={action.href} className="group min-w-0">
               <Card className="flex h-full min-h-[112px] items-start gap-3 p-4 transition-all duration-150 group-hover:-translate-y-0.5 group-hover:border-ink-3 group-hover:shadow-apple">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface text-ink">
