@@ -738,7 +738,7 @@ export class AdmissionsPublicService {
   /** Size + magic-byte gate, failing on the cheapest check first. */
   private sniffOrThrow(file: UploadedDocument | undefined): SniffedDocument {
     const validation = validateDocumentUpload(file);
-    if (!validation.ok) {
+    if ('reason' in validation) {
       if (validation.tooLarge) {
         throw new HttpException(
           { statusCode: 413, error: 'Payload Too Large', message: validation.reason },
