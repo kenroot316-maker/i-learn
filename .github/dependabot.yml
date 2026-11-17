@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    # The repository uses one npm workspace lockfile at the monorepo root.
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Manila
+    open-pull-requests-limit: 8
+    groups:
+      npm-minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: "deps"
+      include: "scope"
