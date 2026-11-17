@@ -8,8 +8,8 @@ import type { ScheduleEntry, TermRef } from '@/components/registrar/types';
  * AGENT-ACADEMIC owns this file.
  */
 
-/** The faculty portal is FACULTY-only (leadership reads it through /registrar). */
-export const FACULTY_ROLES = ['FACULTY'] as const;
+/** Faculty plus network administrators, whose read/oversight access is enforced by the API. */
+export const FACULTY_ROLES = ['FACULTY', 'SUPER_ADMIN'] as const;
 
 export const GRADE_COMPONENTS = ['WW', 'PT', 'QA', 'FINAL'] as const;
 export type GradeComponent = (typeof GRADE_COMPONENTS)[number];

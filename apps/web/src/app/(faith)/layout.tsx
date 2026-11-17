@@ -6,7 +6,7 @@ import { SessionProvider, useRequireRole } from '@/lib/session';
 
 /** FAITH FORMATION portal chrome. Session bootstrap + role gate live here. */
 function FaithGate({ children }: { children: ReactNode }) {
-  const { ready } = useRequireRole(['FFC']);
+  const { ready } = useRequireRole(['FFC', 'SUPER_ADMIN']);
   return <AppShell portal="faith">{ready ? children : null}</AppShell>;
 }
 
