@@ -33,6 +33,33 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      - name: Report npm security advisories (non-blocking)
+        run: |
+          npm audit --json > npm-audit-report.json || true
+          node <<'NODE'
+          const fs = require('node:fs');
+          let report;
+          try {
+            report = JSON.parse(fs.readFileSync('npm-audit-report.json', 'utf8'));
+          } catch {
+            console.log('npm audit report was unavailable or invalid; build checks will continue.');
+            process.exit(0);
+          }
+          const counts = report.metadata?.vulnerabilities ?? {};
+          console.log('npm audit counts:', JSON.stringify(counts));
+          const rows = Object.entries(report.vulnerabilities ?? {})
+            .sort((a, b) => {
+              const rank = { critical: 0, high: 1, moderate: 2, low: 3, info: 4 };
+              return (rank[a[1].severity] ?? 5) - (rank[b[1].severity] ?? 5);
+            });
+          for (const [name, item] of rows) {
+            if (!['critical', 'high'].includes(item.severity)) continue;
+            console.log(
+              `${item.severity.toUpperCase()} ${name} | direct=${item.isDirect} | range=${item.range} | fix=${JSON.stringify(item.fixAvailable)}`,
+            );
+          }
+          NODE
+
       - name: Build shared workspace before type resolution
         run: node scripts/build-shared.js
 
