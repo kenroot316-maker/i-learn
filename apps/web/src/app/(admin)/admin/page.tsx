@@ -29,12 +29,31 @@ const superAdminActions = [
   { href: '/faith', icon: 'sparkle', title: 'Faith Formation', description: 'Formation records, events and service hours' },
 ] as const;
 
+interface AcademicSetupSnapshot {
+  academicYear: { id: string; code: string } | null;
+  activeTerm: { id: string; code: string } | null;
+  counts: {
+    students: number;
+    sections: number;
+    subjects: number;
+    loads: number;
+    capacity: number;
+    enrolled: number;
+  };
+}
+
+interface ElectionSetupSnapshot {
+  id: string;
+}
+
 /** /admin — visual network command center using the existing live API data. */
 export default function AdminOverviewPage() {
-  const { campuses, user, faithEnabled } = useSession();
+  const { campuses, user, activeCampus, faithEnabled, hasFeature } = useSession();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [academicSetup, setAcademicSetup] = useState<AcademicSetupSnapshot | null>(null);
+  const [electionCount, setElectionCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
@@ -43,6 +62,8 @@ export default function AdminOverviewPage() {
     let cancelled = false;
     (async () => {
       setLoading(true);
+      setAcademicSetup(null);
+      setElectionCount(null);
       try {
         const [userRows, announcementRows, auditRows] = await Promise.all([
           api<UserRow[]>('/users'),
@@ -54,6 +75,21 @@ export default function AdminOverviewPage() {
         setAnnouncements(announcementRows);
         setAudit(auditRows);
         setError(null);
+
+        // The launch checklist is tenant-specific. Refresh it whenever the
+        // network administrator switches the active campus; optional reads
+        // must not take down the core dashboard if a module is unavailable.
+        if (user?.role === 'SUPER_ADMIN' && activeCampus) {
+          const [academicResult, electionResult] = await Promise.allSettled([
+            api<AcademicSetupSnapshot>('/academic/overview'),
+            hasFeature('elections')
+              ? api<ElectionSetupSnapshot[]>('/elections/admin')
+              : Promise.resolve([] as ElectionSetupSnapshot[]),
+          ]);
+          if (cancelled) return;
+          if (academicResult.status === 'fulfilled') setAcademicSetup(academicResult.value);
+          if (electionResult.status === 'fulfilled') setElectionCount(electionResult.value.length);
+        }
       } catch (e) {
         if (!cancelled) setError((e as Error).message);
       } finally {
@@ -61,7 +97,7 @@ export default function AdminOverviewPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [nonce]);
+  }, [nonce, activeCampus?.id, user?.role, hasFeature]);
 
   const activeAccounts = users.filter((u) => u.active).length;
   const inactiveAccounts = users.length - activeAccounts;
@@ -163,6 +199,93 @@ export default function AdminOverviewPage() {
           ))}
         </div>
       </section>
+
+      {user?.role === 'SUPER_ADMIN' && (
+        <section aria-label="Campus launch readiness">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-[17px] font-semibold tracking-tight text-ink">Campus launch readiness</h2>
+              <p className="mt-0.5 text-[13px] text-ink-3">
+                {activeCampus ? `Setup progress for ${activeCampus.name}` : 'Select a campus to review its setup'}
+              </p>
+            </div>
+            <Link href={activeCampus ? `/admin/campuses/${activeCampus.id}` : '/admin/campuses'} className="text-[12px] font-semibold text-accent hover:underline">
+              Campus configuration
+            </Link>
+          </div>
+          <Card className="p-4 sm:p-5">
+            {!activeCampus ? (
+              <EmptyState icon="building" title="No active campus selected" body="Create or select a campus to review its launch checklist." action={<Link href="/admin/campuses"><Button variant="secondary">Manage campuses</Button></Link>} />
+            ) : (
+              <>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[13px] text-ink-2">Complete the core setup before loading real school records.</p>
+                  <Badge tone="gray">
+                    {[
+                      activeCampus.levelTypes.length > 0,
+                      !!academicSetup?.academicYear && !!academicSetup?.activeTerm,
+                      !!academicSetup && academicSetup.counts.sections > 0 && academicSetup.counts.subjects > 0,
+                      users.some((u) => ['CAMPUS_ADMIN', 'REGISTRAR', 'PRINCIPAL', 'DEAN', 'FACULTY', 'ACCOUNTING', 'FFC', 'HR_OFFICER'].includes(u.role)),
+                      !!academicSetup && academicSetup.counts.enrolled > 0,
+                      hasFeature('elections') && electionCount !== null && electionCount > 0,
+                    ].filter(Boolean).length} core steps ready
+                  </Badge>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {[
+                    {
+                      title: 'Configure academic levels',
+                      body: activeCampus.levelTypes.length ? activeCampus.levelTypes.join(' · ') : 'Choose JHS, SHS or College for this campus',
+                      ready: activeCampus.levelTypes.length > 0,
+                      href: `/admin/campuses/${activeCampus.id}`,
+                    },
+                    {
+                      title: 'Create a school year and active term',
+                      body: academicSetup ? (academicSetup.academicYear && academicSetup.activeTerm ? `SY ${academicSetup.academicYear.code} · ${academicSetup.activeTerm.code}` : 'School year or active term is not configured') : 'Academic setup could not be checked yet',
+                      ready: academicSetup ? !!academicSetup.academicYear && !!academicSetup.activeTerm : null,
+                      href: '/registrar/academic',
+                    },
+                    {
+                      title: 'Build sections and subjects',
+                      body: academicSetup ? `${academicSetup.counts.sections} sections · ${academicSetup.counts.subjects} subjects · ${academicSetup.counts.loads} teaching loads` : 'Academic setup could not be checked yet',
+                      ready: academicSetup ? academicSetup.counts.sections > 0 && academicSetup.counts.subjects > 0 : null,
+                      href: '/registrar/academic',
+                    },
+                    {
+                      title: 'Add staff accounts',
+                      body: users.some((u) => ['CAMPUS_ADMIN', 'REGISTRAR', 'PRINCIPAL', 'DEAN', 'FACULTY', 'ACCOUNTING', 'FFC', 'HR_OFFICER'].includes(u.role)) ? 'Staff accounts are available' : 'Create registrar, faculty or other staff accounts',
+                      ready: users.some((u) => ['CAMPUS_ADMIN', 'REGISTRAR', 'PRINCIPAL', 'DEAN', 'FACULTY', 'ACCOUNTING', 'FFC', 'HR_OFFICER'].includes(u.role)),
+                      href: '/admin/users',
+                    },
+                    {
+                      title: 'Register and enroll learners',
+                      body: academicSetup ? `${academicSetup.counts.students} learner records · ${academicSetup.counts.enrolled} enrolled` : 'Student and enrollment totals could not be checked yet',
+                      ready: academicSetup ? academicSetup.counts.students > 0 && academicSetup.counts.enrolled > 0 : null,
+                      href: '/registrar/students',
+                    },
+                    ...(hasFeature('elections') ? [{
+                      title: 'Create the first campus election',
+                      body: electionCount === null ? 'Election module could not be checked yet' : electionCount > 0 ? `${electionCount} election(s) configured` : 'Standard Elections is enabled; create an election and voter roll',
+                      ready: electionCount === null ? null : electionCount > 0,
+                      href: '/admin/elections',
+                    }] : []),
+                  ].map((step) => (
+                    <Link key={step.title} href={step.href} className="flex items-start justify-between gap-3 rounded-xl border border-hairline px-3.5 py-3 transition-colors hover:bg-surface">
+                      <span className="min-w-0">
+                        <span className="block text-[13px] font-semibold text-ink">{step.title}</span>
+                        <span className="mt-1 block text-[12px] leading-5 text-ink-3">{step.body}</span>
+                      </span>
+                      <Badge tone={step.ready === true ? 'green' : step.ready === false ? 'amber' : 'gray'}>
+                        {step.ready === true ? 'Ready' : step.ready === false ? 'Needed' : 'Check'}
+                      </Badge>
+                    </Link>
+                  ))}
+                </div>
+              </>
+            )}
+          </Card>
+        </section>
+      )}
 
       <section className="grid items-start gap-4 xl:grid-cols-[1.15fr_0.85fr]">
         <Card className="min-w-0 p-5 sm:p-6">

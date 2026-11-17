@@ -17,7 +17,7 @@ export class HealthController {
     }
     return {
       status: 'ok',
-      service: 'aass-api',
+      service: 'i-learn-api',
       db,
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),

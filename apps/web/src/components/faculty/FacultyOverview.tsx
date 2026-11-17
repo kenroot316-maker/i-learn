@@ -17,15 +17,17 @@ import {
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { formatDateLong } from '@/lib/format';
-import type { LoadsPayload } from '@/components/registrar/types';
+import type { LoadsPayload, OverviewPayload } from '@/components/registrar/types';
 import { minutesOf, nextToday } from '@/components/faculty/types';
 import { RetryButton } from '@/components/portal/retry';
 import { WorkloadStrip } from '@/components/faculty/WorkloadStrip';
 
 /** /faculty — the day's classes for the signed-in teacher. */
 export function FacultyOverview() {
-  const { user } = useSession();
+  const { user, hasFeature } = useSession();
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const [data, setData] = useState<LoadsPayload | null>(null);
+  const [adminData, setAdminData] = useState<OverviewPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,18 +35,101 @@ export function FacultyOverview() {
     setLoading(true);
     setError(null);
     try {
-      const payload = await api<LoadsPayload>('/academic/loads?mine=true');
-      setData(payload);
+      if (isSuperAdmin) {
+        const payload = await api<OverviewPayload>('/academic/overview');
+        setAdminData(payload);
+        setData(null);
+      } else {
+        const payload = await api<LoadsPayload>('/academic/loads?mine=true');
+        setData(payload);
+        setAdminData(null);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  if (isSuperAdmin && loading) {
+    return (
+      <>
+        <PageHeader title="Academic oversight" sub="Loading the active campus picture…" />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((key) => (
+            <Skeleton key={key} className="h-[104px] rounded-2xl" />
+          ))}
+        </div>
+        <Skeleton className="mt-5 h-64 rounded-2xl" />
+      </>
+    );
+  }
+
+  if (isSuperAdmin && (error || !adminData)) {
+    return (
+      <>
+        <PageHeader title="Academic oversight" />
+        <ErrorNote>{error ?? 'The campus academic summary could not be loaded.'}</ErrorNote>
+        <div className="mt-3">
+          <RetryButton onClick={() => void load()} loading={loading} />
+        </div>
+      </>
+    );
+  }
+
+  if (isSuperAdmin && adminData) {
+    const { counts, academicYear, activeTerm, attendance } = adminData;
+    return (
+      <>
+        <PageHeader
+          title="Academic oversight"
+          sub={`${adminData.campus?.name ?? 'Active campus'} · ${academicYear ? `SY ${academicYear.code}` : 'No school year configured'}${activeTerm ? ` · ${activeTerm.code}` : ''}`}
+          actions={
+            <>
+              <Link href="/registrar/academic">
+                <Button variant="secondary"><Icon name="bookOpen" className="h-4 w-4" /> Academic setup</Button>
+              </Link>
+              <Link href="/registrar/students">
+                <Button><Icon name="users" className="h-4 w-4" /> Student register</Button>
+              </Link>
+            </>
+          }
+        />
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <StatCard label="Learners on register" value={counts.students} icon="users" hint={`${counts.enrolled} currently enrolled`} />
+          <StatCard label="Sections" value={counts.sections} icon="bookOpen" hint={`${counts.capacity} available seats`} />
+          <StatCard label="Subject loads" value={counts.loads} icon="chartBar" hint={`${counts.subjects} subjects configured`} />
+          <StatCard label="Attendance" value={attendance.rate === null ? '—' : `${Math.round(attendance.rate)}%`} icon="checkCircle" hint={attendance.marked ? `${attendance.marked} marks · ${attendance.isToday ? 'today' : 'latest recorded day'}` : 'No attendance recorded yet'} />
+        </div>
+
+        <div className="mt-5 grid gap-5 lg:grid-cols-2">
+          <Card>
+            <CardHeader title="Academic setup" sub="Network administrators can review the active campus configuration here." />
+            <div className="space-y-3 px-5 pb-5">
+              <AdminRow label="School year" value={academicYear?.code ?? 'Not configured'} ready={!!academicYear} />
+              <AdminRow label="Active term" value={activeTerm?.code ?? 'Not configured'} ready={!!activeTerm} />
+              <AdminRow label="Sections and subjects" value={`${counts.sections} sections · ${counts.subjects} subjects`} ready={counts.sections > 0 && counts.subjects > 0} />
+              <Link href="/registrar/academic" className="inline-flex pt-1 text-[13px] font-semibold text-accent hover:underline">Open academic setup</Link>
+            </div>
+          </Card>
+          <Card>
+            <CardHeader title="Oversight workspaces" sub="Open the existing operational tools without using a teacher-only dashboard." />
+            <div className="grid gap-2 px-5 pb-5 sm:grid-cols-2">
+              <AdminWorkspaceLink href="/faculty/classes" title="Teaching loads" body="Review classes and assignments" />
+              <AdminWorkspaceLink href="/faculty/gradebook" title="Class records" body="Review grades and term status" />
+              <AdminWorkspaceLink href="/faculty/attendance" title="Attendance" body="Review campus attendance records" />
+              {hasFeature('elections') && <AdminWorkspaceLink href="/admin/elections" title="Elections" body="Manage campus voting" />}
+            </div>
+          </Card>
+        </div>
+      </>
+    );
+  }
 
   if (loading) {
     return (
@@ -264,6 +349,27 @@ export function FacultyOverview() {
         </div>
       </div>
     </>
+  );
+}
+
+function AdminRow({ label, value, ready }: { label: string; value: string; ready: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-hairline px-3 py-2.5">
+      <div className="min-w-0">
+        <p className="text-[13px] font-medium text-ink">{label}</p>
+        <p className="mt-0.5 text-[12px] text-ink-3">{value}</p>
+      </div>
+      <Badge tone={ready ? 'green' : 'amber'}>{ready ? 'Ready' : 'Needed'}</Badge>
+    </div>
+  );
+}
+
+function AdminWorkspaceLink({ href, title, body }: { href: string; title: string; body: string }) {
+  return (
+    <Link href={href} className="rounded-xl border border-hairline px-3.5 py-3 transition-colors hover:bg-surface">
+      <p className="text-[13px] font-semibold text-ink">{title}</p>
+      <p className="mt-0.5 text-[12px] text-ink-3">{body}</p>
+    </Link>
   );
 }
 
