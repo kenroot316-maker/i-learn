@@ -1,4 +1,4 @@
-# I-LEARN — I-LEARN School Management System
+# I-LEARN — School Management System
 
 Cloud-based, multi-tenant SaaS for Philippine school networks — **JHS (G7–10), SHS (G11–12), and College on one level-type-driven engine**, serving Catholic and non-Catholic campuses from a single configurable platform.
 
