@@ -24,7 +24,7 @@ import { WorkloadStrip } from '@/components/faculty/WorkloadStrip';
 
 /** /faculty — the day's classes for the signed-in teacher. */
 export function FacultyOverview() {
-  const { user } = useSession();
+  const { user, hasFeature } = useSession();
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
   const [data, setData] = useState<LoadsPayload | null>(null);
   const [adminData, setAdminData] = useState<OverviewPayload | null>(null);
@@ -123,7 +123,7 @@ export function FacultyOverview() {
               <AdminWorkspaceLink href="/faculty/classes" title="Teaching loads" body="Review classes and assignments" />
               <AdminWorkspaceLink href="/faculty/gradebook" title="Class records" body="Review grades and term status" />
               <AdminWorkspaceLink href="/faculty/attendance" title="Attendance" body="Review campus attendance records" />
-              <AdminWorkspaceLink href="/admin/elections" title="Elections" body="Manage campus voting" />
+              {hasFeature('elections') && <AdminWorkspaceLink href="/admin/elections" title="Elections" body="Manage campus voting" />}
             </div>
           </Card>
         </div>
