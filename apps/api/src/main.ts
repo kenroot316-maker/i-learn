@@ -22,9 +22,11 @@ async function bootstrap() {
     : ['http://localhost:3000'];
 
   app.enableCors({
-    // The cors package expects a string, RegExp, or callback here—not an array.
-    // Reflect only explicitly allowed browser origins and support non-browser requests.
-    origin: (origin, callback) => {
+    // Reflect only explicitly allowed browser origins; allow non-browser requests.
+    origin: (
+      origin: string | undefined,
+      callback: (error: Error | null, allow?: boolean) => void,
+    ) => {
       callback(null, !origin || allowedOrigins.includes(origin));
     },
     credentials: true,
