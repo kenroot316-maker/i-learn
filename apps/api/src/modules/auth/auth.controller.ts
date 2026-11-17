@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
   HttpCode,
+  Patch,
   Post,
   Req,
   UnauthorizedException,
@@ -16,7 +18,19 @@ import { IsEmail, IsString, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import { PrismaService } from '../../common/prisma.service';
 import { RateLimiter } from '../elections/elections.rate-limit';
+import { AuditService } from '../audit/audit.service';
+import { explicitPasswordError } from '../users/passwords';
 import { AuthUser, JwtAuthGuard } from './jwt-auth.guard';
+
+export class ChangePasswordDto {
+  @IsString()
+  @MinLength(8)
+  currentPassword!: string;
+
+  @IsString()
+  @MinLength(10)
+  newPassword!: string;
+}
 
 export class LoginDto {
   /**
@@ -39,6 +53,7 @@ export class AuthController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -87,5 +102,59 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   me(@Req() req: { user: AuthUser }) {
     return req.user;
+  }
+
+  /**
+   * A signed-in user may rotate only their own password. The user id is always
+   * taken from the verified JWT — the request body has no target-id field.
+   */
+  @Patch('password')
+  @UseGuards(JwtAuthGuard)
+  async changePassword(
+    @Body() dto: ChangePasswordDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    const problem = explicitPasswordError(dto.newPassword);
+    if (problem) throw new BadRequestException(problem);
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: req.user.sub },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        campusId: true,
+        active: true,
+        passwordHash: true,
+      },
+    });
+    if (!user || !user.active) {
+      throw new UnauthorizedException('Your account is inactive or unavailable.');
+    }
+    if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
+      throw new UnauthorizedException('Current password is incorrect.');
+    }
+    if (dto.newPassword === dto.currentPassword) {
+      throw new BadRequestException('Choose a new password that differs from your current password.');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash },
+      select: { id: true },
+    });
+
+    await this.audit.write({
+      campusId: user.campusId,
+      userId: user.id,
+      actorName: user.name ?? user.email,
+      action: 'user.password_changed',
+      entity: 'User',
+      entityId: user.id,
+      meta: { method: 'self-service' },
+    });
+
+    return { success: true };
   }
 }
