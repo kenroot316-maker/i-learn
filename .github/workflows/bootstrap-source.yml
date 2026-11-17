@@ -17,7 +17,6 @@ jobs:
           tar -xzf /tmp/ilearn-source.tar.gz -C .
           rm -f /tmp/ilearn-source.tar.gz
           rm -rf source-parts
-          rm -f .github/workflows/bootstrap-source.yml
       - name: Commit imported application
         run: |
           git config user.name "github-actions[bot]"
