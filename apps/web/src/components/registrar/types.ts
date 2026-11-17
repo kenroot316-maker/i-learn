@@ -12,7 +12,7 @@ import type { BadgeTone } from '@/components/ui';
 /* ----------------------------------- gate ---------------------------------- */
 
 /** Roles admitted to the registrar portal (mirrors the API's @Roles). */
-export const REGISTRAR_ROLES = ['REGISTRAR', 'PRINCIPAL', 'DEAN'] as const;
+export const REGISTRAR_ROLES = ['SUPER_ADMIN', 'REGISTRAR', 'PRINCIPAL', 'DEAN'] as const;
 
 /* ---------------------------------- levels --------------------------------- */
 
