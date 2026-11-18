@@ -44,7 +44,7 @@ async function call(token, path, { method = 'GET', body } = {}) {
   } catch {
     payload = raw;
   }
-  return { status: response.status, body: payload, raw };
+  return { status: response.status, body: payload, raw, contentType: response.headers.get('content-type') };
 }
 
 async function login(user) {
@@ -120,7 +120,7 @@ async function main() {
   const payments = requireStatus('finance payment ledger loads', paymentsResponse, [200]);
   requireStatus('receivables aging report loads', agingResponse, [200]);
   check('receivables aging CSV downloads', csvResponse.status === 200 &&
-    /text\/csv/i.test(csvResponse.raw ? csvResponse.raw.slice(0, 400) : ''),
+    /text\/csv/i.test(csvResponse.contentType ?? ''),
     `status ${csvResponse.status}, body ${String(csvResponse.raw).slice(0, 100)}`);
 
   check('seeded finance fixtures are visible to accounting',
