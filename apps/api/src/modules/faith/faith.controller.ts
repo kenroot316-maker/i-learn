@@ -472,6 +472,21 @@ export class FaithController {
     return withTenant(this.prisma, campusId, async (tx) => {
       const event = await tx.formationEvent.findFirst({ where: { id } });
       if (!event) throw new NotFoundException('Event not found');
+
+      // RetreatAttendance has its own campusId, but its student foreign key is
+      // a globally unique Student id rather than a (campusId, studentId) pair.
+      // RLS on RetreatAttendance therefore cannot prevent a caller from
+      // attaching a foreign-campus student id to a local event unless we
+      // validate every submitted student against the active tenant first.
+      const submittedStudentIds = [...new Set(dto.entries.map((entry) => entry.studentId))];
+      const localStudents = await tx.student.findMany({
+        where: { id: { in: submittedStudentIds } },
+        select: { id: true },
+      });
+      if (localStudents.length !== submittedStudentIds.length) {
+        throw new NotFoundException('One or more students were not found in this campus');
+      }
+
       for (const entry of dto.entries) {
         await tx.retreatAttendance.upsert({
           where: { eventId_studentId: { eventId: id, studentId: entry.studentId } },
