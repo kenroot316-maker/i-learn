@@ -292,6 +292,14 @@ async function main() {
   const seededDraftAvailableFrom = ctx.seeded.draft?.availableFrom ?? null;
   let termLocked = false;
 
+  // The static fixture date can become historic; move the draft into the future
+  // for this test run so the availability assertion always tests a future time.
+  const futureDraftRelease = await call(faculty.token, `/tasks/${ctx.seeded.draft.id}`, {
+    method: 'PATCH',
+    body: { availableFrom: ISO(DAY) },
+  });
+  checkEq('the draft is configured with a future release time', futureDraftRelease.status, 200);
+
   /* --------------------- 1. route order + tenancy + gate ------------------ */
 
   section('1. Route order, cross-tenant isolation, feature gate');
@@ -557,11 +565,36 @@ async function main() {
 
   section('7. A locked term refuses the push; archiving keeps the gradebook');
 
+  // The real lock state machine is finalize -> principal/registrar review -> lock.
+  // This keeps the matrix aligned with the governance workflow instead of
+  // bypassing the class-record approval gate.
+  const loadId = ctx.loads['MAT-G7'];
+  const termId = sql(hrMain, `SELECT "termId" FROM "SectionSubject" WHERE id = '${loadId}'`);
+  const finalized = await call(faculty.token, '/grading/finalize', {
+    method: 'POST',
+    body: { loadId },
+  });
+  check(
+    'the faculty finalizes the class record first',
+    finalized.status === 200 || finalized.status === 201,
+    errText(finalized),
+  );
+
+  const reviewed = await call(session.registrar.token, '/grading/review/reviewed', {
+    method: 'POST',
+    body: { sectionSubjectId: loadId, termId, note: 'CI verification review.' },
+  });
+  check(
+    'the registrar reviews the finalized record',
+    reviewed.status === 200 || reviewed.status === 201,
+    errText(reviewed),
+  );
+
   const locked = await call(faculty.token, '/grading/lock', {
     method: 'POST',
-    body: { loadId: ctx.loads['MAT-G7'] },
+    body: { loadId },
   });
-  check('the term locks', locked.status === 200 || locked.status === 201, errText(locked));
+  check('the reviewed term locks', locked.status === 200 || locked.status === 201, errText(locked));
   termLocked = locked.status < 300;
 
   try {
@@ -577,9 +610,13 @@ async function main() {
        WHERE e."studentId" = '${ctx.students.Maria.id}' AND s.code = 'MAT-G7' AND g.component = 'PT'`);
     checkEq('and the grade row is untouched by the refused push', unchanged, '17/20');
   } finally {
-    const unlocked = await call(faculty.token, '/grading/unlock', {
+    // Direct break-glass unlock is deliberately restricted to network/campus admins.
+    const unlocked = await call(admin.token, '/grading/unlock', {
       method: 'POST',
-      body: { loadId: ctx.loads['MAT-G7'] },
+      body: { loadId },
+      // SUPER_ADMIN is network-scoped; explicitly select the campus whose
+      // class record is being unlocked.
+      campusId: hrMain,
     });
     termLocked = !(unlocked.status < 300);
   }

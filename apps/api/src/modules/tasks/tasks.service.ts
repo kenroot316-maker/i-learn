@@ -2377,7 +2377,11 @@ export class TasksService {
           submission!.status !== SubmissionStatus.EXCUSED;
         // A learner who must submit in-app but has not is missing. A PAPER or
         // NONE task makes nobody "missing" — there is nothing for them to send.
-        const requiresSubmission = task.submissionMode !== SubmissionMode.NONE;
+        // PAPER is handed in offline; only modes that require an in-app
+        // upload/answer can make a learner "missing" on the digital board.
+        const requiresSubmission =
+          task.submissionMode !== SubmissionMode.NONE &&
+          task.submissionMode !== SubmissionMode.PAPER;
         const missing = requiresSubmission && !submitted && !excused;
         const needsGrading =
           !excused &&
@@ -2430,6 +2434,8 @@ export class TasksService {
           status: row.status,
           excused: row.excused,
           graded: row.score !== null,
+          missing: row.missing,
+          submitted: row.submitted,
         })),
       ),
       rows,

@@ -223,6 +223,12 @@ async function main() {
     { role: 'admin', path: '/admin/elections', label: 'admin-elections' },
     ids.election && { role: 'admin', path: `/admin/elections/${ids.election}`, label: 'admin-election-detail' },
     { role: 'admin', path: '/admin/attendance', label: 'admin-attendance' },
+    // /notifications is a shared page, but each role must get its own
+    // portal shell and own-user inbox context.
+    { role: 'admin', path: '/notifications', label: 'admin-notifications' },
+    { role: 'faculty', path: '/notifications', label: 'faculty-notifications' },
+    { role: 'student', path: '/notifications', label: 'student-notifications' },
+    { role: 'parent', path: '/notifications', label: 'parent-notifications' },
     { role: 'faculty', path: '/faculty/tasks', label: 'faculty-tasks' },
     ids.task && { role: 'faculty', path: `/faculty/tasks/${ids.task}`, label: 'faculty-task-board' },
     ids.task && { role: 'faculty', path: `/faculty/tasks/${ids.task}/grading`, label: 'faculty-task-grading' },
@@ -259,6 +265,9 @@ async function main() {
     exe,
     [
       '--headless=new',
+      // GitHub-hosted Linux runners may restrict user namespaces/shared memory.
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
       `--remote-debugging-port=${PORT}`,
       `--user-data-dir=${profile}`,
       '--no-first-run',

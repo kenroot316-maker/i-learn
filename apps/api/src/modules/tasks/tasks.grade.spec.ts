@@ -507,6 +507,15 @@ describe('boardCounts', () => {
     expect(counts).toMatchObject({ total: 2, excused: 1, submitted: 1, missing: 0 });
   });
 
+  it('does not label non-digital PAPER/NONE tasks as missing or submitted', () => {
+    const counts = boardCounts([
+      { ...s(SubmissionStatus.NOT_STARTED), missing: false, submitted: false },
+      { ...s(SubmissionStatus.EXCUSED, false, true), missing: false, submitted: false },
+      { ...s(SubmissionStatus.NOT_STARTED), missing: false, submitted: false },
+    ]);
+    expect(counts).toMatchObject({ total: 3, excused: 1, submitted: 0, missing: 0 });
+  });
+
   it('separates graded from ungraded, and does not put an excused learner in the grading queue', () => {
     const counts = boardCounts([
       s(SubmissionStatus.GRADED, true),

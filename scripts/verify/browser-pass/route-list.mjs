@@ -41,6 +41,12 @@ export const ROUTES = [
   ['/apply/status', 'public'],
   ['/apply/submitted', 'public'],
   ['/account', 'admin'],
+  // The notification inbox lives outside any single portal and must render
+  // under each role's own AppShell; the bell is visible in every portal.
+  ['/notifications', 'admin'],
+  ['/notifications', 'faculty'],
+  ['/notifications', 'student'],
+  ['/notifications', 'parent'],
   ['/dashboard', 'admin'],
   ['/admin', 'admin'],
   ['/admin/announcements', 'admin'],
@@ -102,6 +108,7 @@ export const ROUTES = [
 const PREFIX_ROLE = [
   [/^\/(apply)?(\/|$)/, 'public'], // `/apply` is signed-out; `/` is handled below
   [/^\/($|sign-in)/, 'public'],
+  [/^\/notifications(\/|$)/, 'admin'],
   [/^\/(admin|account|dashboard|faith)(\/|$)/, 'admin'],
   [/^\/(faculty|scan)(\/|$)/, 'faculty'],
   [/^\/registrar(\/|$)/, 'registrar'],
