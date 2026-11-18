@@ -265,6 +265,9 @@ async function main() {
     exe,
     [
       '--headless=new',
+      // GitHub-hosted Linux runners may restrict user namespaces/shared memory.
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
       `--remote-debugging-port=${PORT}`,
       `--user-data-dir=${profile}`,
       '--no-first-run',
