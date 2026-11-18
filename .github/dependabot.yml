@@ -9,6 +9,13 @@ updates:
       time: "09:00"
       timezone: Asia/Manila
     open-pull-requests-limit: 8
+    # Do not auto-propose incompatible major framework/ORM migrations in routine
+    # dependency PRs. Major upgrades require a dedicated migration branch and
+    # explicit review of API, Prisma schema/client, and build-runtime changes.
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
     groups:
       npm-minor-and-patch:
         applies-to: version-updates
