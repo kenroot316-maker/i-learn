@@ -253,6 +253,9 @@ describe('ExcusesService.decide — approval excuses the historical attendance',
         findFirst: jest.fn().mockResolvedValue(backfilledLetter),
         update,
       },
+      enrollment: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'enrollment-backfill-1' }]),
+      },
       attendanceRecord: { updateMany },
       student: {
         findMany: jest.fn().mockResolvedValue([
@@ -268,7 +271,12 @@ describe('ExcusesService.decide — approval excuses the historical attendance',
     const result = await service(tx).decide(CAMPUS, 'ex-backfill-1', { status: 'APPROVED' }, reviewerCaller as never);
 
     expect(updateMany).toHaveBeenCalledWith({
-      where: { campusId: CAMPUS, studentId: 's-1', date: dayOf(PAST_DATE) },
+      where: {
+        campusId: CAMPUS,
+        enrollmentId: { in: ['enrollment-backfill-1'] },
+        date: dayOf(PAST_DATE),
+        status: { not: 'EXCUSED' },
+      },
       data: { status: 'EXCUSED' },
     });
     expect(result.attendanceUpdated).toBe(1);
@@ -293,6 +301,7 @@ describe('ExcusesService.decide — approval excuses the historical attendance',
     });
     const tx = {
       excuseLetter: { findFirst: jest.fn().mockResolvedValue(backfilledLetter), update },
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enrollment-backfill-1' }]) },
       attendanceRecord: { updateMany },
       student: { findMany: jest.fn().mockResolvedValue([]) },
     };
