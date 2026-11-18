@@ -274,7 +274,7 @@ async function main() {
 
   const board = await call(faculty.token, `/attendance/sessions/${ctx.open.id}`);
   checkEq('GET /attendance/sessions/:id answers', board.status, 200);
-  checkEq('every enrolled learner is listed, marked or not', board.body.summary.total, 2);
+  checkEq('every enrolled learner is listed, marked or not', board.body.summary.total, 4);
   checkEq('two are marked', board.body.summary.marked, 2);
   checkEq('the board names the section', board.body.session.sectionName, 'Amethyst');
   checkEq('and the subject', board.body.session.subjectCode, 'MAT-G7');
