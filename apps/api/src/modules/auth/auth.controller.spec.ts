@@ -2,6 +2,7 @@ import { BadRequestException, HttpException, UnauthorizedException } from '@nest
 import * as bcrypt from 'bcryptjs';
 import { RateLimiter } from '../../common/rate-limiter';
 import { AuthController } from './auth.controller';
+import { authVersionForUser } from './auth-version';
 
 describe('AuthController self-service password change', () => {
   const currentPassword = 'Current-Password-42';
@@ -43,6 +44,30 @@ describe('AuthController self-service password change', () => {
     prisma.user.update.mockResolvedValue({ id: user.id });
     audit.write.mockResolvedValue(undefined);
     controller = new AuthController(prisma as never, jwt as never, audit as never);
+  });
+
+  it('issues tokens bound to the current password hash, role and campus', async () => {
+    jwt.signAsync.mockResolvedValue('signed-token');
+
+    const result = await controller.login(
+      { email: ' Admin@Example.Test ', password: currentPassword },
+      { ip: '203.0.113.8' } as never,
+    );
+
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { email: 'admin@example.test' },
+    });
+    expect(jwt.signAsync).toHaveBeenCalledWith(expect.objectContaining({
+      sub: user.id,
+      role: 'SUPER_ADMIN',
+      campusId: null,
+      authVersion: authVersionForUser(user.passwordHash, 'SUPER_ADMIN', null),
+    }));
+    expect(result).toMatchObject({
+      accessToken: 'signed-token',
+      user: { id: user.id, email: user.email, role: 'SUPER_ADMIN', campusId: null },
+    });
+    expect(JSON.stringify(result)).not.toContain(user.passwordHash);
   });
 
   it('changes only the authenticated user password and writes a secret-free audit event', async () => {
