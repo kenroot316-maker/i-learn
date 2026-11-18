@@ -58,24 +58,25 @@ export class AuthController {
   ) {}
 
   /**
-   * Login is the one endpoint an unauthenticated stranger can hammer, so it is
-   * the one that gets a limiter (same dependency-free fixed-window limiter the
-   * elections module uses): 20 attempts per source IP per minute — far above
-   * any human's retry rate, low enough to make credential stuffing pointless.
+   * Login is the one endpoint an unauthenticated stranger can hammer. Apply
+   * both a campus-NAT-friendly IP ceiling and a tighter per-account ceiling:
+   * one school network can have many people signing in at once, but one source
+   * IP still cannot make unlimited guesses against a single account.
    *
-   * Honest tradeoff, stated: the key is the socket address, and behind a
-   * same-origin proxy (and any NAT'd campus lab) many humans share one IP, so
-   * the ceiling is deliberately generous and this is a brake, not a lockout.
-   * Keying by email instead would let an attacker lock a victim OUT of their
-   * own login, which is the worse failure.
+   * This remains a per-warm-instance abuse brake, not a distributed lockout.
+   * The Vercel Express entrypoint trusts its single platform proxy hop so
+   * req.ip resolves to the public client IP rather than the internal edge IP.
+   * Do not key by email alone: an attacker could lock a victim out remotely.
    */
   @Post('login')
   @HttpCode(200)
   async login(@Body() dto: LoginDto, @Req() req: Request) {
-    RateLimiter.check(`login:${req.ip ?? 'unknown'}`, 20, 60_000);
     // Belt-and-suspenders: the DTO @Transform covers the HTTP path; this also
     // covers direct calls (specs, future services) that bypass class-transformer.
     const email = dto.email.trim().toLowerCase();
+    const sourceIp = req.ip ?? 'unknown';
+    RateLimiter.check(`login:ip:${sourceIp}`, 60, 60_000);
+    RateLimiter.check(`login:account:${sourceIp}:${email}`, 5, 60_000);
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user || !user.active || !(await bcrypt.compare(dto.password, user.passwordHash))) {
       throw new UnauthorizedException('Invalid credentials');
