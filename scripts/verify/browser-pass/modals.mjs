@@ -64,7 +64,8 @@ if (!exe) { console.log('no browser found'); process.exit(1); }
 mkdirSync(join(OUT, '_p'), { recursive: true });
 
 const proc = spawn(exe, [
-  '--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(OUT, '_p')}`,
+  '--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
+  `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(OUT, '_p')}`,
   '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank',
 ], { stdio: 'ignore' });
 
