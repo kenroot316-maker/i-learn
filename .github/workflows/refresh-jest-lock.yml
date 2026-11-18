@@ -1,0 +1,51 @@
+name: Refresh Jest 30 lockfile
+
+on:
+  push:
+    branches:
+      - deps/jest30-api-toolchain
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-lockfile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out dependency branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Update the API Jest toolchain and lockfile
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = 'apps/api/package.json';
+          const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
+          pkg.devDependencies ??= {};
+          pkg.devDependencies.jest = '^30.5.2';
+          pkg.devDependencies['@types/jest'] = '^30.0.0';
+          fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
+          NODE
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Commit updated manifest and lockfile
+        run: |
+          if git diff --quiet -- apps/api/package.json package-lock.json; then
+            echo "Jest dependency manifest and lockfile are already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps/api/package.json package-lock.json
+          git commit -m "Upgrade API Jest tooling to version 30"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
