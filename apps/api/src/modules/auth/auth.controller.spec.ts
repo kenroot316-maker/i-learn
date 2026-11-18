@@ -15,6 +15,7 @@ describe('AuthController self-service password change', () => {
     campusId: null as string | null,
     active: true,
     passwordHash: '',
+    sessionGeneration: 0,
   };
 
   const prisma = {
@@ -90,7 +91,7 @@ describe('AuthController self-service password change', () => {
       sub: user.id,
       role: 'SUPER_ADMIN',
       campusId: null,
-      authVersion: authVersionForUser(user.passwordHash, 'SUPER_ADMIN', null),
+      authVersion: authVersionForUser(user.passwordHash, 'SUPER_ADMIN', null, 0),
     }));
     expect(result).toMatchObject({
       accessToken: 'signed-token',
