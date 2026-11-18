@@ -488,12 +488,19 @@ export interface BoardCounts {
  * The board's summary line — the teacher's default screen answers "who has not
  * submitted, and what still needs grading" without a second click.
  *
- * `submitted + missing + excused === total`, and `total` is the section's
- * enrolment count rather than the number of submission rows, so a student who
- * has never opened the task is *counted* rather than absent from the arithmetic.
+ * For digitally-submitted work, submitted + missing + excused accounts
+ * for the class. PAPER/NONE tasks can leave learners outside those counters:
+ * they have no in-app submission requirement and must not be called "missing".
  */
 export function boardCounts(
-  statuses: ReadonlyArray<{ status: SubmissionStatus; excused: boolean; graded: boolean }>,
+  statuses: ReadonlyArray<{
+    status: SubmissionStatus;
+    excused: boolean;
+    graded: boolean;
+    /** Explicit task-mode aware value from the board row; absent keeps legacy inference. */
+    missing?: boolean;
+    submitted?: boolean;
+  }>,
 ): BoardCounts {
   const counts: BoardCounts = {
     total: statuses.length,
@@ -509,12 +516,18 @@ export function boardCounts(
       counts.excused += 1;
       continue;
     }
-    if (row.status === SubmissionStatus.NOT_STARTED || row.status === SubmissionStatus.IN_PROGRESS) {
+    const inferredMissing =
+      row.status === SubmissionStatus.NOT_STARTED || row.status === SubmissionStatus.IN_PROGRESS;
+    const missing = row.missing ?? inferredMissing;
+    const submitted = row.submitted ?? !inferredMissing;
+
+    if (missing) {
       counts.missing += 1;
-    } else {
-      counts.submitted += 1;
-      if (row.status === SubmissionStatus.LATE) counts.late += 1;
+      continue;
     }
+    if (!submitted) continue; // PAPER/NONE: no in-app work is expected.
+    counts.submitted += 1;
+    if (row.status === SubmissionStatus.LATE) counts.late += 1;
     if (row.graded) counts.graded += 1;
     else counts.ungraded += 1;
   }
