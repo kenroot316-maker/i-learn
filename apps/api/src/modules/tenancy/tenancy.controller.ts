@@ -74,9 +74,32 @@ export class TenancyController {
     });
   }
 
+  /**
+   * Campus directory used by every portal to resolve its session context.
+   * Network roles may select any campus; a campus-bound account receives only
+   * its own row. Return only fields required by the session switcher and the
+   * admin campus list — never the full Campus record (which includes the
+   * admission code and other internal configuration).
+   */
   @Get('campuses')
-  listCampuses() {
-    return this.prisma.campus.findMany({ orderBy: { name: 'asc' } });
+  listCampuses(@Req() req: { user: AuthUser }) {
+    const isNetworkRole =
+      req.user.role === Role.SUPER_ADMIN || req.user.role === Role.HR_OFFICER;
+    if (!isNetworkRole && !req.user.campusId) return [];
+
+    return this.prisma.campus.findMany({
+      ...(isNetworkRole ? {} : { where: { id: req.user.campusId! } }),
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        levelTypes: true,
+        faithFormationEnabled: true,
+        featureFlags: true,
+        createdAt: true,
+      },
+      orderBy: { name: 'asc' },
+    });
   }
 
   /**
