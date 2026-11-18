@@ -210,8 +210,20 @@ async function main() {
         ],
       },
     }), [201]);
-  check('grade save acknowledges exactly three score cells',
-    saveScores.saved === 3 && saveScores.cleared === 0);
+  check('grade save acknowledges all three submitted score cells',
+    saveScores.submitted === 3 && saveScores.cleared === 0 &&
+    Number.isInteger(saveScores.saved) && saveScores.saved >= 0 && saveScores.saved <= 3);
+
+  // The API counts only rows that actually changed in saved; unchanged
+  // existing scores are intentionally skipped. Verify persisted values from
+  // the read model instead of assuming all three writes were new.
+  const sheetAfterSave = requireStatus('gradebook reloads the saved component scores',
+    await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
+  const mariaSaved = sheetAfterSave.rows?.find((row) => row.enrollmentId === mariaRow.enrollmentId);
+  check("gradebook persists Maria's exact WW, PT and QA component values",
+    mariaSaved?.components?.WW?.raw === 82 &&
+    mariaSaved?.components?.PT?.raw === 85 &&
+    mariaSaved?.components?.QA?.raw === 88);
 
   const manualFinal = await call(faculty.token, '/grading/scores', {
     method: 'POST',
