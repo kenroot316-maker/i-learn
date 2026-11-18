@@ -56,6 +56,7 @@ export class JwtAuthGuard implements CanActivate {
         name: true,
         active: true,
         passwordHash: true,
+        sessionGeneration: true,
       },
     });
     if (!account || !account.active) {
@@ -66,7 +67,7 @@ export class JwtAuthGuard implements CanActivate {
     // this release. New tokens are bound to a fingerprint of the stored
     // password hash + current role + campus; resets and privilege changes
     // invalidate them immediately without storing a session table.
-    if (!authVersionMatches(account.passwordHash, account.role, account.campusId, claims.authVersion)) {
+    if (!authVersionMatches(account.passwordHash, account.role, account.campusId, claims.authVersion, account.sessionGeneration)) {
       throw new UnauthorizedException('Your session is no longer valid. Please sign in again.');
     }
 
