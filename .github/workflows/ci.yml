@@ -329,9 +329,11 @@ jobs:
         with:
           name: ilearn-browser-integration
           path: |
-            .browser-pass/
+            .browser-pass/*.png
+            .browser-pass/results.json
+            .browser-pass/browser.log
             /tmp/ilearn-api.log
             /tmp/ilearn-web.log
           if-no-files-found: ignore
           include-hidden-files: true
-          retention-days: 14
+          retention-days: 3
