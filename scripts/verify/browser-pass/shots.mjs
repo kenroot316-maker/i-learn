@@ -151,6 +151,7 @@ async function main() {
   const roles = {};
   for (const [name, email] of [
     ['admin', 'campusadmin@aass.local'],
+    ['superadmin', 'superadmin@aass.local'],
     ['faculty', 'faculty@aass.local'],
     ['student', 'juan@aass.local'],
     ['parent', 'parent@aass.local'],
@@ -220,6 +221,48 @@ async function main() {
 
   // 3. route plan ----------------------------------------------------------
   const plan = [
+    {
+      role: 'superadmin',
+      path: '/admin',
+      label: 'superadmin-module-directory',
+      expect: /All platform modules[\s\S]*Election management[\s\S]*Voting portal/,
+    },
+    {
+      role: 'superadmin',
+      path: '/registrar',
+      label: 'superadmin-registrar-portal',
+      expect: /Registrar/,
+    },
+    {
+      role: 'superadmin',
+      path: '/faculty',
+      label: 'superadmin-faculty-oversight',
+      expect: /Academic oversight/,
+    },
+    {
+      role: 'superadmin',
+      path: '/finance',
+      label: 'superadmin-finance-portal',
+      expect: /Overview/,
+    },
+    {
+      role: 'superadmin',
+      path: '/admin/network',
+      label: 'superadmin-network-control',
+      expect: /Network Overview/,
+    },
+    {
+      role: 'superadmin',
+      path: '/admin/elections',
+      label: 'superadmin-election-management',
+      expect: /Elections/,
+    },
+    {
+      role: 'superadmin',
+      path: '/vote',
+      label: 'superadmin-voting-portal',
+      expect: /Elections/,
+    },
     { role: 'admin', path: '/admin/elections', label: 'admin-elections' },
     ids.election && { role: 'admin', path: `/admin/elections/${ids.election}`, label: 'admin-election-detail' },
     { role: 'admin', path: '/admin/attendance', label: 'admin-attendance' },

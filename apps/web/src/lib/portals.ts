@@ -118,7 +118,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       items: [
         { label: 'Elections', href: '/admin/elections', icon: 'ballot', feature: 'elections' },
         {
-          label: 'Attendance',
+          label: 'ID scan oversight',
           href: '/admin/attendance',
           icon: 'scan',
           feature: 'attendance.idScan',
@@ -128,11 +128,30 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       ],
     },
     {
-      heading: 'Operations',
+      heading: 'Academics',
       items: [
         { label: 'Academic administration', href: '/registrar', icon: 'bookOpen', roles: ['SUPER_ADMIN'] },
-        { label: 'Classes & gradebook', href: '/faculty', icon: 'chartBar', roles: ['SUPER_ADMIN'] },
+        { label: 'Admissions', href: '/registrar/admissions', icon: 'clipboard', roles: ['SUPER_ADMIN'] },
+        { label: 'Student records', href: '/registrar/students', icon: 'users', roles: ['SUPER_ADMIN'] },
+        { label: 'Enrollment', href: '/registrar/enrollment', icon: 'clipboardCheck', roles: ['SUPER_ADMIN'] },
+        { label: 'Academic setup', href: '/registrar/academic', icon: 'bookOpen', roles: ['SUPER_ADMIN'] },
+        { label: 'Grade approvals', href: '/registrar/approvals', icon: 'checkCircle', roles: ['SUPER_ADMIN'] },
+        { label: 'DepEd reports', href: '/registrar/reports', icon: 'docText', roles: ['SUPER_ADMIN'] },
+        { label: 'Classes', href: '/faculty/classes', icon: 'bookOpen', roles: ['SUPER_ADMIN'] },
+        { label: 'Attendance sheets', href: '/faculty/attendance', icon: 'checkCircle', roles: ['SUPER_ADMIN'] },
+        { label: 'Gradebook', href: '/faculty/gradebook', icon: 'chartBar', roles: ['SUPER_ADMIN'] },
+        { label: 'Academic tasks', href: '/faculty/tasks', icon: 'clipboardCheck', roles: ['SUPER_ADMIN'], feature: 'tasks' },
+      ],
+    },
+    {
+      heading: 'Business Office',
+      items: [
         { label: 'Finance office', href: '/finance', icon: 'wallet', roles: ['SUPER_ADMIN'] },
+      ],
+    },
+    {
+      heading: 'Formation',
+      items: [
         { label: 'Faith Formation', href: '/faith', icon: 'sparkle', roles: ['SUPER_ADMIN'], faithOnly: true },
       ],
     },

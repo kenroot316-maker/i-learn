@@ -29,17 +29,19 @@ export function AppShell({ portal, children }: { portal: PortalKey; children: Re
     );
   }
 
-  const sections = PORTAL_NAV[portal].map((section) => ({
-    ...section,
-    items: section.items.filter(
-      (item) =>
-        (!item.faithOnly || faithEnabled) &&
-        (!item.feature || hasFeature(item.feature)) &&
-        // NavItem.roles is a courtesy filter (the API enforces for real), but a
-        // link the API 403s must never be shown — it reads as a broken product.
-        (!item.roles || (user?.role != null && item.roles.includes(user.role))),
-    ),
-  }));
+  const sections = PORTAL_NAV[portal]
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) =>
+          (!item.faithOnly || faithEnabled) &&
+          (!item.feature || hasFeature(item.feature)) &&
+          // NavItem.roles is a courtesy filter (the API enforces for real), but a
+          // link the API 403s must never be shown — it reads as a broken product.
+          (!item.roles || (user?.role != null && item.roles.includes(user.role))),
+      ),
+    }))
+    .filter((section) => section.items.length > 0);
 
   return (
     <div className="flex min-h-screen bg-[#f6f7fb] text-ink">
