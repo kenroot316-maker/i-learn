@@ -19,7 +19,7 @@ import { assertFeatureEnabled } from '../../common/feature-flags';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
 import { isoDay, manilaDayOf } from '../academic/academic.util';
-import { RateLimiter } from './elections.rate-limit';
+import { RateLimiter } from '../../common/rate-limiter';
 import {
   BallotError,
   ballotHash,

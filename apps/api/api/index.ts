@@ -31,6 +31,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { AppModule } from '../src/app.module';
+import { hardenApiExpress } from '../src/common/api-security';
 
 /** Mirrors src/main.ts. */
 const GLOBAL_PREFIX = 'v1';
@@ -49,6 +50,7 @@ async function buildHandler(): Promise<InvokeHandler> {
   });
   app.setGlobalPrefix(GLOBAL_PREFIX);
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  hardenApiExpress(expressApp);
 
   const configuredOrigins = process.env.CORS_ORIGIN
     ?.split(',')
