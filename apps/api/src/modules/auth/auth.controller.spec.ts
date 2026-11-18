@@ -47,6 +47,34 @@ describe('AuthController self-service password change', () => {
     controller = new AuthController(prisma as never, jwt as never, audit as never);
   });
 
+  it('limits retries for one account without locking other users behind the same campus IP', async () => {
+    jwt.signAsync.mockResolvedValue('signed-token');
+    const ip = '198.51.100.25';
+    const dto = { email: user.email, password: currentPassword };
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await controller.login(dto, { ip } as Request);
+    }
+
+    await expect(controller.login(dto, { ip } as Request)).rejects.toMatchObject({
+      status: 429,
+    });
+
+    // A different account behind the same NAT still gets its own retry budget.
+    const other = await controller.login(
+      { email: 'other@example.test', password: currentPassword },
+      { ip } as Request,
+    );
+    expect(other.accessToken).toBe('signed-token');
+  });
+
+  it('keeps the source-IP ceiling generous for a campus NAT while retaining a hard cap', () => {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      RateLimiter.check('login:ip:198.51.100.26', 60, 60_000);
+    }
+    expect(() => RateLimiter.check('login:ip:198.51.100.26', 60, 60_000)).toThrow(HttpException);
+  });
+
   it('issues tokens bound to the current password hash, role and campus', async () => {
     jwt.signAsync.mockResolvedValue('signed-token');
 
