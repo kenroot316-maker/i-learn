@@ -154,16 +154,22 @@ export class NotificationsService {
     audience: string[],
     payload: NotificationPayload,
   ): Promise<number> {
-    const users = await this.prisma.user.findMany({
-      where: {
-        campusId,
-        active: true,
-        ...(audience.includes('ALL')
-          ? {}
-          : { role: { in: audience.filter((key) => key !== 'ALL') as Role[] } }),
-      },
-      select: { id: true },
-    });
+    // User carries FORCE RLS. Recipient discovery must establish this
+    // campus transaction just like the notification write; a direct Prisma
+    // query outside withTenant() sees no campus rows and silently delivers
+    // nothing to announcement audiences.
+    const users = await withTenant(this.prisma, campusId, (tx) =>
+      tx.user.findMany({
+        where: {
+          campusId,
+          active: true,
+          ...(audience.includes('ALL')
+            ? {}
+            : { role: { in: audience.filter((key) => key !== 'ALL') as Role[] } }),
+        },
+        select: { id: true },
+      }),
+    );
     return this.emit(campusId, users.map((user) => user.id), payload);
   }
 
