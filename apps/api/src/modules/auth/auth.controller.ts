@@ -90,7 +90,7 @@ export class AuthController {
       // The session is bound to the current password hash, role and campus.
       // A password reset or privilege/campus change invalidates old tokens on
       // every API instance without a schema migration or process-local cache.
-      authVersion: authVersionForUser(user.passwordHash, user.role, user.campusId),
+      authVersion: authVersionForUser(user.passwordHash, user.role, user.campusId, user.sessionGeneration),
     });
     return {
       accessToken: token,
