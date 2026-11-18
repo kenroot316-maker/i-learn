@@ -94,7 +94,7 @@ describe('UsersController session generation', () => {
   it('does not increment the session generation for unrelated profile changes', async () => {
     await controller.update(target.id, { name: 'Updated Staff Name' }, { user: admin } as never);
 
-    const [, input] = prisma.user.update.mock.calls[0];
+    const [input] = prisma.user.update.mock.calls[0];
     expect(input.data).toEqual({ name: 'Updated Staff Name' });
     expect(input.data).not.toHaveProperty('sessionGeneration');
   });
@@ -102,7 +102,7 @@ describe('UsersController session generation', () => {
   it('does not increment the generation when the active state is unchanged', async () => {
     await controller.update(target.id, { active: true }, { user: admin } as never);
 
-    const [, input] = prisma.user.update.mock.calls[0];
+    const [input] = prisma.user.update.mock.calls[0];
     expect(input.data).toEqual({ active: true });
     expect(input.data).not.toHaveProperty('sessionGeneration');
   });
