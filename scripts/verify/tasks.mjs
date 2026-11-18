@@ -574,13 +574,21 @@ async function main() {
     method: 'POST',
     body: { loadId },
   });
-  check('the faculty finalizes the class record first', finalized.status === 200, errText(finalized));
+  check(
+    'the faculty finalizes the class record first',
+    finalized.status === 200 || finalized.status === 201,
+    errText(finalized),
+  );
 
   const reviewed = await call(session.registrar.token, '/grading/review/reviewed', {
     method: 'POST',
     body: { sectionSubjectId: loadId, termId, note: 'CI verification review.' },
   });
-  check('the registrar reviews the finalized record', reviewed.status === 200, errText(reviewed));
+  check(
+    'the registrar reviews the finalized record',
+    reviewed.status === 200 || reviewed.status === 201,
+    errText(reviewed),
+  );
 
   const locked = await call(faculty.token, '/grading/lock', {
     method: 'POST',
@@ -606,6 +614,9 @@ async function main() {
     const unlocked = await call(admin.token, '/grading/unlock', {
       method: 'POST',
       body: { loadId },
+      // SUPER_ADMIN is network-scoped; explicitly select the campus whose
+      // class record is being unlocked.
+      campusId: hrMain,
     });
     termLocked = !(unlocked.status < 300);
   }
