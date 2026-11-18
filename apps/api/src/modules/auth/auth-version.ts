@@ -3,8 +3,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 /**
  * Stable, non-reversible fingerprint for the current credential + access
  * scope. It is carried inside the signed JWT, never returned as profile data.
- * No new database/session table is required: changing the bcrypt hash, role or
- * campus changes this fingerprint and invalidates previously issued tokens.
+ * A persistent per-user generation also makes disable/re-enable cycles
+ * permanently invalidate pre-existing tokens. No session table is required.
  */
 export function authVersionForUser(
   passwordHash: string,
