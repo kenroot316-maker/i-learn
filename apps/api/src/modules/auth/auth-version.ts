@@ -12,15 +12,22 @@ export function authVersionForUser(
   campusId: string | null | undefined,
   sessionGeneration = 0,
 ): string {
-  return createHash('sha256')
+  const hash = createHash('sha256')
     .update(passwordHash)
     .update('\0')
     .update(role)
     .update('\0')
-    .update(campusId ?? '')
-    .update('\0')
-    .update(String(sessionGeneration))
-    .digest('hex');
+    .update(campusId ?? '');
+
+  // Generation 0 is the rollout compatibility state. Preserve the exact
+  // pre-generation fingerprint so deployment does not sign out every active
+  // user. The first disable/re-enable transition increments to 1 and adds an
+  // epoch suffix, permanently invalidating all generation-0 tokens.
+  if (sessionGeneration > 0) {
+    hash.update('\0').update(String(sessionGeneration));
+  }
+
+  return hash.digest('hex');
 }
 
 export function authVersionMatches(
