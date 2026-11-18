@@ -93,7 +93,7 @@ async function main() {
   const mariaChild = childByName(parentChildren.children ?? [], 'Maria', 'Santos');
   const juanChild = childByName(parentChildren.children ?? [], 'Juan', 'Dela Cruz');
   const angelChild = childByName(parent2Children.children ?? [], 'Angel', 'Reyes');
-  const beaChild = childByName(parent2Children.children ?? [], 'Bea', 'Torres');
+  const beaChild = childByName(parent2Children.children ?? [], 'Bea', 'Reyes');
 
   check('Luz sees Maria and Juan, but not another family’s children',
     Boolean(mariaChild && juanChild) &&
