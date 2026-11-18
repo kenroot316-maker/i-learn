@@ -53,17 +53,17 @@ describe('AuthController self-service password change', () => {
     const dto = { email: user.email, password: currentPassword };
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      await controller.login(dto, { ip } as Request);
+      await controller.login(dto, { ip } as never);
     }
 
-    await expect(controller.login(dto, { ip } as Request)).rejects.toMatchObject({
+    await expect(controller.login(dto, { ip } as never)).rejects.toMatchObject({
       status: 429,
     });
 
     // A different account behind the same NAT still gets its own retry budget.
     const other = await controller.login(
       { email: 'other@example.test', password: currentPassword },
-      { ip } as Request,
+      { ip } as never,
     );
     expect(other.accessToken).toBe('signed-token');
   });
