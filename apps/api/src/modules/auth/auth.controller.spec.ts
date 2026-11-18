@@ -1,5 +1,6 @@
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, HttpException, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import { RateLimiter } from '../../common/rate-limiter';
 import { AuthController } from './auth.controller';
 
 describe('AuthController self-service password change', () => {
@@ -35,6 +36,7 @@ describe('AuthController self-service password change', () => {
   };
 
   beforeEach(async () => {
+    RateLimiter.reset();
     jest.clearAllMocks();
     user.passwordHash = await bcrypt.hash(currentPassword, 10);
     prisma.user.findUnique.mockResolvedValue({ ...user });
@@ -113,6 +115,19 @@ describe('AuthController self-service password change', () => {
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
 
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it('throttles password verification before performing database or bcrypt work', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      RateLimiter.check(`password-change:${request.user.sub}`, 5, 5 * 60_000);
+    }
+
+    await expect(
+      controller.changePassword({ currentPassword, newPassword }, request),
+    ).rejects.toBeInstanceOf(HttpException);
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
   });
