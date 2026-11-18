@@ -195,6 +195,17 @@ async function main() {
   }
   {
     const s = roles.student;
+    const list = pickList((await api('/student/tasks', s.token, s.tenant)).body);
+    const pick = list.find((t) => t.status === 'PUBLISHED') ?? list[0];
+    if (!pick?.id || typeof pick.title !== 'string') {
+      throw new Error('the seeded student has no visible task to use for the task-detail browser route');
+    }
+    ids.studentTask = pick.id;
+    ids.studentTaskTitle = pick.title;
+    console.log(`tasks visible to student: ${list.length} — picking ${pick.title} ${ids.studentTask}`);
+  }
+  {
+    const s = roles.student;
     const list = pickList((await api('/elections/mine', s.token, s.tenant)).body);
     const pick = list.find((e) => e.status === 'OPEN') ?? list[0];
     ids.myElection = pick?.id ?? ids.election;
@@ -279,7 +290,7 @@ async function main() {
     { role: 'faculty', path: '/faculty/attendance', label: 'faculty-attendance' },
     { role: 'faculty', path: '/scan', label: 'scan-kiosk' },
     { role: 'student', path: '/student/tasks', label: 'student-tasks' },
-    ids.task && { role: 'student', path: `/student/tasks/${ids.task}`, label: 'student-task-detail' },
+    ids.studentTask && { role: 'student', path: `/student/tasks/${ids.studentTask}`, label: 'student-task-detail', expect: new RegExp(String(ids.studentTaskTitle).replace(/[.*+?^${}()|[\\]\\]/g, '\\    ids.task && { role: 'student', path: `/student/tasks/${ids.task}`, label: 'student-task-detail' },')) },
     { role: 'student', path: '/vote', label: 'vote-list' },
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}`, label: 'vote-election-page' },
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}/ballot`, label: 'vote-ballot' },
@@ -523,6 +534,7 @@ async function main() {
       r.exceptions.length ||
       r.missing ||
       r.brokenImages ||
+      r.consoleErrors.length ||
       r.phoneOverflowPx > 0 ||
       r.overflowPx > 0 ||
       r.status >= 400,
@@ -535,6 +547,7 @@ async function main() {
       if (r.status >= 400) console.log(`  http ${r.status}`);
       if (r.exceptions.length) console.log(`  exceptions: ${r.exceptions.join(' | ')}`);
       if (r.brokenImages) console.log(`  broken images: ${r.brokenImages}`);
+      if (r.consoleErrors.length) console.log(`  console errors: ${r.consoleErrors.join(' | ')}`);
       if (r.phoneOverflowPx > 0) console.log(`  phone overflow: ${r.phoneOverflowPx}px`);
       if (r.errorBoundary) console.log(`  error boundary text: ${r.head}`);
     }
