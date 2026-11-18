@@ -17,7 +17,7 @@ import { Transform } from 'class-transformer';
 import { IsEmail, IsString, MinLength } from 'class-validator';
 import type { Request } from 'express';
 import { PrismaService } from '../../common/prisma.service';
-import { RateLimiter } from '../elections/elections.rate-limit';
+import { RateLimiter } from '../../common/rate-limiter';
 import { AuditService } from '../audit/audit.service';
 import { explicitPasswordError } from '../users/passwords';
 import { AuthUser, JwtAuthGuard } from './jwt-auth.guard';
@@ -114,6 +114,9 @@ export class AuthController {
     @Body() dto: ChangePasswordDto,
     @Req() req: { user: AuthUser },
   ) {
+    // Five verification attempts per user per five minutes; apply this before
+    // account reads and bcrypt to limit a stolen-token password-guessing loop.
+    RateLimiter.check(`password-change:${req.user.sub}`, 5, 5 * 60_000);
     const problem = explicitPasswordError(dto.newPassword);
     if (problem) throw new BadRequestException(problem);
 
