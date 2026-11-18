@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { authVersionForUser } from './auth-version';
 import { Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { Transform } from 'class-transformer';
@@ -85,6 +86,10 @@ export class AuthController {
       role: user.role as Role,
       campusId: user.campusId,
       name: user.name,
+      // The session is bound to the current password hash, role and campus.
+      // A password reset or privilege/campus change invalidates old tokens on
+      // every API instance without a schema migration or process-local cache.
+      authVersion: authVersionForUser(user.passwordHash, user.role, user.campusId),
     });
     return {
       accessToken: token,
