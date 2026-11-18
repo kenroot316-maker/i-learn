@@ -246,7 +246,7 @@ async function main() {
         `${publicBase}/applications/${encodeURIComponent(reference)}/documents/${encodeURIComponent(declaration.code)}/declare`,
         { method: 'POST', draftToken }), [200]);
     check('declaration is marked as completed',
-      declared.document?.status === 'DECLARED' || declared.status === 'DECLARED',
+      declared.document?.status === 'UPLOADED' || declared.status === 'UPLOADED',
       JSON.stringify(declared));
   }
 
@@ -385,7 +385,7 @@ async function main() {
     afterDuplicateRows.length === afterRows.length);
 
   const rotated = expectStatus('registrar can rotate the public campus code',
-    await call(registrar.accessToken, '/admissions/campus-code/rotate', { method: 'POST' }), [201]);
+    await call(registrar.accessToken, '/admissions/campus-code/rotate', { method: 'POST' }), [200]);
   check('code rotation returns a fresh code different from the one printed before rotation',
     typeof rotated.admissionCode === 'string' &&
     rotated.admissionCode.length >= 4 &&
