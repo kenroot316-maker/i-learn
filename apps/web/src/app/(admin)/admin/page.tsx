@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
-import { Icon } from '@/components/icons';
+import { Icon, type IconName } from '@/components/icons';
+import type { FeatureKey } from '@aass/shared';
 import {
   Badge, Button, Card, EmptyState, ErrorNote, ProgressBar, Skeleton,
   StatCard, TBody, TD, TH, THead, TR, Table, TableWrap,
@@ -22,12 +23,34 @@ const quickActions = [
   { href: '/admin/audit', icon: 'shield', title: 'Audit activity', description: 'Review important system changes' },
 ] as const;
 
-const superAdminActions = [
-  { href: '/registrar', icon: 'bookOpen', title: 'Academic administration', description: 'Admissions, enrollment and academic setup' },
-  { href: '/faculty', icon: 'chartBar', title: 'Classes & gradebook', description: 'Class records, attendance and student oversight' },
-  { href: '/finance', icon: 'wallet', title: 'Finance office', description: 'Fees, assessments, payments and reports' },
-  { href: '/faith', icon: 'sparkle', title: 'Faith Formation', description: 'Formation records, events and service hours' },
-] as const;
+interface SuperAdminModuleAction {
+  href: string;
+  icon: IconName;
+  title: string;
+  description: string;
+  feature?: FeatureKey;
+  faithOnly?: boolean;
+}
+
+const superAdminModules: SuperAdminModuleAction[] = [
+  { href: '/registrar/admissions', icon: 'clipboard', title: 'Admissions', description: 'Applications, intake and registrar decisions' },
+  { href: '/registrar/students', icon: 'users', title: 'Student records', description: 'Learner directory and student profiles' },
+  { href: '/registrar/enrollment', icon: 'clipboardCheck', title: 'Enrollment', description: 'School-year enrollment and section placement' },
+  { href: '/registrar/academic', icon: 'bookOpen', title: 'Academic setup', description: 'School years, terms, sections, subjects and loads' },
+  { href: '/registrar/approvals', icon: 'checkCircle', title: 'Grade approvals', description: 'Review class records and teacher unlock requests' },
+  { href: '/registrar/reports', icon: 'docText', title: 'DepEd reports', description: 'Learner and school reporting forms' },
+  { href: '/faculty/classes', icon: 'bookOpen', title: 'Faculty classes', description: 'Teaching loads, class rosters and schedules' },
+  { href: '/faculty/attendance', icon: 'checkCircle', title: 'Attendance', description: 'Class attendance sheets and summaries' },
+  { href: '/faculty/gradebook', icon: 'chartBar', title: 'Gradebook', description: 'Class records, grading and term reviews' },
+  { href: '/faculty/tasks', icon: 'clipboardCheck', title: 'Academic tasks', description: 'Assignments, activities, projects and quizzes', feature: 'tasks' },
+  { href: '/admin/elections', icon: 'ballot', title: 'Election management', description: 'Configure elections, positions, candidates and voter rolls', feature: 'elections' },
+  { href: '/vote', icon: 'userCheck', title: 'Voting portal', description: 'Open the voter-facing campus elections experience', feature: 'elections' },
+  { href: '/admin/elections', icon: 'award', title: 'Advanced elections', description: 'Branded pages, candidate galleries, live turnout and exports', feature: 'elections.advanced' },
+  { href: '/scan', icon: 'scan', title: 'ID scan station', description: 'Kiosk attendance time-in and time-out', feature: 'attendance.idScan' },
+  { href: '/admin/attendance', icon: 'clipboard', title: 'Scan oversight', description: 'Review scan activity and attendance station records', feature: 'attendance.idScan' },
+  { href: '/finance', icon: 'wallet', title: 'Finance office', description: 'Fee structures, assessments, payments and reports' },
+  { href: '/faith', icon: 'sparkle', title: 'Faith Formation', description: 'Sacramental records, events and service hours', faithOnly: true },
+];
 
 interface AcademicSetupSnapshot {
   academicYear: { id: string; code: string } | null;
@@ -105,12 +128,17 @@ export default function AdminOverviewPage() {
   const faithCoverage = campuses.length ? (faithCampuses / campuses.length) * 100 : 0;
   const activePercent = users.length ? (activeAccounts / users.length) * 100 : 0;
   const firstName = user?.name?.trim().split(/\s+/)[0] || 'Administrator';
-  const visibleQuickActions = useMemo(
+  const visiblePlatformModules = useMemo(
     () =>
       user?.role === 'SUPER_ADMIN'
-        ? [...quickActions, ...superAdminActions.filter((action) => action.href !== '/faith' || faithEnabled)]
-        : [...quickActions],
-    [user?.role, faithEnabled],
+        ? superAdminModules.map((module) => ({
+            ...module,
+            available:
+              (!module.feature || hasFeature(module.feature)) &&
+              (!module.faithOnly || faithEnabled),
+          }))
+        : [],
+    [user?.role, hasFeature, faithEnabled],
   );
 
   const roleCounts = useMemo(
@@ -183,7 +211,7 @@ export default function AdminOverviewPage() {
           <p className="mt-0.5 text-[13px] text-ink-3">Go straight to the work you do most</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {visibleQuickActions.map((action) => (
+          {quickActions.map((action) => (
             <Link href={action.href} key={action.href} className="group min-w-0">
               <Card className="flex h-full min-h-[112px] items-start gap-3 p-4 transition-all duration-150 group-hover:-translate-y-0.5 group-hover:border-ink-3 group-hover:shadow-apple">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface text-ink">
@@ -199,6 +227,53 @@ export default function AdminOverviewPage() {
           ))}
         </div>
       </section>
+
+      {user?.role === 'SUPER_ADMIN' && (
+        <section aria-label="All platform modules">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-[17px] font-semibold tracking-tight text-ink">All platform modules</h2>
+              <p className="mt-0.5 text-[13px] text-ink-3">
+                Direct access to the school operations available to your network administrator account
+              </p>
+            </div>
+            <Link
+              href={activeCampus ? `/admin/campuses/${activeCampus.id}` : '/admin/campuses'}
+              className="text-[12px] font-semibold text-accent hover:underline"
+            >
+              Configure campus modules
+            </Link>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {visiblePlatformModules.map((module) => {
+              const href = module.available
+                ? module.href
+                : activeCampus
+                  ? `/admin/campuses/${activeCampus.id}`
+                  : '/admin/campuses';
+              return (
+                <Link href={href} key={module.title} className="group min-w-0">
+                  <Card className="flex h-full min-h-[116px] items-start gap-3 p-4 transition-all duration-150 group-hover:-translate-y-0.5 group-hover:border-ink-3 group-hover:shadow-apple">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface text-ink">
+                      <Icon name={module.icon} className="h-[19px] w-[19px]" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14px] font-semibold text-ink">{module.title}</span>
+                      <span className="mt-1 block text-[12px] leading-5 text-ink-3">{module.description}</span>
+                      <span className="mt-2 inline-flex">
+                        <Badge tone={module.available ? 'green' : 'gray'}>
+                          {module.available ? 'Available' : 'Enable in campus settings'}
+                        </Badge>
+                      </span>
+                    </span>
+                    <Icon name="arrowRight" className="mt-1 h-4 w-4 shrink-0 text-ink-3 transition-transform group-hover:translate-x-0.5" />
+                  </Card>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {user?.role === 'SUPER_ADMIN' && (
         <section aria-label="Campus launch readiness">
