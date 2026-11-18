@@ -82,7 +82,7 @@ export class TenancyController {
    * admission code and other internal configuration).
    */
   @Get('campuses')
-  listCampuses(@Req() req: { user: AuthUser }) {
+  async listCampuses(@Req() req: { user: AuthUser }) {
     const isNetworkRole =
       req.user.role === Role.SUPER_ADMIN || req.user.role === Role.HR_OFFICER;
     if (!isNetworkRole && !req.user.campusId) return [];
