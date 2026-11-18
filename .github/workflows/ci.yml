@@ -122,6 +122,7 @@ jobs:
       AASS_WEB: http://127.0.0.1:3000
       AASS_PASSWORD: ChangeMe_123
       AASS_CDP_PORT: "9222"
+      UPLOAD_DIR: /tmp/ilearn-ci-uploads
     steps:
       - name: Check out source
         uses: actions/checkout@v4
