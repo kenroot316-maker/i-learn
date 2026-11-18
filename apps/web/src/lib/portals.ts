@@ -118,7 +118,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       items: [
         { label: 'Elections', href: '/admin/elections', icon: 'ballot', feature: 'elections' },
         {
-          label: 'Attendance',
+          label: 'ID scan oversight',
           href: '/admin/attendance',
           icon: 'scan',
           feature: 'attendance.idScan',
