@@ -189,6 +189,7 @@ jobs:
           ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
           CORS_ORIGIN: http://localhost:3000
           PAYMENTS_MOCK: "true"
+          STORAGE_DRIVER: disk
           UPLOAD_DIR: /tmp/ilearn-ci-uploads
         run: |
           mkdir -p "$UPLOAD_DIR"
