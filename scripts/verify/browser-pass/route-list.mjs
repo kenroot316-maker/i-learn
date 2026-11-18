@@ -103,6 +103,7 @@ export const ROUTES = [
   ['/student/schedule', 'student'],
   ['/student/tasks', 'student'],
   ['/vote', 'student'],
+  ['/vote', 'superadmin'],
 ];
 
 /**
