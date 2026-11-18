@@ -83,3 +83,200 @@ jobs:
 
       - name: Build shared package, API, and web app
         run: npm run build
+
+  browser-and-feature-integration:
+    name: Seeded PostgreSQL, API feature matrices, and real-browser checks
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ilearn_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ilearn_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGDATABASE: ilearn_test
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PSQL: /usr/bin/psql
+      DB: ilearn_test
+      DB_USER: postgres
+      DB_HOST: localhost
+      APP_DB_USER: aass_app
+      APP_DB_PASSWORD: aass_app_pw
+      API_BASE: http://127.0.0.1:4000/v1
+      AASS_API: http://127.0.0.1:4000/v1
+      AASS_WEB: http://127.0.0.1:3000
+      AASS_PASSWORD: ChangeMe_123
+      AASS_CDP_PORT: "9222"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare schema in disposable CI database
+        run: npm run db:push --workspace apps/api
+
+      - name: Seed demo tenants in disposable CI database
+        run: npm run db:seed --workspace apps/api
+
+      - name: Create a least-privilege runtime database role
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
+              CREATE ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            END IF;
+          END $$;
+          ALTER ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE ilearn_test TO aass_app;
+          GRANT USAGE ON SCHEMA public TO aass_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO aass_app;
+          GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
+          SQL
+
+      - name: Apply tenant RLS policies and indexes
+        run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+
+      - name: Verify admission-table RLS denies cross-campus access
+        run: node scripts/verify/admissions-rls.mjs
+
+      - name: Build applications with a local same-origin API proxy
+        env:
+          API_PROXY_TARGET: http://localhost:4000
+        run: npm run build
+
+      - name: Start API using the non-owner RLS-enforced database role
+        env:
+          NODE_ENV: production
+          PORT: "4000"
+          DATABASE_URL: postgresql://aass_app:aass_app_pw@127.0.0.1:5432/ilearn_test?schema=public
+          JWT_SECRET: ci-only-ilearn-jwt-secret-never-used-in-deployments-2026
+          MEDIA_SIGNING_SECRET: ci-only-ilearn-media-signing-secret-never-used-in-deployments
+          ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
+          CORS_ORIGIN: http://localhost:3000
+          PAYMENTS_MOCK: "true"
+          UPLOAD_DIR: /tmp/ilearn-ci-uploads
+        run: |
+          mkdir -p "$UPLOAD_DIR"
+          npm run start --workspace apps/api > /tmp/ilearn-api.log 2>&1 &
+          echo $! > /tmp/ilearn-api.pid
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:4000/v1/health/ready; then
+              echo
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/ilearn-api.log
+          exit 1
+
+      - name: Start Next.js production server
+        env:
+          NODE_ENV: production
+          PORT: "3000"
+        run: |
+          npm run start --workspace apps/web > /tmp/ilearn-web.log 2>&1 &
+          echo $! > /tmp/ilearn-web.pid
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3000/sign-in > /dev/null; then
+              echo "Next.js is serving the production build."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/ilearn-web.log
+          exit 1
+
+      - name: Install Chrome for real client-render and interaction checks
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+          install-dependencies: true
+
+      - name: Ensure browser route coverage list is complete
+        run: node scripts/verify/browser-pass/coverage.mjs
+
+      - name: Render role portals and dynamic detail routes in Chrome
+        env:
+          AASS_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+        run: node scripts/verify/browser-pass/shots.mjs
+
+      - name: Verify modal form reachability at desktop and phone sizes
+        env:
+          AASS_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+          AASS_CDP_PORT: "9446"
+        run: node scripts/verify/browser-pass/modals.mjs
+
+      - name: Sweep all static routes for mobile horizontal overflow
+        env:
+          AASS_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+          AASS_CDP_PORT: "9448"
+        run: node scripts/verify/browser-pass/routes.mjs 400
+
+      - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
+
+      - name: Run Tasks submission, grading, ownership, and deadline matrix
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
+
+      - name: Run Attendance session, scanner, deduplication, and tenant matrix
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
+
+      - name: Run Admissions public-boundary, application, and review matrix
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
+
+      - name: Restore a clean seeded CI fixture after destructive verification
+        if: always()
+        run: |
+          npm run db:seed --workspace apps/api
+          node scripts/db/apply-rls.mjs
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
+          NODE_ENV: test
+
+      - name: Upload browser screenshots and server logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ilearn-browser-integration
+          path: |
+            .browser-pass/
+            /tmp/ilearn-api.log
+            /tmp/ilearn-web.log
+          if-no-files-found: ignore
+          retention-days: 14
