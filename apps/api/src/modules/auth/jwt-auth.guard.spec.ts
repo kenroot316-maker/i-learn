@@ -15,6 +15,7 @@ describe('JwtAuthGuard current-account validation', () => {
     name: 'Campus Registrar',
     active: true,
     passwordHash,
+    sessionGeneration: 0,
   };
   const jwt = { verifyAsync: jest.fn() };
   const prisma = { user: { findUnique: jest.fn() } };
@@ -34,7 +35,7 @@ describe('JwtAuthGuard current-account validation', () => {
       role: 'CAMPUS_ADMIN',
       campusId: 'old-campus',
       name: 'Old account name',
-      authVersion: authVersionForUser(account.passwordHash, account.role, account.campusId),
+      authVersion: authVersionForUser(account.passwordHash, account.role, account.campusId, 0),
     });
     prisma.user.findUnique.mockResolvedValue({ ...account });
     guard = new JwtAuthGuard(jwt as never, prisma as never);
@@ -52,6 +53,7 @@ describe('JwtAuthGuard current-account validation', () => {
         name: true,
         active: true,
         passwordHash: true,
+        sessionGeneration: true,
       },
     });
     expect(request.user).toEqual({
@@ -96,6 +98,19 @@ describe('JwtAuthGuard current-account validation', () => {
 
   it('rejects legacy sessions without a session version so credentials are renewed once', async () => {
     jwt.verifyAsync.mockResolvedValueOnce({ sub: account.id, role: account.role });
+
+    await expect(guard.canActivate(context())).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('permanently revokes an old token after the account is deactivated and later reactivated', async () => {
+    // The user is active again, but the persisted generation has advanced
+    // twice (disable, then re-enable). The original generation-0 JWT must
+    // remain invalid instead of becoming usable again.
+    prisma.user.findUnique.mockResolvedValueOnce({
+      ...account,
+      active: true,
+      sessionGeneration: 2,
+    });
 
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(UnauthorizedException);
   });
