@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { api, setSession, setTenantId } from '@/lib/api';
 import { homeForRole } from '@/lib/portals';
 import { DEMO_MODE } from '@/lib/demo';
@@ -42,6 +42,11 @@ export default function SignInPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [passwordUpdated, setPasswordUpdated] = useState(false);
+
+  useEffect(() => {
+    setPasswordUpdated(new URLSearchParams(window.location.search).get('passwordChanged') === '1');
+  }, []);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -94,6 +99,12 @@ export default function SignInPage() {
               I-LEARN School Management System
             </p>
           </div>
+
+          {passwordUpdated && (
+            <div role="status" className="mt-6 rounded-xl border border-success/15 bg-success/5 px-4 py-3 text-[13px] text-success">
+              Your password has been updated. Sign in again using your new password.
+            </div>
+          )}
 
           <div className="mt-8 rounded-2xl border border-hairline bg-white p-6 shadow-apple">
             <form onSubmit={onSubmit} className="space-y-4">
