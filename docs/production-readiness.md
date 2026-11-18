@@ -1,49 +1,142 @@
-# AASS production readiness and release runbook
+# I-LEARN production readiness and operations
 
-## Current validated baseline
+**Last verified:** 2026-11-18 (UTC)
+**Production repository:** [kenroot316-maker/i-learn](https://github.com/kenroot316-maker/i-learn)
+**Production frontend:** [https://i-learn-ten.vercel.app](https://i-learn-ten.vercel.app)
+**Production API:** [https://i-learn-api.vercel.app](https://i-learn-api.vercel.app)
 
-- Web: Next.js 16.4.6, React 19.3.1.
-- API: NestJS 11.2.10.
-- API tests: 25 suites / 400 tests passing.
-- Workspace typecheck and full production build passing.
-- `npm audit --omit=dev`: zero production dependency vulnerabilities.
-- API build output excludes source maps and compiled test files.
-- Vercel upload ignore policies exclude local environment files, archives, maps, tests, and build caches.
-- API health and the home, sign-in, admin, faculty, student, parent, registrar, and finance routes were smoke-tested against an isolated preview database.
+This document supersedes the earlier AASS deployment checklist for the current I-LEARN deployment. It records observed state, not assumed configuration. Historical architecture and feature specifications remain in the numbered planning documents.
 
-## Runtime configuration
+## 1. Current production release
 
-### API project
+The latest verified production deployment was built from main commit `489ccc382294ec666b747d5f0327ba86b55bed4f`.
 
-Confirm production values exist for `DATABASE_URL`, `JWT_SECRET`, `NODE_ENV=production`, `CORS_ORIGIN`, `STORAGE_DRIVER=db`, and `PAYMENTS_MOCK=false`. `CRON_SECRET` and `GATE_LICENSE_SECRET` are also used by production jobs/licensing. Use a pooled Neon URL for normal serverless requests.
+| Service | Production deployment | State |
+|---|---|---|
+| Frontend | `dpl_2WeHp2n1d2JUHmpLxxqNJFMmZ39n` | READY |
+| API | `dpl_8oCWNN7oFZ2mTu88wHLuUtKpconT` | READY |
 
-The API now fails closed in production if `JWT_SECRET` is missing, uses the development fallback, or is shorter than 32 characters. `CORS_ORIGIN` must be explicitly configured; multiple allowed origins can be comma-separated.
+The production API health endpoint returned **HTTP 200**, `status=ok`, and `db=up` during the latest check. The frontend root returned HTTP 200. Portal path smoke checks also returned HTTP 200, but an HTTP 200 on an App Router route shell is not proof that its authenticated client UI rendered or that a user workflow completed. Use the browser-pass and role-based checks for those claims.
 
-`MEDIA_SIGNING_SECRET` and `ADMISSIONS_IP_SECRET` may be set to distinct random values. The current code falls back to `JWT_SECRET` if either is absent, so introducing a new signing secret during a live release should be coordinated because it can invalidate previously signed media URLs.
+- Health: `GET /v1/health`
+- Sign in: [I-LEARN sign in](https://i-learn-ten.vercel.app/sign-in)
+- Network admin: [Admin portal](https://i-learn-ten.vercel.app/admin)
+- Registrar: [Registrar portal](https://i-learn-ten.vercel.app/registrar)
+- Faculty: [Faculty portal](https://i-learn-ten.vercel.app/faculty)
+- Finance: [Finance portal](https://i-learn-ten.vercel.app/finance)
+- Voting: [Vote portal](https://i-learn-ten.vercel.app/vote)
+- Account security: [Account settings](https://i-learn-ten.vercel.app/account)
 
-### Frontend project
+## 2. Build, tests, and dependency security
 
-Confirm `API_PROXY_TARGET` points to the API deployment and `NEXT_PUBLIC_API_URL` uses the `/v1` path expected by the Next.js rewrite. Preserve the existing `SESSION_SECRET`, payment webhook configuration, and gate configuration. Never put server-only credentials in `NEXT_PUBLIC_*` variables.
+The CI pipeline on the API runtime-hardening change completed successfully:
 
-## Database safety
+- Node.js 22 workspace install.
+- Production dependency audit gate: `npm audit --omit=dev --audit-level=high`.
+- Typecheck for all workspaces.
+- API unit tests: **26 suites, 411 tests passed**.
+- Shared package, Nest API, and Next.js production builds.
 
-- The production schema already contains `MediaAsset.bytes` (`bytea`), so the database-backed media/document storage path is schema-compatible.
-- The production database does **not** currently have a Prisma `_prisma_migrations` history table. The project has historically relied on `prisma db push`.
-- Do not run `prisma db push` or `prisma migrate deploy` against production until the complete production schema has been compared with the checked-in Prisma schema and a migration baseline has been reviewed.
-- `db:push` now refuses production by default; an explicit `ALLOW_SCHEMA_PUSH=true` is required to bypass that guard. The demo seed script refuses production unconditionally.
-- Runtime file storage defaults to Postgres bytea in production; set `STORAGE_DRIVER=db` explicitly. Local development can continue using disk storage.
-- No production schema or records were changed during this work.
+The all-dependency audit report still found **48 high and 0 critical advisories** in the recorded run. These findings are in the full development/build dependency tree; the production-only audit gate passed. The full audit report is uploaded as a 14-day CI artifact when GitHub Actions retains the artifact. Do not equate a clean production dependency audit with a clean developer toolchain.
 
-## Release sequence
+Routine Dependabot updates are limited to compatible minor/patch versions. Major framework, ORM, React/Next, or compiler migrations require a dedicated branch, migration notes, and full CI/preview verification. Do not merge major updates just because Dependabot opens a PR.
 
-1. Reconcile this baseline against the current production API and frontend source. The deployed API already contains later changes than the recovered archive in some areas; do not deploy this baseline wholesale.
-2. Connect the canonical Git repository to the Vercel projects (or provide a reviewed source repository) so the exact release can be reproduced and rolled back.
-3. Compare all production tables, columns, indexes, constraints, and RLS policies with `apps/api/prisma/schema.prisma` and `scripts/db/001-rls.sql`. Establish a reviewed Prisma migration baseline without applying DDL to production.
-4. Verify production environment variable values/targets without printing them. Confirm pooled runtime and direct migration connection strings are separated.
-5. Run full tests, typecheck, build, dependency audit, and role-based end-to-end checks on a Vercel Preview deployment using non-production data.
-6. Stage a production-target build without assigning domains, run health and payment/auth smoke tests, then promote the exact tested deployment.
-7. Watch API/runtime logs and Neon health after promotion; keep the previous production deployment available for rollback.
+## 3. Live tenant and database state
 
-## Explicitly not completed
+I-LEARN has its own Neon project, separate from the older SFC-CSR and other legacy projects.
 
-No production deployment, environment-variable rotation, schema migration, seed, or data change was performed. The recovered archive is behind parts of the live deployment and must be reconciled before promotion.
+| Item | Observed state |
+|---|---|
+| Neon project | `cold-cloud-49256663` (`i-learn-db`) |
+| Region | `aws-ap-southeast-1` |
+| PostgreSQL | 17 |
+| Branch | `production` |
+| Database | `i_learn` |
+| Application role | `i_learn_app` |
+
+The application role was verified as a login role with **no superuser, BYPASSRLS, CREATEDB, or CREATEROLE privileges**.
+
+The live database contains 52 public tables. **48 campus-scoped tables have RLS enabled, forced, and one isolation policy each.** Four shared/relationship tables (Campus, Organization, Person, GuardianStudent) do not have direct RLS; the Person/GuardianStudent access path must continue to be guarded by tenant-scoped Student/Guardian resolution. Do not add ad hoc policies to these tables without reviewing every service path and the network-level use cases.
+
+The current live dataset is a deliberate first-run tenant, not a populated demonstration school:
+
+| Records | Count |
+|---|---:|
+| Organization | 1 |
+| Campus | 1 |
+| Active user | 1 (SUPER_ADMIN) |
+| Students / people | 0 / 0 |
+| Academic years / terms | 0 / 0 |
+| Sections / subjects / enrollments | 0 / 0 |
+| Elections / payments | 0 / 0 |
+
+The campus is **Main Campus** under **I-LEARN Network**. Its academic `levelTypes` are currently empty. Do not guess whether it operates JHS, SHS, College, or a combination. Its Standard Elections feature flag is on, but no election or voter roll exists.
+
+## 4. Feature map and activation status
+
+The application source includes working modules and portals for:
+
+- Identity and administration: authentication, user/staff administration, organizations/campuses, network overview, audit log, account/profile and media.
+- Registrar and academics: admissions intake/review, student records, academic year/term setup, sections, subjects, teaching loads, enrollment, gradebook, class-record review, and DepEd-oriented reports.
+- Teaching and attendance: faculty workload, grading, academic tasks, attendance sheets, scan sessions and scan ledger.
+- Family/student portals: profiles, grades, attendance, schedules, tasks, announcements, fees/payment history, and excuse-letter workflows.
+- Finance: assessments, fees, payment recording/allocation and collection reporting.
+- Elections: election setup, candidates/positions/officers, eligibility/voter roll, ballot casting, receipt verification and tally-integrity workflow.
+- Faith Formation: sacramental records, formation events, retreat attendance and service-hour records.
+
+A source module being present does not mean its campus data, entitlement, external provider, or operating process is configured.
+
+| Feature | Current production status |
+|---|---|
+| Main Campus | Exists; no academic levels selected |
+| Academic year and active term | Not configured |
+| Sections, subjects, faculty loads | No records |
+| Student registration and enrollment | No records |
+| Admissions public code/windows | No admission code configured |
+| Standard Elections | Feature enabled; no election or voters |
+| Advanced Elections | Not enabled |
+| Tasks / online quizzes | Not enabled |
+| Attendance ID scanning | Not enabled |
+| Faith Formation | Off |
+| Live payment gateway | Not connected |
+
+Do not unlock gated modules or generate operational records to make dashboard counts look complete. Configure the school first; then load actual school records through the proper admin workflows.
+
+## 5. Payment safety
+
+Production mock payments are disabled (`PAYMENTS_MOCK=false`). The mock GCash/Maya paths must not mark an amount as paid without real money moving. No live merchant/provider credentials or webhook integration have been confirmed for this I-LEARN tenant. Until a provider is selected and its credentials, webhook verification, idempotency, reconciliation, official-receipt lifecycle and sandbox tests are in place, use the approved manual accounting workflow and do not represent online payment as live.
+
+## 6. Database safety, retention, and recovery
+
+The current Neon project is on the Free plan with a **six-hour history-retention window**. No manual snapshots or scheduled snapshot policy were present during inspection. The production branch is not protected; Neon rejected an attempt to protect it because the current plan has no remaining protected-branch allowance.
+
+These are real recovery limitations. Do not imply that automatic daily backups or protected-branch rollback are active. Do not upgrade a plan, add paid backup capacity, or change billing without explicit owner approval.
+
+The checked-in schema and production schema still require a formal migration baseline. The production database does not have a Prisma `_prisma_migrations` history table. Therefore:
+
+- Do not run `prisma db push`, `db:seed`, or arbitrary DDL against production.
+- Do not change RLS policies, unique indexes, or constraints ad hoc.
+- Test schema evolution on an isolated Neon branch first; review the complete schema diff and rollback plan before production.
+- Seed scripts are for disposable development environments only, not the live school tenant.
+
+## 7. Release and operational controls
+
+1. Make each change on an isolated branch and open a pull request.
+2. Require successful CI: production dependency audit, workspace typecheck, API tests and all production builds.
+3. Wait for matching frontend and API Vercel preview deployments to be READY; check their Git commit SHA.
+4. Exercise the affected role-based workflow with non-production data. For UI work, use browser rendering/interaction checks, not HTTP status alone.
+5. Inspect API runtime errors and logs. Promote only the tested commit to main.
+6. Verify the production aliases, API health/database connection, and the specific changed workflow after deployment.
+7. Keep the last known-good production deployments available for rollback.
+
+### Known limitations to track
+
+- The local/process rate limiter is a per-instance abuse control; it is not a distributed cross-instance rate limit.
+- Password change is available from Account settings. The current signed-in user still needs to perform the change; a deployed feature or passing test does not mean a user's password was changed.
+- A password change does not currently revoke already-issued JWTs immediately; existing tokens remain valid until expiry.
+- Neon Free-plan history, snapshots and branch protection do not provide a production-grade recovery guarantee.
+- Role-based production browser walkthroughs and real-school data workflows still require operational onboarding and acceptance testing.
+
+## 8. Safe first-campus launch order
+
+Use the [current setup checklist](../NEXT-STEPS.md). In order: secure the administrator account; confirm the actual academic level mix; create the real academic year and term; create sections/subjects and teaching loads; provision staff accounts; register and enroll real learners; configure admissions; then create elections only after eligible users exist. Activate optional modules only when the campus is ready to operate them.
