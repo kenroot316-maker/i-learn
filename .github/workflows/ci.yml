@@ -253,11 +253,23 @@ jobs:
       - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
 
+      # The login limiter is per source IP and intentionally protects a campus NAT.
+      # The browser and Elections matrix run multiple synthetic role logins first;
+      # allow its fixed 60-second window to expire before the next independent suite.
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
       - name: Run Tasks submission, grading, ownership, and deadline matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
 
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
       - name: Run Attendance session, scanner, deduplication, and tenant matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
 
       - name: Run Admissions public-boundary, application, and review matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
