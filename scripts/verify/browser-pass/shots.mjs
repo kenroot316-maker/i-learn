@@ -290,7 +290,7 @@ async function main() {
     { role: 'faculty', path: '/faculty/attendance', label: 'faculty-attendance' },
     { role: 'faculty', path: '/scan', label: 'scan-kiosk' },
     { role: 'student', path: '/student/tasks', label: 'student-tasks' },
-    ids.studentTask && { role: 'student', path: `/student/tasks/${ids.studentTask}`, label: 'student-task-detail', expect: new RegExp(String(ids.studentTaskTitle).replace(/[.*+?^${}()|[\\]\\]/g, '\\    ids.task && { role: 'student', path: `/student/tasks/${ids.task}`, label: 'student-task-detail' },')) },
+    ids.studentTask && { role: 'student', path: '/student/tasks/' + ids.studentTask, label: 'student-task-detail', expect: new RegExp(String(ids.studentTaskTitle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) },
     { role: 'student', path: '/vote', label: 'vote-list' },
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}`, label: 'vote-election-page' },
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}/ballot`, label: 'vote-ballot' },
