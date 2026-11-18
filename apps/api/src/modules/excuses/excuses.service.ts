@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ExcuseStatus, Prisma, Role } from '@prisma/client';
+import { AttendanceStatus, ExcuseStatus, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
@@ -277,16 +277,30 @@ export class ExcusesService {
           : new BadRequestException(verdict.message);
       }
 
-      // Approval side-effect: every attendance row that student has on that
-      // date (homeroom and/or subjects) becomes EXCUSED. Both sides store
-      // date-only UTC midnight, so the equality is day-exact.
+      // AttendanceRecord's optional denormalized studentId is not populated
+      // by every writer (the manual sheet and original seed use enrollmentId).
+      // Resolve the authoritative student -> enrollment links in this campus,
+      // then update the matching class rows by enrollmentId so approvals work
+      // for both manual and scan-originated attendance.
       let attendanceUpdated = 0;
       if (decision === 'APPROVED') {
-        const flip = await tx.attendanceRecord.updateMany({
-          where: { campusId, studentId: letter.studentId, date: letter.date },
-          data: { status: 'EXCUSED' },
+        const enrollments = await tx.enrollment.findMany({
+          where: { campusId, studentId: letter.studentId },
+          select: { id: true },
         });
-        attendanceUpdated = flip.count;
+        const enrollmentIds = enrollments.map((enrollment) => enrollment.id);
+        if (enrollmentIds.length) {
+          const flip = await tx.attendanceRecord.updateMany({
+            where: {
+              campusId,
+              enrollmentId: { in: enrollmentIds },
+              date: letter.date,
+              status: { not: AttendanceStatus.EXCUSED },
+            },
+            data: { status: AttendanceStatus.EXCUSED },
+          });
+          attendanceUpdated = flip.count;
+        }
       }
 
       const updated = await tx.excuseLetter.update({

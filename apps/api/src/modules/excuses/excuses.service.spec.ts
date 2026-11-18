@@ -143,6 +143,9 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
         findFirst: jest.fn().mockResolvedValue(pendingLetter),
         update,
       },
+      enrollment: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'enrollment-1' }, { id: 'enrollment-2' }]),
+      },
       attendanceRecord: { updateMany },
       student: {
         findMany: jest.fn().mockResolvedValue([
@@ -158,7 +161,12 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
     const result = await service(tx).decide(CAMPUS, 'ex-1', { status: 'APPROVED' }, caller as never);
 
     expect(updateMany).toHaveBeenCalledWith({
-      where: { campusId: CAMPUS, studentId: 's-1', date: LETTER_DATE },
+      where: {
+        campusId: CAMPUS,
+        enrollmentId: { in: ['enrollment-1', 'enrollment-2'] },
+        date: LETTER_DATE,
+        status: { not: 'EXCUSED' },
+      },
       data: { status: 'EXCUSED' },
     });
     expect(result.attendanceUpdated).toBe(2);
@@ -187,6 +195,7 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
     });
     const tx = {
       excuseLetter: { findFirst: jest.fn().mockResolvedValue(pendingLetter), update },
+      enrollment: { findMany: jest.fn().mockResolvedValue([]) },
       attendanceRecord: { updateMany },
       student: { findMany: jest.fn().mockResolvedValue([]) },
     };
