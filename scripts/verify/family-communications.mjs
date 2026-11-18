@@ -264,10 +264,41 @@ async function main() {
     [201],
   );
 
-  check('approval changes status and updates both attendance rows for the covered day',
+  check('approval changes status and reports at least the previously absent attendance row',
     decision.status === 'APPROVED' &&
-    decision.attendanceUpdated === 2 &&
-    decision.studentId === mariaId);
+    decision.attendanceUpdated >= 1 &&
+    decision.attendanceUpdated <= 2 &&
+    decision.studentId === mariaId,
+    JSON.stringify({ status: decision.status, attendanceUpdated: decision.attendanceUpdated, studentId: decision.studentId }));
+
+  // The seed contains one ABSENT Math mark and one already-EXCUSED Science
+  // mark for Maria on EXCUSE_DATE. The approval must leave BOTH class
+  // registers in the EXCUSED state; do not assume PostgreSQL reports rows
+  // whose value was already EXCUSED as newly changed rows.
+  const academicLoads = requireStatus('registrar can resolve campus teaching loads for the attendance follow-up',
+    await call(registrar.token, '/academic/loads'), [200]);
+  const mariaMathLoad = academicLoads.loads?.find((load) =>
+    load.subject?.code === 'MAT-G7' && load.section?.name === mariaChild.section);
+  const mariaScienceLoad = academicLoads.loads?.find((load) =>
+    load.subject?.code === 'SCI-G7' && load.section?.name === mariaChild.section);
+  check('seeded Maria class has both Math and Science teaching loads',
+    Boolean(mariaMathLoad?.id && mariaScienceLoad?.id));
+
+  if (!mariaMathLoad?.id || !mariaScienceLoad?.id) {
+    throw new Error('The seeded Maria Math/Science teaching loads were not found.');
+  }
+
+  const [mathRoster, scienceRoster] = await Promise.all([
+    call(registrar.token, `/attendance/roster?loadId=${encodeURIComponent(mariaMathLoad.id)}&date=${EXCUSE_DATE}`),
+    call(registrar.token, `/attendance/roster?loadId=${encodeURIComponent(mariaScienceLoad.id)}&date=${EXCUSE_DATE}`),
+  ]);
+  requireStatus('Math attendance roster reloads after excuse approval', mathRoster, [200]);
+  requireStatus('Science attendance roster reloads after excuse approval', scienceRoster, [200]);
+  const mariaMathMark = mathRoster.body.rows?.find((row) => row.studentId === mariaId);
+  const mariaScienceMark = scienceRoster.body.rows?.find((row) => row.studentId === mariaId);
+  check('approval leaves Maria EXCUSED in both Math and Science registers',
+    mariaMathMark?.status === 'EXCUSED' && mariaScienceMark?.status === 'EXCUSED',
+    JSON.stringify({ math: mariaMathMark?.status, science: mariaScienceMark?.status }));
 
   check('a decided excuse cannot be approved a second time',
     (await call(faculty.token, `/excuses/${encodeURIComponent(newExcuse.id)}/decide`, {
