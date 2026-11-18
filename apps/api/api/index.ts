@@ -37,6 +37,10 @@ import { hardenApiExpress } from '../src/common/api-security';
 const GLOBAL_PREFIX = 'v1';
 
 const expressApp = express();
+// Vercel overwrites X-Forwarded-For with the public client IP. Trust exactly
+// the single platform proxy hop (never true), so req.ip used by the login
+// limiter reflects the client rather than a shared internal edge address.
+expressApp.set('trust proxy', 1);
 const adapter = new ExpressAdapter(expressApp);
 
 type InvokeHandler = (req: unknown, res: unknown) => Promise<unknown>;

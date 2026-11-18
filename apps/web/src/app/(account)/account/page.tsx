@@ -14,7 +14,7 @@ import {
   Input,
   Spinner,
 } from '@/components/ui';
-import { api, apiUpload, mediaUrl } from '@/lib/api';
+import { api, apiUpload, clearSession, mediaUrl } from '@/lib/api';
 import { signOut, useSession } from '@/lib/session';
 import { roleLabel } from '@/lib/portals';
 import { MyAttendance } from '@/components/attendance/MyAttendance';
@@ -121,7 +121,12 @@ export default function AccountPage() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setSecurityNotice('Your password has been updated. Keep it private and do not reuse it on other sites.');
+      // The API invalidates this token as soon as the password hash changes.
+      // End the current browser session immediately and explain the next step
+      // on the sign-in screen instead of leaving a stale profile page open.
+      clearSession();
+      router.replace('/sign-in?passwordChanged=1');
+      return;
     } catch (e) {
       setSecurityError((e as Error).message);
     } finally {
