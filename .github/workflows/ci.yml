@@ -287,6 +287,9 @@ jobs:
       - name: Run academic setup, enrollment, gradebook, and governance matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/academic-grading.mjs
 
+      - name: Run family portal, excuse and notification privacy matrix
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
+
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
         run: |
