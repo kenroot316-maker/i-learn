@@ -148,7 +148,8 @@ jobs:
 
       - name: Create a least-privilege runtime database role
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          # Prisma accepts ?schema=public; libpq's psql URI parser does not.
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
