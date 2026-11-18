@@ -189,6 +189,33 @@ describe('NotificationsService.markAllRead — the sweep', () => {
   });
 });
 
+/* --------------------------- audience fan-out ----------------------------- */
+
+describe('NotificationsService.announceToAudience — tenant-safe recipients', () => {
+  it('discovers active audience members inside the campus RLS transaction before emitting', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ id: 'faculty-1' }, { id: 'faculty-2' }]);
+    const createMany = jest.fn().mockResolvedValue({ count: 2 });
+    const tx = { user: { findMany }, notification: { createMany } };
+
+    const result = await service(tx).announceToAudience(
+      CAMPUS,
+      ['FACULTY'],
+      { type: 'ANNOUNCEMENT', title: 'Campus bulletin' },
+    );
+
+    expect(result).toBe(2);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { campusId: CAMPUS, active: true, role: { in: ['FACULTY'] } },
+      select: { id: true },
+    });
+    expect(createMany).toHaveBeenCalledTimes(1);
+    const { data } = createMany.mock.calls[0][0];
+    expect(data.map((row: { userId: string }) => row.userId)).toEqual(['faculty-1', 'faculty-2']);
+    expect(data.every((row: { campusId: string; type: string }) =>
+      row.campusId === CAMPUS && row.type === 'ANNOUNCEMENT')).toBe(true);
+  });
+});
+
 /* -------------------------------- announce --------------------------------- */
 
 describe('NotificationsService.announce — the campus broadcast', () => {
