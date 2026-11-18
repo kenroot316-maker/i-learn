@@ -274,6 +274,12 @@ jobs:
       - name: Run Admissions public-boundary, application, and review matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
 
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run finance, statements, receipts, allocations, and reconciliation matrix
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/finance.mjs
+
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
         run: |
