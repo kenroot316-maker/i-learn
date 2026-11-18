@@ -308,6 +308,12 @@ jobs:
       - name: Run account, profile and session security matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/user-profile-security.mjs
 
+      - name: Reset login throttle before network integration
+        run: sleep 70
+
+      - name: Verify network and tenancy administration
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
+
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
         run: |
