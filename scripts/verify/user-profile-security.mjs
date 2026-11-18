@@ -285,7 +285,7 @@ async function main() {
   const reactivatedSession = await loginWithEmail(email, resetPassword);
   const reactivatedIdentity = await currentUser(reactivatedSession.token);
   check('reactivated account can obtain a fresh token at its new session generation',
-    reactivatedIdentity.sub === createdId && reactivatedIdentity.active !== false);
+    reactivatedIdentity.sub === createdId && reactivatedIdentity.role === 'FACULTY');
 
   /* ----------------------------- role revocation ----------------------------- */
 
