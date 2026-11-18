@@ -45,7 +45,7 @@ const superAdminModules: SuperAdminModuleAction[] = [
   { href: '/faculty/tasks', icon: 'clipboardCheck', title: 'Academic tasks', description: 'Assignments, activities, projects and quizzes', feature: 'tasks' },
   { href: '/admin/elections', icon: 'ballot', title: 'Election management', description: 'Configure elections, positions, candidates and voter rolls', feature: 'elections' },
   { href: '/vote', icon: 'userCheck', title: 'Voting portal', description: 'Open the voter-facing campus elections experience', feature: 'elections' },
-  { href: '/admin/elections', icon: 'award', title: 'Advanced elections', description: 'Branded pages, candidate galleries, live turnout and exports', feature: 'elections.advanced' },
+  { href: '/admin/elections', icon: 'trophy', title: 'Advanced elections', description: 'Branded pages, candidate galleries, live turnout and exports', feature: 'elections.advanced' },
   { href: '/scan', icon: 'scan', title: 'ID scan station', description: 'Kiosk attendance time-in and time-out', feature: 'attendance.idScan' },
   { href: '/admin/attendance', icon: 'clipboard', title: 'Scan oversight', description: 'Review scan activity and attendance station records', feature: 'attendance.idScan' },
   { href: '/finance', icon: 'wallet', title: 'Finance office', description: 'Fee structures, assessments, payments and reports' },
