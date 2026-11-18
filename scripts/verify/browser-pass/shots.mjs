@@ -225,7 +225,7 @@ async function main() {
       role: 'superadmin',
       path: '/admin',
       label: 'superadmin-module-directory',
-      expect: /All platform modules[\\s\\S]*Election management[\\s\\S]*Voting portal/,
+      expect: /All platform modules[\s\S]*Election management[\s\S]*Voting portal/,
     },
     { role: 'admin', path: '/admin/elections', label: 'admin-elections' },
     ids.election && { role: 'admin', path: `/admin/elections/${ids.election}`, label: 'admin-election-detail' },
