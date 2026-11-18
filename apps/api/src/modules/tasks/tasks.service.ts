@@ -2430,6 +2430,8 @@ export class TasksService {
           status: row.status,
           excused: row.excused,
           graded: row.score !== null,
+          missing: row.missing,
+          submitted: row.submitted,
         })),
       ),
       rows,
