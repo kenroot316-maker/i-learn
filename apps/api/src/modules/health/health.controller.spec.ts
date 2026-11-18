@@ -38,7 +38,7 @@ describe('HealthController', () => {
   });
 
   it('fails readiness with HTTP 503 when the database is unavailable', async () => {
-    queryRaw.mockRejectedValueOnce(new Error('database unavailable'));
+    queryRaw.mockRejectedValue(new Error('database unavailable'));
     const health = await controller();
 
     await expect(health.check()).rejects.toBeInstanceOf(ServiceUnavailableException);
