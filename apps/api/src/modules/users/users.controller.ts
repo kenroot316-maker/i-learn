@@ -334,7 +334,12 @@ export class UsersController {
     const data: Prisma.UserUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.role !== undefined) data.role = dto.role;
-    if (dto.active !== undefined) data.active = dto.active;
+    if (dto.active !== undefined) {
+      data.active = dto.active;
+      if (dto.active !== target.active) {
+        data.sessionGeneration = { increment: 1 };
+      }
+    }
     if (nextCampusId === null) {
       if (target.campusId !== null) data.campus = { disconnect: true };
     } else if (nextCampusId !== target.campusId) {

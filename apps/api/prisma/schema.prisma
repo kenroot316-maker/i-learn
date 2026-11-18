@@ -368,6 +368,8 @@ model User {
   organization         Organization?       @relation("OrgLevelUser", fields: [organizationId], references: [id])
   organizationId       String?
   active               Boolean             @default(true)
+  /// Monotonic auth-session epoch. Incremented when an account is disabled or re-enabled.
+  sessionGeneration   Int                 @default(0)
   createdAt            DateTime            @default(now())
   /// Profile photo for accounts that have no Person row (staff). Students and
   /// guardians carry theirs on Person instead — see modules/profiles, which
