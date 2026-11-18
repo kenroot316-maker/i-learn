@@ -11,6 +11,7 @@ describe('AuthController self-service password change', () => {
     id: 'user-1',
     email: 'admin@example.test',
     name: 'Network Administrator',
+    role: 'SUPER_ADMIN',
     campusId: null as string | null,
     active: true,
     passwordHash: '',
