@@ -1898,11 +1898,24 @@ export class TasksService {
     return withTenant(this.prisma, campusId, async (tx) => {
       const student = await this.requireStudent(tx, caller);
       const task = await this.loadTask(tx, taskId);
-      const submission = await tx.taskSubmission.findFirst({
+      const candidate = await tx.taskSubmission.findFirst({
         where: { taskId, studentId: student.id, status: SubmissionStatus.IN_PROGRESS },
         orderBy: { attempt: 'desc' },
+        select: { id: true },
       });
-      if (!submission) throw new NotFoundException('There is no attempt in progress to save.');
+      if (!candidate) throw new NotFoundException('There is no attempt in progress to save.');
+
+      // Serialize autosave with submit. Without a row lock, a save that read
+      // IN_PROGRESS just before submit could finish afterward and mutate a
+      // completed attempt. Re-read status only after acquiring the lock.
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "TaskSubmission" WHERE "id" = ${candidate.id} FOR UPDATE`;
+      const submission = await tx.taskSubmission.findUnique({
+        where: { id: candidate.id },
+        select: { id: true, status: true, expiresAt: true },
+      });
+      if (!submission || submission.status !== SubmissionStatus.IN_PROGRESS) {
+        throw new ConflictException('This attempt has already been handed in.');
+      }
       this.assertNotExpired(submission.expiresAt);
 
       await this.writeAnswers(tx, campusId, task, submission.id, dto.answers);
@@ -1939,14 +1952,23 @@ export class TasksService {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const student = await this.requireStudent(tx, caller);
       const task = await this.loadTask(tx, taskId);
-      const submission = await tx.taskSubmission.findFirst({
+      const candidate = await tx.taskSubmission.findFirst({
         where: { taskId, studentId: student.id },
         orderBy: { attempt: 'desc' },
-        include: { answers: true },
+        select: { id: true },
       });
-      if (!submission) {
+      if (!candidate) {
         throw new NotFoundException('Start the task before submitting it.');
       }
+
+      // The same lock used by autosave makes the final status transition
+      // atomic relative to concurrent saves and duplicate submit requests.
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "TaskSubmission" WHERE "id" = ${candidate.id} FOR UPDATE`;
+      const submission = await tx.taskSubmission.findUnique({
+        where: { id: candidate.id },
+        include: { answers: true },
+      });
+      if (!submission) throw new NotFoundException('Start the task before submitting it.');
       if (submission.status === SubmissionStatus.EXCUSED) {
         throw new ConflictException('This task has been excused for you.');
       }
