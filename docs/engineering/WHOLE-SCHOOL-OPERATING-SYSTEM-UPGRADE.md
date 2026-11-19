@@ -343,3 +343,13 @@ Extended `scripts/verify/user-profile-security.mjs` with three disposable-fixtur
 - A campus administrator cannot move an existing campus user to a different campus.
 
 The test resolves the registrar's identity through `/auth/me` and uses that returned subject ID for the update attempts. These are committed integration assertions but have not been executed against the exact current PR head.
+
+## Network and audit organization isolation — 2026-11-19
+
+Hardened two network-level read paths:
+- `NetworkService.summary` now requires the authenticated network account to resolve to an organization and always queries campuses by that organization. Missing organization assignment returns 403 rather than widening the dashboard to every campus.
+- `AuditService.readVisible` now resolves the caller's organization for network-level roles, rejects missing organization scope, limits campus lists to that organization, verifies a requested campus belongs to it before entering its tenant, and scopes campus-less network audit events through the audit actor's organization.
+
+Extended `scripts/verify/network-tenancy.mjs` to assert that neither SUPER_ADMIN nor HR_OFFICER can read/export audit records for a campus in a separately created organization.
+
+These changes and assertions are committed. Exact-head TypeScript compilation and disposable PostgreSQL integration execution remain pending; the current Vercel Hobby build-rate limit still blocks preview builds.
