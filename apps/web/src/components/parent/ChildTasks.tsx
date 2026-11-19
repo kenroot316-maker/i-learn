@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorNote, Skeleton, Input, Select, Tabs } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
