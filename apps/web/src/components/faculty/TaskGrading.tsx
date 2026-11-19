@@ -67,14 +67,23 @@ export function TaskGrading({ taskId }: { taskId: string }) {
   const [feedback, setFeedback] = useState('');
   const [confirmReturn, setConfirmReturn] = useState(false);
   const gradeInFlightRef = useRef(false);
+  const gradingLoadRequestRef = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++gradingLoadRequestRef.current;
+    setLoading(true);
+    setError(null);
+    setPayload(null);
     try {
-      setPayload(await api<GradingPayload>(`/tasks/${taskId}/grading`));
+      const result = await api<GradingPayload>(`/tasks/${taskId}/grading`);
+      if (requestId === gradingLoadRequestRef.current) {
+        setPayload(result);
+        setIndex(0);
+      }
     } catch (e) {
-      setError((e as Error).message);
+      if (requestId === gradingLoadRequestRef.current) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (requestId === gradingLoadRequestRef.current) setLoading(false);
     }
   }, [taskId]);
 
