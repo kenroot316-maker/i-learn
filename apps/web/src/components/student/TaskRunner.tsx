@@ -94,6 +94,11 @@ export function TaskRunner({ taskId }: { taskId: string }) {
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<SubmitResult | null>(null);
 
+  // Synchronous guards close the gap before React can render disabled controls.
+  const startInFlightRef = useRef(false);
+  const submitInFlightRef = useRef(false);
+  const uploadInFlightRef = useRef(false);
+
   const task = view.data?.task;
   const open = view.data?.submission ?? null;
   const questions = useMemo(
@@ -179,7 +184,7 @@ export function TaskRunner({ taskId }: { taskId: string }) {
 
   const autosave = useCallback(
     async (_silent: boolean) => {
-      if (!open || !hydrated || !dirty.current || autosaveInFlight.current) return;
+      if (!open || !hydrated || !dirty.current || autosaveInFlight.current || submitInFlightRef.current) return;
       const revisionAtStart = draftRevision.current;
       autosaveInFlight.current = true;
       try {
@@ -213,6 +218,8 @@ export function TaskRunner({ taskId }: { taskId: string }) {
   /* --------------------------------- actions -------------------------------- */
 
   async function start() {
+    if (startInFlightRef.current || submitInFlightRef.current) return;
+    startInFlightRef.current = true;
     setBusy('start');
     setError(null);
     try {
@@ -224,11 +231,14 @@ export function TaskRunner({ taskId }: { taskId: string }) {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      startInFlightRef.current = false;
       setBusy(null);
     }
   }
 
   async function submit() {
+    if (submitInFlightRef.current || startInFlightRef.current) return;
+    submitInFlightRef.current = true;
     setBusy('submit');
     setError(null);
     try {
@@ -245,12 +255,14 @@ export function TaskRunner({ taskId }: { taskId: string }) {
       setError((e as Error).message);
       setConfirming(false);
     } finally {
+      submitInFlightRef.current = false;
       setBusy(null);
     }
   }
 
   async function upload(files: FileList | null, target: string | 'submission') {
-    if (!files?.length) return;
+    if (!files?.length || uploadInFlightRef.current || submitInFlightRef.current) return;
+    uploadInFlightRef.current = true;
     setBusy(target === 'submission' ? 'upload' : `upload:${target}`);
     setError(null);
     try {
@@ -277,6 +289,7 @@ export function TaskRunner({ taskId }: { taskId: string }) {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      uploadInFlightRef.current = false;
       setBusy(null);
     }
   }
