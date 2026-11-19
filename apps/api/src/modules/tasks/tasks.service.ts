@@ -681,6 +681,9 @@ export class TasksService {
   async addQuestion(campusId: string, caller: AuthUser, taskId: string, dto: QuestionInput) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -736,6 +739,9 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -770,6 +776,9 @@ export class TasksService {
   async removeQuestion(campusId: string, caller: AuthUser, taskId: string, questionId: string) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -802,6 +811,9 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -859,6 +871,9 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -901,6 +916,9 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
