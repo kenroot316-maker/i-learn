@@ -362,6 +362,37 @@ async function main() {
     }), [200]);
   check('section update persists the new capacity', updatedSection.capacity === 12);
 
+  // Different applicants contend for a one-seat section. Each request has a
+  // different application/student row, so only the shared Section lock can
+  // prevent both stale capacity checks from succeeding.
+  const capacityCandidates = (candidates.candidates ?? [])
+    .filter((student) => student.id !== maria.id)
+    .slice(0, 2);
+  if (capacityCandidates.length === 2) {
+    requireStatus('registrar can set the isolated capacity-race section to one seat',
+      await call(registrar.token, `/academic/sections/${newSection.id}`, {
+        method: 'PATCH', body: { capacity: 1 },
+      }), [200]);
+    const capacityRace = await Promise.all(capacityCandidates.map((student) =>
+      call(registrar.token, batchPath, {
+        method: 'POST',
+        body: { studentIds: [student.id], sectionId: newSection.id },
+      }),
+    ));
+    const raceCreated = capacityRace.reduce((sum, response) => sum + (response.body?.created?.length ?? 0), 0);
+    const raceFull = capacityRace.reduce((sum, response) =>
+      sum + (response.body?.skipped ?? []).filter((row) => /section is full/i.test(row.reason ?? '')).length, 0);
+    check('concurrent batch enrollments cannot overfill a one-seat section',
+      capacityRace.every((response) => response.status === 201 || response.status === 200) &&
+      raceCreated === 1 && raceFull === 1,
+      JSON.stringify(capacityRace.map((response) => ({
+        status: response.status, created: response.body?.created, skipped: response.body?.skipped,
+      }))));
+  } else {
+    check('capacity race fixture has two independent unenrolled learners', false,
+      `only ${capacityCandidates.length} candidate(s) were available`);
+  }
+
   const newSubject = requireStatus('registrar can create a new subject',
     await call(registrar.token, '/academic/subjects', {
       method: 'POST',
