@@ -137,6 +137,11 @@ export class UpdateUserDto {
   )
   @IsBoolean()
   active?: boolean;
+
+  /** Organization assignment for network-level accounts; SUPER_ADMIN only. */
+  @IsOptional()
+  @IsString()
+  organizationId?: string | null;
 }
 
 interface UserRow {
