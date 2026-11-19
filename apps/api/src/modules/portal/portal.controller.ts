@@ -92,7 +92,7 @@ export class PortalController {
   me(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       const student = await this.studentOrThrow(tx, identity);
       return buildStudentProfile(tx, student);
     });
@@ -103,7 +103,7 @@ export class PortalController {
   schedule(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       const student = await this.studentOrThrow(tx, identity);
       return buildSchedulePayload(tx, student);
     });
@@ -114,7 +114,7 @@ export class PortalController {
   grades(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       return buildGradesPayload(tx, identity.studentId!);
     });
   }
@@ -124,7 +124,7 @@ export class PortalController {
   attendance(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       return buildAttendancePayload(tx, identity.studentId!);
     });
   }
@@ -134,7 +134,7 @@ export class PortalController {
   finance(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       return buildFinancePayload(tx, identity.studentId!);
     });
   }
@@ -146,7 +146,7 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       return buildFaithPayload(tx, identity.studentId!);
     });
   }
@@ -167,7 +167,7 @@ export class PortalController {
     assertMockGatewayEnabled();
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       const assessment = await tx.assessment.findFirst({
         where: { id: dto.assessmentId },
         select: { id: true, studentId: true },
@@ -221,7 +221,7 @@ export class PortalController {
     assertMockGatewayEnabled();
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       const payment = await tx.payment.findFirst({
         where: { id, status: PaymentStatus.PENDING },
       });
@@ -269,7 +269,7 @@ export class PortalController {
   children(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       return buildChildrenPayload(tx, identity.guardianId!, campusId);
     });
   }
@@ -279,7 +279,7 @@ export class PortalController {
   child(@Param('id') id: string, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       // GuardianStudent has no RLS policy — verify the link explicitly.
       const link = await tx.guardianStudent.findFirst({
         where: { guardianId: identity.guardianId!, studentId: id, student: { campusId } },
@@ -298,9 +298,10 @@ export class PortalController {
   private async resolveIdentity(
     tx: Parameters<Parameters<typeof withTenant>[2]>[0],
     caller: AuthUser,
+    campusId: string,
   ): Promise<PortalIdentity> {
     if (caller.role === Role.STUDENT) {
-      const student = await resolveStudent(tx, caller.sub);
+      const student = await resolveStudent(tx, caller.sub, campusId);
       if (!student) {
         throw new NotFoundException('No student record is linked to this account');
       }
@@ -308,14 +309,14 @@ export class PortalController {
     }
     if (caller.role === Role.PARENT) {
       const guardian = await tx.guardian.findFirst({
-        where: { userId: caller.sub },
+        where: { userId: caller.sub, campusId },
         select: { id: true, campusId: true },
       });
       if (!guardian) {
         throw new NotFoundException('No guardian record is linked to this account');
       }
       const links = await tx.guardianStudent.findMany({
-        where: { guardianId: guardian.id, student: { campusId: guardian.campusId } },
+        where: { guardianId: guardian.id, student: { campusId } },
         select: { studentId: true },
       });
       return { role: Role.PARENT, guardianId: guardian.id, childIds: links.map((l) => l.studentId) };
@@ -332,7 +333,7 @@ export class PortalController {
       throw new NotFoundException('No student record is linked to this account');
     }
     const student = await tx.student.findFirst({
-      where: { id: identity.studentId },
+      where: { id: identity.studentId, campusId },
       select: {
         id: true,
         lrn: true,
