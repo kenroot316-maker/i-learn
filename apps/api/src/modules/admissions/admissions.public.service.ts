@@ -570,7 +570,29 @@ export class AdmissionsPublicService {
     }
 
     /* --------------------------- the cap ------------------------------ */
-    if (window.submissionCap !== null && window.submissions >= window.submissionCap) {
+    // The per-application lock above does not serialize different applicants.
+    // Lock and re-read the shared window so concurrent submissions cannot
+    // both pass a stale remaining-capacity check.
+    const [windowLock] = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "AdmissionWindow"
+      WHERE "id" = ${window.id} AND "campusId" = ${campusId}
+      FOR UPDATE`;
+    if (!windowLock) this.notFound();
+    const currentWindow = await tx.admissionWindow.findUniqueOrThrow({
+      where: { id: window.id },
+    });
+    const now = new Date();
+    if (
+      currentWindow.status !== 'OPEN' ||
+      now < currentWindow.opensAt ||
+      now > currentWindow.closesAt
+    ) {
+      throw new ConflictException('This admission window is no longer accepting submissions.');
+    }
+    if (
+      currentWindow.submissionCap !== null &&
+      currentWindow.submissions >= currentWindow.submissionCap
+    ) {
       throw new HttpException(
         {
           statusCode: HttpStatus.CONFLICT,
@@ -588,7 +610,7 @@ export class AdmissionsPublicService {
       data: {
         status: 'SUBMITTED',
         submittedAt: consentAt,
-        consentVersion: window.privacyNoticeVersion,
+        consentVersion: currentWindow.privacyNoticeVersion,
         consentAt,
         consentName,
         duplicateKey,
