@@ -173,6 +173,31 @@ async function main() {
     campus.levelTypes.includes('SHS') &&
     campus.faithFormationEnabled === false);
 
+  const foreignUserEmail = `ci-foreign-${unique}@aass.local`;
+  expectStatus('SUPER_ADMIN can create a test staff account in the separate organization',
+    await call(superadmin.token, '/users', {
+      method: 'POST',
+      body: {
+        email: foreignUserEmail,
+        name: 'CI Foreign Organization Faculty',
+        role: 'FACULTY',
+        campusId: campus.id,
+      },
+    }), [201]);
+
+  const hrUsers = expectStatus('HR_OFFICER can list users in its organization',
+    await call(hr.token, '/users'), [200]);
+  check('HR user directory excludes staff assigned to another organization',
+    !hrUsers.some((row) => row.email === foreignUserEmail));
+
+  check('HR cannot filter the user directory by a foreign organization campus',
+    (await call(hr.token, `/users?campusId=${encodeURIComponent(campus.id)}`)).status === 403);
+
+  const hrSearch = expectStatus('HR user directory search remains available',
+    await call(hr.token, '/users?q=hr'), [200]);
+  check('HR search does not widen results beyond the caller organization',
+    !hrSearch.some((row) => row.email === foreignUserEmail));
+
   const campusList = expectStatus('SUPER_ADMIN can list campus configuration records',
     await call(superadmin.token, '/tenancy/campuses'), [200]);
   check('campus directory includes the new campus and both seeded campuses',
