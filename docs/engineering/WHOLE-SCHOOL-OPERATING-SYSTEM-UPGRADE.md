@@ -304,3 +304,5 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 - The disposable PostgreSQL admissions verification matrix now covers create, update, persisted lifecycle/cap values, and faculty denial. This test is committed but has **not** run against the current PR head; exact-head CI and preview remain release gates.
 
 - Admission-window integration follow-up: the disposable CI matrix now checks invalid date ordering (400), cross-campus update isolation (404), and clearing nullable academic-year, banner, and submission-cap fields. These assertions are committed but have not yet run on the current PR head. Commit: `ae6be801a0bfce0daee70b4fe3cf5856719f02c5`.
+
+- Parent/student portal tenant hardening: guardian identity resolution now loads only child links whose student belongs to the guardian's own campus; parent child summaries and child-detail link checks also enforce the campus match explicitly. This prevents a malformed or stale cross-campus GuardianStudent link from expanding a parent's portal scope. Commits: `39d9443` and `0294f99`. Source changes are committed; CI/typecheck has not yet run on this head.
