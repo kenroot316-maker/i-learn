@@ -81,6 +81,15 @@ export default function FinanceFeesPage() {
         </div>
       )}
 
+      {fees.error && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <ErrorNote>{fees.error}</ErrorNote>
+          <Button variant="secondary" size="sm" onClick={fees.reload}>
+            Retry loading fee items
+          </Button>
+        </div>
+      )}
+
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Select
           value={activeFilter}
@@ -95,7 +104,7 @@ export default function FinanceFeesPage() {
 
       {fees.loading ? (
         <Skeleton className="h-64 rounded-2xl" />
-      ) : rows.length ? (
+      ) : fees.error ? null : rows.length ? (
         <TableWrap>
           <Table>
             <THead>
