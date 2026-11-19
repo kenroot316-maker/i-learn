@@ -295,3 +295,10 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 - Gradebook mutations now take a shared `SectionSubject` row lock before reading grade or governance state. This includes manual score saves, task-to-gradebook aggregate pushes, finalization, review, lock/unlock, and unlock-request creation/decision.
 - The academic integration matrix now races two unlock-request submissions for the same locked class record and requires exactly one PENDING request plus one conflict. It also races two approvals against one pending request and requires exactly one successful approval plus one conflict; the service locks and re-reads the request row before checking its status.
 - Commits: `af3cc364c94007768c5a319c33fc8981f3be4f62`, `9c378c68ca5e13a3df82563b2eb1ea1371717876`, `6587a098f40cc103e5c709539123ab36e5fdc7e9`, `58fe56555f14422ae95511f69d4aab32be153936`, `71fe55cb535a5bf573d3c70a2f29331598693707`. The new test is committed but has not run on the current PR head; exact-head CI and preview verification remain release gates.
+
+
+### Admissions intake-window management (2026-11-19)
+- Added registrar/campus-admin/super-admin `POST /admissions/windows` and `PATCH /admissions/windows/:id` endpoints. Both derive campus scope from authenticated tenant context; faculty and read-only leadership cannot mutate windows.
+- Creation and updates validate the date range and verify academic-year and banner references belong to the same campus. Updates lock the AdmissionWindow row before re-reading capacity/lifecycle state, reject caps below already-submitted applications, and prevent changing the academic year after submissions exist.
+- Window creation/update writes before/after audit snapshots. The update contract supports clearing the optional academic-year link, banner, and capacity cap (uncapped intake).
+- The disposable PostgreSQL admissions verification matrix now covers create, update, persisted lifecycle/cap values, and faculty denial. This test is committed but has **not** run against the current PR head; exact-head CI and preview remain release gates.
