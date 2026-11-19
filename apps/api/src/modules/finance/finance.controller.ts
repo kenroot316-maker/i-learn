@@ -501,7 +501,7 @@ export class FinanceController {
         ayIds.length
           ? (
               await tx.academicYear.findMany({
-                where: { id: { in: ayIds } },
+                where: { id: { in: ayIds }, campusId },
                 select: { id: true, code: true },
               })
             ).map((y) => [y.id, y.code])
@@ -572,7 +572,7 @@ export class FinanceController {
   bulkPreview(@Query() query: BulkPreviewQueryDto) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const { enrolledIds, existingIds } = await this.resolveBulkScope(tx, query);
+      const { enrolledIds, existingIds } = await this.resolveBulkScope(tx, campusId, query);
       const { targets, skipped } = pickBulkTargets(enrolledIds, existingIds);
       return { targets: targets.length, skipped };
     });
@@ -591,7 +591,7 @@ export class FinanceController {
     const campusId = requireTenantCampusId();
     assertBulkScopeFields(dto.scope, dto.sectionId, dto.gradeLevel);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const { enrolledIds, existingIds } = await this.resolveBulkScope(tx, dto);
+      const { enrolledIds, existingIds } = await this.resolveBulkScope(tx, campusId, dto);
       const { targets, skipped } = pickBulkTargets(enrolledIds, existingIds);
       assertBulkCap(targets.length);
       if (targets.length) {
@@ -1155,7 +1155,7 @@ export class FinanceController {
       const ayCode = new Map(
         ayIds.length
           ? (
-              await tx.academicYear.findMany({ where: { id: { in: ayIds } }, select: { id: true, code: true } })
+              await tx.academicYear.findMany({ where: { id: { in: ayIds }, campusId }, select: { id: true, code: true } })
             ).map((y) => [y.id, y.code])
           : [],
       );
@@ -1268,6 +1268,7 @@ export class FinanceController {
    */
   private async resolveBulkScope(
     tx: Prisma.TransactionClient,
+    campusId: string,
     scope: {
       scope: 'SECTION' | 'GRADE_LEVEL';
       sectionId?: string;
@@ -1278,16 +1279,16 @@ export class FinanceController {
     assertBulkScopeFields(scope.scope, scope.sectionId, scope.gradeLevel);
     const enrollmentWhere: Prisma.EnrollmentWhereInput =
       scope.scope === 'SECTION'
-        ? { academicYearId: scope.academicYearId, sectionId: scope.sectionId!, status: EnrollmentStatus.ENROLLED }
+        ? { academicYearId: scope.academicYearId, sectionId: scope.sectionId!, status: EnrollmentStatus.ENROLLED, section: { campusId } }
         : {
             academicYearId: scope.academicYearId,
             status: EnrollmentStatus.ENROLLED,
-            section: { gradeLevel: scope.gradeLevel! },
+            section: { campusId, gradeLevel: scope.gradeLevel! },
           };
     const [enrollments, existing] = await Promise.all([
       tx.enrollment.findMany({ where: enrollmentWhere, select: { studentId: true } }),
       tx.assessment.findMany({
-        where: { academicYearId: scope.academicYearId },
+        where: { academicYearId: scope.academicYearId, campusId },
         select: { studentId: true },
       }),
     ]);
