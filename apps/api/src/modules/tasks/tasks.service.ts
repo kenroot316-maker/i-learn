@@ -538,6 +538,7 @@ export class TasksService {
   async archive(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       const updated = await tx.task.update({
@@ -553,6 +554,7 @@ export class TasksService {
   async unarchive(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await tx.task.update({
@@ -574,6 +576,7 @@ export class TasksService {
   async removeTask(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       if (task.status !== TaskStatus.DRAFT) {
