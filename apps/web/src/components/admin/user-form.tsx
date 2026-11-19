@@ -73,7 +73,7 @@ export function UserFormModal({
       setName(editing.name);
       setRole(editing.role);
       setCampusId(editing.campusId ?? '');
-      setOrganizationId('');
+      setOrganizationId(editing.organizationId ?? '');
       setActive(editing.active);
       setPassword('');
     } else {
@@ -88,7 +88,7 @@ export function UserFormModal({
   }, [open, editing, defaultCampusId, isCampusAdmin]);
 
   useEffect(() => {
-    if (!open || isEdit || isCampusAdmin || !isNetworkRole(role)) return;
+    if (!open || isCampusAdmin || !isNetworkRole(role)) return;
     let cancelled = false;
     setOrganizationsLoading(true);
     api<Array<{ id: string; name: string; slug: string }>>('/tenancy/organizations')
@@ -112,7 +112,7 @@ export function UserFormModal({
     return () => {
       cancelled = true;
     };
-  }, [open, isEdit, isCampusAdmin, role]);
+  }, [open, isCampusAdmin, role]);
 
   const networkRole = isNetworkRole(role);
 
@@ -122,7 +122,7 @@ export function UserFormModal({
       setError('Campus-scoped roles need a campus.');
       return;
     }
-    if (!isEdit && networkRole && !organizationId) {
+    if (networkRole && !organizationId) {
       setError('Select the organization this network-level account will manage.');
       return;
     }
@@ -138,6 +138,7 @@ export function UserFormModal({
             name: name.trim(),
             role,
             campusId: payloadCampusId,
+            ...(networkRole ? { organizationId } : {}),
             active,
           }),
         });
@@ -234,7 +235,7 @@ export function UserFormModal({
               ))}
             </Select>
           </Field>
-          {!isEdit && networkRole && !isCampusAdmin && (
+          {networkRole && !isCampusAdmin && (
             <Field
               label="Organization"
               hint="This sets the HR or Super Admin account's organization boundary. It is required even though the account is not assigned to a campus."
