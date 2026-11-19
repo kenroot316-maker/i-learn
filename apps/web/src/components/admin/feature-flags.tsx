@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   FEATURE_DESCRIPTIONS,
   FEATURE_KEYS,
@@ -56,11 +56,14 @@ export function FeatureFlagsEditor({
   flags,
   onChange,
   disabled,
+  resetKey = 0,
 }: {
   /** The SAVED `Campus.featureFlags` — may be null/undefined (never configured). */
   flags: Record<string, unknown> | null | undefined;
   onChange: (next: Record<string, unknown>) => void;
   disabled?: boolean;
+  /** Increment to restore the editor to the last saved campus configuration. */
+  resetKey?: number;
 }) {
   // State is seeded ONCE from props. The parent remounts this editor per campus
   // (`key={campus.id}`), and re-deriving on every props identity change would
@@ -68,6 +71,11 @@ export function FeatureFlagsEditor({
   // allocates a fresh object each render when the saved value is null.
   const [resolved, setResolved] = useState(() => resolveAll(flags ?? {}));
   const [tier, setTier] = useState<'STANDARD' | 'ADVANCED'>(() => electionTierOf(flags ?? {}));
+
+  useEffect(() => {
+    setResolved(resolveAll(flags ?? {}));
+    setTier(electionTierOf(flags ?? {}));
+  }, [resetKey, flags]);
 
   function emit(nextResolved: Record<FeatureKey, boolean>, nextTier: 'STANDARD' | 'ADVANCED') {
     const next: Record<string, unknown> = {};
