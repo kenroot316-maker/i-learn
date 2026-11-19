@@ -305,19 +305,6 @@ export function Gradebook() {
     }
   }, [unlockReq?.status, sheet?.locked, loadId, loadSheet]);
 
-  /** Visual order of the score cells — the track arrow-key navigation runs on. */
-  const gridOrder = useMemo(() => {
-    if (!sheet) return [] as string[];
-    const order: string[] = [];
-    for (const row of sheet.rows) {
-      for (const component of components) {
-        order.push(cellKey(row.enrollmentId, component, 'raw'));
-        order.push(cellKey(row.enrollmentId, component, 'base'));
-      }
-    }
-    return order;
-  }, [sheet, components]);
-
   function onCellKeyDown(event: React.KeyboardEvent<HTMLInputElement>, key: string) {
     if (!sheet || sheet.locked) return;
     const stride = components.length * 2; // one row of cells
@@ -487,6 +474,18 @@ export function Gradebook() {
       return matchesQuery && (!needsAttentionOnly || needsAttention);
     });
   }, [sheet, rosterQuery, needsAttentionOnly]);
+
+  /** Keyboard movement follows the filtered visual roster, not hidden rows. */
+  const gridOrder = useMemo(() => {
+    const order: string[] = [];
+    for (const row of visibleGradeRows) {
+      for (const component of components) {
+        order.push(cellKey(row.enrollmentId, component, 'raw'));
+        order.push(cellKey(row.enrollmentId, component, 'base'));
+      }
+    }
+    return order;
+  }, [visibleGradeRows, components]);
 
   const pasteParsed: ParsePasteResult | null = useMemo(
     () => (pasteFor && pasteText.trim() ? parseGradebookPaste(pasteText, roster) : null),
