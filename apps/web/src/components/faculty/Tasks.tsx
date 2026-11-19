@@ -135,6 +135,7 @@ export function Tasks() {
   const [listLoading, setListLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const taskListRequestRef = useRef(0);
+  const taskCreateInFlightRef = useRef(false);
 
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState<Draft>(BLANK);
@@ -242,6 +243,7 @@ export function Tasks() {
   }
 
   async function create() {
+    if (taskCreateInFlightRef.current) return;
     if (!draft.title.trim()) {
       setFormError('Give the task a title — it is what learners see first.');
       return;
@@ -271,28 +273,30 @@ export function Tasks() {
       return;
     }
 
+    taskCreateInFlightRef.current = true;
+    const submittedDraft = { ...draft };
     setSaving(true);
     setFormError(null);
     try {
       const created = await api<{ id: string }>('/tasks', {
         method: 'POST',
         body: JSON.stringify({
-          loadId: draft.loadId,
-          kind: draft.kind,
-          title: draft.title.trim(),
-          instructions: draft.instructions.trim() || undefined,
-          component: draft.component,
-          submissionMode: draft.submissionMode,
+          loadId: submittedDraft.loadId,
+          kind: submittedDraft.kind,
+          title: submittedDraft.title.trim(),
+          instructions: submittedDraft.instructions.trim() || undefined,
+          component: submittedDraft.component,
+          submissionMode: submittedDraft.submissionMode,
           availableFrom,
           dueAt,
           closesAt,
-          timeLimitMinutes: draft.timeLimitMinutes ? Number(draft.timeLimitMinutes) : null,
-          allowLate: draft.allowLate,
-          latePenaltyPercent: draft.allowLate ? Number(draft.latePenaltyPercent) : null,
-          closesHard: draft.closesHard,
-          maxAttempts: Number(draft.maxAttempts) || 1,
-          allowResubmit: draft.allowResubmit,
-          randomizeOptions: draft.randomizeOptions,
+          timeLimitMinutes: submittedDraft.timeLimitMinutes ? Number(submittedDraft.timeLimitMinutes) : null,
+          allowLate: submittedDraft.allowLate,
+          latePenaltyPercent: submittedDraft.allowLate ? Number(submittedDraft.latePenaltyPercent) : null,
+          closesHard: submittedDraft.closesHard,
+          maxAttempts: Number(submittedDraft.maxAttempts) || 1,
+          allowResubmit: submittedDraft.allowResubmit,
+          randomizeOptions: submittedDraft.randomizeOptions,
           maxScore,
         }),
       });
@@ -303,6 +307,7 @@ export function Tasks() {
     } catch (e) {
       setFormError((e as Error).message);
     } finally {
+      taskCreateInFlightRef.current = false;
       setSaving(false);
     }
   }
@@ -535,7 +540,9 @@ export function Tasks() {
 
       <Modal
         open={creating}
-        onClose={() => setCreating(false)}
+        onClose={() => {
+          if (!taskCreateInFlightRef.current) setCreating(false);
+        }}
         title="New task"
         sub="It starts as a draft — nobody sees it until you publish."
         width="max-w-2xl"
