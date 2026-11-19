@@ -379,3 +379,6 @@ Exact-head execution remains pending.
 
 
 - Network account editing now exposes the assigned organization on user records and in the Super Admin edit form. The API validates organization changes, persists them through the User–Organization relation, and refuses nonexistent organizations; campus administrators cannot submit organization reassignment. The integration matrix verifies that an existing HR account's network summary follows a reassignment and returns to its original organization, and that an invalid reassignment leaves the prior organization unchanged. Exact-head tests remain pending.
+
+
+- User-directory presentation now shows the assigned organization beside network-level accounts rather than displaying every network account as an indistinguishable “Network” row. When a network-level account is converted to a campus role, its old organization relation is cleared; otherwise an HR officer from the former organization could retain directory visibility after the account moves to another tenant. The disposable tenancy matrix now checks this demotion boundary.
