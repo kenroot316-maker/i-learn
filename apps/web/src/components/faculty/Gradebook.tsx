@@ -139,6 +139,8 @@ export function Gradebook() {
   const [loadId, setLoadId] = useState('');
   const [sheet, setSheet] = useState<GovernedSheetPayload | null>(null);
   const [cells, setCells] = useState<Record<string, string>>({});
+  const [rosterQuery, setRosterQuery] = useState('');
+  const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sheetLoading, setSheetLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -474,6 +476,17 @@ export function Gradebook() {
         : [],
     [sheet],
   );
+
+  const visibleGradeRows = useMemo(() => {
+    if (!sheet) return [];
+    const q = rosterQuery.trim().toLocaleLowerCase();
+    return sheet.rows.filter((row) => {
+      const matchesQuery = !q || [row.name, row.firstName, row.lastName, row.lrn ?? '']
+        .some((value) => value.toLocaleLowerCase().includes(q));
+      const needsAttention = row.incomplete.length > 0 || row.missing.length > 0;
+      return matchesQuery && (!needsAttentionOnly || needsAttention);
+    });
+  }, [sheet, rosterQuery, needsAttentionOnly]);
 
   const pasteParsed: ParsePasteResult | null = useMemo(
     () => (pasteFor && pasteText.trim() ? parseGradebookPaste(pasteText, roster) : null),
@@ -880,6 +893,38 @@ export function Gradebook() {
             </Card>
           ) : (
             <div className="mt-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-[220px] flex-1 sm:max-w-sm">
+                  <input
+                    type="search"
+                    value={rosterQuery}
+                    onChange={(event) => setRosterQuery(event.target.value)}
+                    placeholder="Find learner by name or LRN"
+                    aria-label="Search gradebook learners"
+                    className="h-10 w-full rounded-apple border border-hairline bg-white px-3 text-[13px] text-ink placeholder:text-ink-3 focus:border-accent focus:ring-[3px] focus:ring-accent/15 focus:outline-none"
+                  />
+                </div>
+                <label className="inline-flex min-h-10 items-center gap-2 text-[13px] text-ink-2">
+                  <input
+                    type="checkbox"
+                    checked={needsAttentionOnly}
+                    onChange={(event) => setNeedsAttentionOnly(event.target.checked)}
+                    className="h-4 w-4 accent-current"
+                  />
+                  Needs attention only
+                </label>
+                <span className="text-[12px] text-ink-3" aria-live="polite">
+                  {visibleGradeRows.length} of {sheet.rows.length} learners
+                </span>
+                {(rosterQuery || needsAttentionOnly) && (
+                  <Button size="sm" variant="ghost" onClick={() => { setRosterQuery(''); setNeedsAttentionOnly(false); }}>
+                    Clear
+                  </Button>
+                )}
+              </div>
+              {visibleGradeRows.length === 0 ? (
+                <Card><EmptyState icon="search" title="No learners match this view" body="Clear the search or attention filter to see the full class roster." action={<Button variant="secondary" onClick={() => { setRosterQuery(''); setNeedsAttentionOnly(false); }}>Clear filters</Button>} /></Card>
+              ) : (
               <TableWrap>
                 <Table>
                   <THead>
@@ -923,7 +968,7 @@ export function Gradebook() {
                     </TR>
                   </THead>
                   <TBody>
-                    {sheet.rows.map((row) => (
+                    {visibleGradeRows.map((row) => (
                       <TR key={row.enrollmentId}>
                         <TD className="text-ink-3 tabular-nums">{row.no}</TD>
                         <TD>
@@ -1020,6 +1065,7 @@ export function Gradebook() {
                   </TBody>
                 </Table>
               </TableWrap>
+              )}
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="max-w-xl text-[12px] text-ink-3">
