@@ -1078,6 +1078,17 @@ export class TasksService {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
+      // Serialize faculty grading and regrading for this attempt. Without a
+      // row lock, two graders can each read an old score, interleave question
+      // marks, and leave the submission total inconsistent with its answers.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "TaskSubmission"
+        WHERE "id" = ${submissionId} AND "taskId" = ${taskId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Submission not found on this task');
+
+      // Re-read only after the lock: every subsequent score/feedback decision
+      // is based on the latest committed version of this submission.
       const submission = await tx.taskSubmission.findUnique({ where: { id: submissionId } });
       if (!submission || submission.taskId !== taskId) {
         throw new NotFoundException('Submission not found on this task');
