@@ -191,6 +191,30 @@ async function main() {
   check('campus administrator cannot reset a foreign-campus account',
     campusCannotResetForeignUser.status === 403);
 
+  const campusCannotPromoteOwnUserToNetworkRole = await call(campusAdmin.token,
+    `/users/${encodeURIComponent(registrar.user.sub)}`, {
+      method: 'PATCH',
+      body: { role: 'SUPER_ADMIN' },
+    });
+  check('campus administrator cannot promote a campus user to SUPER_ADMIN',
+    campusCannotPromoteOwnUserToNetworkRole.status === 403);
+
+  const campusCannotDetachOwnUser = await call(campusAdmin.token,
+    `/users/${encodeURIComponent(registrar.user.sub)}`, {
+      method: 'PATCH',
+      body: { campusId: null },
+    });
+  check('campus administrator cannot detach a campus user into network scope',
+    campusCannotDetachOwnUser.status === 403);
+
+  const campusCannotMoveOwnUser = await call(campusAdmin.token,
+    `/users/${encodeURIComponent(registrar.user.sub)}`, {
+      method: 'PATCH',
+      body: { campusId: northIdentity.campusId },
+    });
+  check('campus administrator cannot move a campus user to another campus',
+    campusCannotMoveOwnUser.status === 403);
+
   /* ----------------------- one-time account provisioning --------------------- */
 
   const unique = Date.now().toString(36);
