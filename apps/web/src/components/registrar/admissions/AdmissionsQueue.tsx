@@ -331,14 +331,18 @@ export function AdmissionsQueue() {
       </div>
 
       {error && (
-        <div className="mb-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{error}</ErrorNote>
+          <Button variant="secondary" size="sm" onClick={reload}>
+            <Icon name="refresh" className="h-4 w-4" />
+            Retry loading applications
+          </Button>
         </div>
       )}
 
       {loading ? (
         <Skeleton className="h-80 rounded-2xl" />
-      ) : rows.length === 0 ? (
+      ) : error ? null : rows.length === 0 ? (
         <Card>
           <EmptyState
             icon="inbox"
