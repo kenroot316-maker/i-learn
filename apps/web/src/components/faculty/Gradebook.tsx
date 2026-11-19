@@ -483,7 +483,7 @@ export function Gradebook() {
     return sheet.rows.filter((row) => {
       const matchesQuery = !q || [row.name, row.firstName, row.lastName, row.lrn ?? '']
         .some((value) => value.toLocaleLowerCase().includes(q));
-      const needsAttention = row.incomplete.length > 0 || row.missing.length > 0;
+      const needsAttention = row.incomplete.length > 0;
       return matchesQuery && (!needsAttentionOnly || needsAttention);
     });
   }, [sheet, rosterQuery, needsAttentionOnly]);
