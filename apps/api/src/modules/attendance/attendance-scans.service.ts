@@ -111,6 +111,15 @@ export class AttendanceScansService {
     await assertFeatureEnabled(this.prisma, campusId, 'attendance.idScan');
     try {
       return await withTenant(this.prisma, campusId, async (tx) => {
+        // Serialize scans with session closure. A scan that obtains this lock
+        // first is committed before close; a scan arriving after close sees
+        // CLOSED and is recorded as a refusal, never as an attendance mark.
+        const [sessionLock] = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "AttendanceSession"
+          WHERE "id" = ${dto.sessionId} AND "campusId" = ${campusId}
+          FOR UPDATE`;
+        if (!sessionLock) throw new NotFoundException('Attendance session not found');
+
         const session = await tx.attendanceSession.findUnique({
           where: { id: dto.sessionId },
           include: {
