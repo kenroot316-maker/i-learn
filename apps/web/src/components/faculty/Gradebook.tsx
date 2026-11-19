@@ -405,15 +405,18 @@ export function Gradebook() {
   /* ------------------------- finalize / lock / unlock ----------------------- */
 
   async function act(kind: 'finalize' | 'lock') {
-    if (!loadId) return;
+    if (!loadId || mutationInFlightRef.current) return;
+    const targetLoadId = loadId;
+    const targetSheet = sheet;
+    mutationInFlightRef.current = true;
     setBusy(kind);
     setError(null);
     setNote(null);
     try {
       if (kind === 'finalize') {
-        await api('/grading/finalize', { method: 'POST', body: JSON.stringify({ loadId }) });
-        setNote(
-          sheet?.scope.isBasicEd
+        await api('/grading/finalize', { method: 'POST', body: JSON.stringify({ loadId: targetLoadId }) });
+        if (selectedLoadIdRef.current === targetLoadId) setNote(
+          targetSheet?.scope.isBasicEd
             ? `Final grades computed from the weighted written work, performance task and quarterly assessment scores, then transmuted on the DepEd scale.${
                 sheet?.mapeh
                   ? ` The ${sheet.mapeh.parentName} learning-area average was recomputed from the component grades where all four were present.`
@@ -423,19 +426,25 @@ export function Gradebook() {
         );
       } else {
         await api('/grading/lock', { method: 'POST', body: JSON.stringify({ loadId }) });
-        setNote('Grades locked for this term. Corrections now go through an unlock request.');
+        if (selectedLoadIdRef.current === targetLoadId) setNote('Grades locked for this term. Corrections now go through an unlock request.');
       }
-      await loadSheet(loadId);
-      setConfirming(null);
+      if (selectedLoadIdRef.current === targetLoadId) {
+        await loadSheet(targetLoadId);
+        setConfirming(null);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(null);
     }
   }
 
   async function submitUnlockRequest() {
-    if (!sheet || !loadId) return;
+    if (!sheet || !loadId || mutationInFlightRef.current) return;
+    const targetLoadId = loadId;
+    const targetTermId = sheet.scope.termId;
+    mutationInFlightRef.current = true;
     const reason = unlockReason.trim();
     if (!reason) {
       setUnlockError('A reason is required — the reviewer decides on this text alone.');
@@ -447,20 +456,23 @@ export function Gradebook() {
       await api('/grading/unlock-requests', {
         method: 'POST',
         body: JSON.stringify({
-          sectionSubjectId: loadId,
-          termId: sheet.scope.termId,
+          sectionSubjectId: targetLoadId,
+          termId: targetTermId,
           reason,
         }),
       });
-      setUnlockOpen(false);
-      setUnlockReason('');
-      setUnlockReqNonce((n) => n + 1);
-      setNote(
+      if (selectedLoadIdRef.current === targetLoadId) {
+        setUnlockOpen(false);
+        setUnlockReason('');
+        setUnlockReqNonce((n) => n + 1);
+        setNote(
         'Unlock request sent — it now waits for a principal/registrar decision on the Approvals page.',
-      );
+        );
+      }
     } catch (e) {
       setUnlockError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(null);
     }
   }
