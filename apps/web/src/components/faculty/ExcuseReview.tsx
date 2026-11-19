@@ -184,7 +184,7 @@ export function ExcuseReview({ onDecided }: { onDecided?: () => void }) {
               ]}
             />
             <Badge tone={pendingCount > 0 ? 'amber' : 'gray'}>
-              {summary.loading ? '…' : pendingCount} pending
+              {summary.loading ? '…' : summary.error ? '—' : pendingCount} pending
             </Badge>
           </span>
         }
@@ -198,6 +198,18 @@ export function ExcuseReview({ onDecided }: { onDecided?: () => void }) {
           </div>
         )}
         {queueError && <ErrorNote>{queueError}</ErrorNote>}
+        {summary.error && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <ErrorNote>Pending totals could not be loaded: {summary.error}</ErrorNote>
+            <RetryButton onClick={summary.reload} loading={summary.loading} />
+          </div>
+        )}
+        {recent.error && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <ErrorNote>Recently decided letters could not be loaded: {recent.error}</ErrorNote>
+            <RetryButton onClick={recent.reload} loading={recent.loading} />
+          </div>
+        )}
         {pending.error && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <ErrorNote>{pending.error}</ErrorNote>
