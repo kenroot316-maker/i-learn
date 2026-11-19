@@ -273,6 +273,7 @@ These locks are transaction-scoped and intentionally local to the resource whose
 | Attendance | Advisory lock keyed by campus + section + homeroom/subject scope + day before daily-save/session-open reads | Nullable homeroom load IDs cannot produce duplicate daily rows or concurrent duplicate sessions. |
 | Attendance sessions | AttendanceSession row `FOR UPDATE` before close/scan status checks | Scans cannot be accepted after a serialized close; concurrent closes do not duplicate close transitions. |
 | Admissions | Application row `FOR UPDATE` before draft edits/uploads/deferrals/submission/document verdicts; then AdmissionWindow row before shared capacity check | Draft mutations cannot land after submission; document review serializes with final decisions; distinct applicants cannot oversubscribe a shared submission cap. |
+| Enrollment | Section row `FOR UPDATE` before capacity count/insert for single, batch, and reassignment; Enrollment row before reassignment/status read | Concurrent registrar actions cannot consume the same final seat or overwrite a stale enrollment assignment. |
 | Finance | Payment row `FOR UPDATE`, then student-ledger lock before balance-sensitive transitions | Confirm/refund/void serialize on the receipt and ledger, protecting allocation and outstanding-balance calculations across multiple receipts. |
 
 Do not reverse these orders in future code. In particular, finance mutations must not acquire the student ledger and then wait for a payment row, and admission submissions must not lock the shared window before their application row. These changes have been committed on the upgrade branch, but exact-head CI, preview build, and seeded integration verification remain release gates; the table records implementation intent, not a claim that the latest head has passed those gates.
@@ -280,3 +281,8 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 ### Additional lifecycle race coverage (2026-11-19)
 - The election integration matrix now races `publish` against `cancel` on the same CLOSED election. It requires exactly one successful terminal transition, one conflict, and a persisted final state matching the winning response.
 - This exercises the election parent-row lock across competing lifecycle transitions. The test has been committed but has not yet run against the current PR head; exact-head CI and preview remain release gates.
+
+
+### Enrollment capacity race coverage (2026-11-19)
+- Single, batch, and reassignment writes now serialize on the destination Section row before reading capacity; reassignment also locks and re-reads its Enrollment row before applying status/section changes.
+- The academic/grading integration matrix now races two independent batch-enrollment requests against a one-seat synthetic section and requires exactly one enrollment plus one `Section is full` skip. The test is committed but has not run on the current PR head.
