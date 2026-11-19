@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@/components/icons';
@@ -134,6 +134,7 @@ export function Tasks() {
   const [loading, setLoading] = useState(true);
   const [listLoading, setListLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const taskListRequestRef = useRef(0);
 
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState<Draft>(BLANK);
@@ -173,19 +174,24 @@ export function Tasks() {
 
   const load = useCallback(
     async (filterLoadId: string, filterStatus: StatusFilter) => {
+      const requestId = ++taskListRequestRef.current;
       setListLoading(true);
       setError(null);
+      setPayload(null);
       try {
         const query = new URLSearchParams();
         if (filterLoadId) query.set('loadId', filterLoadId);
         if (filterStatus !== 'ALL') query.set('status', filterStatus);
         const suffix = query.toString();
-        setPayload(await api<TaskListPayload>(`/tasks${suffix ? `?${suffix}` : ''}`));
+        const result = await api<TaskListPayload>(`/tasks${suffix ? `?${suffix}` : ''}`);
+        if (requestId === taskListRequestRef.current) setPayload(result);
       } catch (e) {
-        setError((e as Error).message);
-        setPayload(null);
+        if (requestId === taskListRequestRef.current) {
+          setError((e as Error).message);
+          setPayload(null);
+        }
       } finally {
-        setListLoading(false);
+        if (requestId === taskListRequestRef.current) setListLoading(false);
       }
     },
     [],
