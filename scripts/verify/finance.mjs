@@ -230,14 +230,24 @@ async function main() {
     row.status === 'PENDING' && personFirstName(row) === 'Angel');
   check('seed includes a pending Angel payment for confirmation', Boolean(pendingAngel));
   if (pendingAngel) {
-    const confirmed = requireStatus('accounting can confirm a pending payment',
-      await call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' }), [201]);
-    check('confirmation changes status and allocates the received amount',
-      confirmed.status === 'CONFIRMED' &&
+    const confirmations = await Promise.all([
+      call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' }),
+      call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' }),
+    ]);
+    const winners = confirmations.filter((response) => response.status === 201);
+    const losers = confirmations.filter((response) => response.status === 404);
+    check('two simultaneous confirmations produce exactly one winner',
+      winners.length === 1 && losers.length === 1,
+      confirmations.map((response) => `${response.status}: ${message(response)}`).join(' | '));
+    const confirmed = winners[0]?.body;
+    check('the winning confirmation changes status and allocates the received amount once',
+      confirmed?.status === 'CONFIRMED' &&
       Math.abs(paymentAllocationTotal(confirmed) - Number(confirmed.amount)) < 0.01,
-      JSON.stringify({ status: confirmed.status, amount: confirmed.amount, allocated: paymentAllocationTotal(confirmed) }));
-    check('a confirmed payment cannot be confirmed a second time',
-      (await call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' })).status === 404);
+      JSON.stringify({ status: confirmed?.status, amount: confirmed?.amount, allocated: paymentAllocationTotal(confirmed ?? {}) }));
+    const afterRace = await call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' });
+    check('a payment remains non-confirmable after the concurrent race',
+      afterRace.status === 404,
+      `${afterRace.status}: ${message(afterRace)}`);
   }
 
   // Real recorded payments are immediately confirmed, carry an OR number and
