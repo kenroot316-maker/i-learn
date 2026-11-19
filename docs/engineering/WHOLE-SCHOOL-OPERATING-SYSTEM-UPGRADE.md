@@ -317,3 +317,6 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 
 
 - Portal payment follow-up: parent/student assessment lookup now enforces the assessment student's campus. Portal payment confirmation locks the campus-scoped receipt row, re-reads its PENDING state, then locks the student ledger in the same order as the finance desk; concurrent confirmations cannot allocate one pending receipt twice. Commit: `d22e3193d65c57b3636ced9d2eef181a83f7ca5c`. Exact-head typecheck and integration execution remain pending.
+
+
+- Family portal payment integration coverage: the disposable family matrix now checks that an unrelated parent cannot initiate a payment against another family's assessment, and races two confirmations against one pending portal receipt, requiring exactly one settlement. The test uses a seeded assessment with at least 0.01 outstanding and skips only when the fixture has no qualifying balance. Added in commit `1d682d04e73dc1cef4e7bdb84ed8e3e972c50bcf`; this test has not yet run on the latest head.
