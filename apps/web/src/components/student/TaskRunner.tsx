@@ -178,7 +178,7 @@ export function TaskRunner({ taskId }: { taskId: string }) {
   }, [answers, text, attachments, hydrated]);
 
   const autosave = useCallback(
-    async (silent: boolean) => {
+    async (_silent: boolean) => {
       if (!open || !hydrated || !dirty.current || autosaveInFlight.current) return;
       const revisionAtStart = draftRevision.current;
       autosaveInFlight.current = true;
