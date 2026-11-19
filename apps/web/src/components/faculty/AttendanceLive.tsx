@@ -113,6 +113,10 @@ export function AttendanceLive() {
   }, [date]);
 
   useEffect(() => {
+    // A date change is a new attendance context: do not leave the prior day's
+    // sessions selectable if the new day's request is slow or fails.
+    setList(null);
+    setSelected(null);
     void loadList();
   }, [loadList]);
 
