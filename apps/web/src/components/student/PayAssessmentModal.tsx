@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, ErrorNote, Field, Input, Modal, Tabs } from '@/components/ui';
 import { api } from '@/lib/api';
 import { formatPeso } from '@/lib/format';
@@ -39,6 +39,7 @@ export function PayAssessmentModal({
   const [method, setMethod] = useState<'GCASH' | 'MAYA'>('GCASH');
   const [payment, setPayment] = useState<FinancePayment | null>(null);
   const [busy, setBusy] = useState(false);
+  const mutationInFlightRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -56,20 +57,28 @@ export function PayAssessmentModal({
   const numericAmount = Number(amount);
 
   async function createPayment() {
-    if (!target) return;
+    if (!target || mutationInFlightRef.current) return;
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       setError('Enter an amount greater than zero.');
       return;
     }
+    if (numericAmount > target.balance) {
+      setError('The payment amount cannot exceed the outstanding balance.');
+      return;
+    }
+    mutationInFlightRef.current = true;
+    const submittedTargetId = target.id;
+    const submittedAmount = numericAmount;
+    const submittedMethod = method;
     setBusy(true);
     setError(null);
     try {
       const created = await api<FinancePayment>('/portal/me/payments', {
         method: 'POST',
         body: JSON.stringify({
-          assessmentId: target.id,
-          amount: numericAmount,
-          method,
+          assessmentId: submittedTargetId,
+          amount: submittedAmount,
+          method: submittedMethod,
         }),
       });
       setPayment(created);
@@ -77,16 +86,19 @@ export function PayAssessmentModal({
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(false);
     }
   }
 
   async function confirmPayment() {
-    if (!payment) return;
+    if (!payment || mutationInFlightRef.current) return;
+    mutationInFlightRef.current = true;
+    const paymentId = payment.id;
     setBusy(true);
     setError(null);
     try {
-      const confirmed = await api<FinancePayment>(`/portal/me/payments/${payment.id}/confirm`, {
+      const confirmed = await api<FinancePayment>(`/portal/me/payments/${paymentId}/confirm`, {
         method: 'POST',
       });
       setPayment(confirmed);
@@ -95,14 +107,19 @@ export function PayAssessmentModal({
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(false);
     }
+  }
+
+  function closeModal() {
+    if (!mutationInFlightRef.current) onClose();
   }
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={closeModal}
       title="Pay fee (demo)"
       sub={studentName ? `For ${studentName}` : target.label}
       footer={
@@ -111,7 +128,7 @@ export function PayAssessmentModal({
             <Button variant="secondary" onClick={onClose} disabled={busy}>
               Cancel
             </Button>
-            <Button onClick={createPayment} loading={busy}>
+            <Button onClick={createPayment} loading={busy} disabled={busy}>
               Continue
             </Button>
           </>
@@ -120,7 +137,7 @@ export function PayAssessmentModal({
             <Button variant="secondary" onClick={onClose} disabled={busy}>
               Close
             </Button>
-            <Button onClick={confirmPayment} loading={busy}>
+            <Button onClick={confirmPayment} loading={busy} disabled={busy}>
               Confirm payment
             </Button>
           </>
