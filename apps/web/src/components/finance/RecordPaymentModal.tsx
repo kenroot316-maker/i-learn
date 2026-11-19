@@ -69,10 +69,23 @@ export function RecordPaymentModal({
     setStudentsError(null);
     setAssessmentsError(null);
     setBusy(false);
-    api<StudentLite[]>('/students')
-      .then(setStudents)
-      .catch((e) => setStudentsError((e as Error).message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setStudentsError(null);
+    api<StudentLite[]>('/students')
+      .then((rows) => {
+        if (!cancelled) setStudents(rows);
+      })
+      .catch((e) => {
+        if (!cancelled) setStudentsError((e as Error).message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [open, studentsReloadKey]);
 
   useEffect(() => {
