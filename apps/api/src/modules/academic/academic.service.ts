@@ -282,7 +282,7 @@ export class AcademicService {
     let term;
     try {
       term = await withTenant(this.prisma, campusId, async (tx) => {
-        const year = await tx.academicYear.findUnique({ where: { id: academicYearId } });
+        const year = await tx.academicYear.findFirst({ where: { id: academicYearId, campusId } });
         if (!year) throw new NotFoundException('Academic year not found');
         return tx.term.create({
           data: { campusId, academicYearId, type: dto.type, code: dto.code.trim(), startsAt, endsAt },
@@ -377,7 +377,7 @@ export class AcademicService {
 
   async updateSection(campusId: string, id: string, dto: UpdateSectionDto, caller: AuthUser) {
     const before = await withTenant(this.prisma, campusId, (tx) =>
-      tx.section.findUnique({ where: { id }, select: { id: true, name: true, adviserId: true } }),
+      tx.section.findFirst({ where: { id, campusId }, select: { id: true, name: true, adviserId: true } }),
     );
     if (!before) throw new NotFoundException('Section not found');
 
@@ -568,11 +568,11 @@ export class AcademicService {
     let load;
     try {
       load = await withTenant(this.prisma, campusId, async (tx) => {
-        const section = await tx.section.findUnique({ where: { id: dto.sectionId } });
+        const section = await tx.section.findFirst({ where: { id: dto.sectionId, campusId } });
         if (!section) throw new NotFoundException('Section not found');
-        const subject = await tx.subject.findUnique({ where: { id: dto.subjectId } });
+        const subject = await tx.subject.findFirst({ where: { id: dto.subjectId, campusId } });
         if (!subject) throw new NotFoundException('Subject not found');
-        const term = await tx.term.findUnique({ where: { id: dto.termId } });
+        const term = await tx.term.findFirst({ where: { id: dto.termId, campusId } });
         if (!term) throw new NotFoundException('Term not found');
         let facultyName: string | null = null;
         if (dto.facultyId) {
@@ -617,8 +617,8 @@ export class AcademicService {
 
   async updateLoad(campusId: string, id: string, dto: UpdateLoadDto, caller: AuthUser) {
     const before = await withTenant(this.prisma, campusId, (tx) =>
-      tx.sectionSubject.findUnique({
-        where: { id },
+      tx.sectionSubject.findFirst({
+        where: { id, campusId },
         select: {
           id: true,
           facultyId: true,
