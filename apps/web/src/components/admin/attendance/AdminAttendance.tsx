@@ -509,6 +509,7 @@ function LedgerTab({
 function BoardModal({ session, onClose }: { session: SessionRow | null; onClose: () => void }) {
   const [board, setBoard] = useState<BoardPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!session) {
@@ -516,6 +517,8 @@ function BoardModal({ session, onClose }: { session: SessionRow | null; onClose:
       setError(null);
       return;
     }
+    setBoard(null);
+    setError(null);
     let cancelled = false;
     (async () => {
       try {
@@ -528,7 +531,7 @@ function BoardModal({ session, onClose }: { session: SessionRow | null; onClose:
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, reloadKey]);
 
   if (!session) return null;
 
@@ -541,7 +544,15 @@ function BoardModal({ session, onClose }: { session: SessionRow | null; onClose:
       sub={`${session.sectionName} · ${session.startsAt ? formatDate(session.startsAt) : 'no window'} · ${windowLabel(session)}`}
     >
       <div className="space-y-4">
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <ErrorNote>{error}</ErrorNote>
+            <Button variant="secondary" onClick={() => setReloadKey((key) => key + 1)}>
+              <Icon name="refresh" className="h-4 w-4" />
+              Retry
+            </Button>
+          </div>
+        )}
         {!board && !error ? (
           <Skeleton className="h-64 w-full" />
         ) : board ? (
