@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorNote, Skeleton, Input, Select, Tabs } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
+import { RetryButton } from '@/components/portal/retry';
 import { Deadline, KindBadge, ScoreLine, TaskMeta, trim } from '@/components/tasks/bits';
 import type { LearnerTasksViewPayload, ToDoBucket } from '@/components/tasks/types';
 
@@ -103,6 +104,9 @@ export function ChildTasksPanel({ studentId }: { studentId: string }) {
       <section>
         <h2 className="mb-4 text-[17px] font-semibold tracking-tight text-ink">Tasks</h2>
         <ErrorNote>{payload.error}</ErrorNote>
+        <div className="mt-3">
+          <RetryButton onClick={payload.reload} loading={payload.loading} />
+        </div>
       </section>
     );
   }
