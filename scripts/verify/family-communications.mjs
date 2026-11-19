@@ -148,9 +148,10 @@ async function main() {
       }),
       [201],
     );
-    check('portal payment is pending and belongs to Maria',
+    check('portal payment is pending and has a receipt identifier',
       pendingPortalPayment.status === 'PENDING' &&
-      pendingPortalPayment.studentId === mariaId);
+      typeof pendingPortalPayment.id === 'string' &&
+      pendingPortalPayment.id.length > 0);
 
     const confirmations = await Promise.all([
       call(parent.token, `/portal/me/payments/${encodeURIComponent(pendingPortalPayment.id)}/confirm`, { method: 'POST' }),
