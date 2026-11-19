@@ -187,12 +187,14 @@ export function TaskRunner({ taskId }: { taskId: string }) {
       if (!open || !hydrated || !dirty.current || autosaveInFlight.current || submitInFlightRef.current) return;
       const revisionAtStart = draftRevision.current;
       autosaveInFlight.current = true;
+      let saved = false;
       try {
         const res = await api<AutosaveResult>(`/student/tasks/${taskId}/autosave`, {
           method: 'PATCH',
           body: JSON.stringify(buildBody()),
         });
         setSavedAt(res.at);
+        saved = true;
         // Do not mark newer edits as saved when this response belongs to an
         // older snapshot of the learner's draft.
         if (draftRevision.current === revisionAtStart) dirty.current = false;
@@ -202,6 +204,11 @@ export function TaskRunner({ taskId }: { taskId: string }) {
         setError((e as Error).message);
       } finally {
         autosaveInFlight.current = false;
+        // If the learner typed while this snapshot was in flight, immediately
+        // persist the newer revision instead of waiting for the next 20s tick.
+        if (saved && dirty.current && draftRevision.current !== revisionAtStart) {
+          void autosave(true);
+        }
       }
     },
     [open, hydrated, buildBody, taskId],
