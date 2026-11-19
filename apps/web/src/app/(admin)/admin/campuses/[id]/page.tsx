@@ -47,6 +47,7 @@ export default function CampusDetailPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [featureFlagsResetKey, setFeatureFlagsResetKey] = useState(0);
 
   const hasChanges = Boolean(
     campus &&
@@ -62,6 +63,7 @@ export default function CampusDetailPage() {
     setLevelTypes((campus.levelTypes ?? []) as LevelType[]);
     setFaithFormationEnabled(campus.faithFormationEnabled);
     setFeatureFlags(campus.featureFlags ?? {});
+    setFeatureFlagsResetKey((key) => key + 1);
     setSaveError(null);
   }
 
@@ -285,6 +287,7 @@ export default function CampusDetailPage() {
         <div className="px-5 pb-5">
           <FeatureFlagsEditor
             key={campus.id}
+            resetKey={featureFlagsResetKey}
             flags={campus.featureFlags}
             onChange={setFeatureFlags}
             disabled={!isSuperAdmin}
