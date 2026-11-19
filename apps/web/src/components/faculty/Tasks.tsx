@@ -126,6 +126,10 @@ export function Tasks() {
   const [loads, setLoads] = useState<TaskLoad[]>([]);
   const [loadId, setLoadId] = useState('');
   const [status, setStatus] = useState<StatusFilter>('ALL');
+  const [taskQuery, setTaskQuery] = useState('');
+  const [taskSort, setTaskSort] = useState<'due' | 'title' | 'grading' | 'missing'>('due');
+  const [taskPage, setTaskPage] = useState(1);
+  const [taskPageSize, setTaskPageSize] = useState(20);
   const [payload, setPayload] = useState<TaskListPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [listLoading, setListLoading] = useState(false);
@@ -325,6 +329,35 @@ export function Tasks() {
 
   const tasks = payload?.tasks ?? [];
   const counts = payload?.counts;
+  const filteredTasks = useMemo(() => {
+    const q = taskQuery.trim().toLocaleLowerCase();
+    const rows = tasks.filter((task) => {
+      if (!q) return true;
+      return [task.title, task.subjectCode, task.subjectName, task.sectionName, task.kind]
+        .some((value) => value.toLocaleLowerCase().includes(q));
+    });
+    return rows.sort((a, b) => {
+      if (taskSort === 'title') return a.title.localeCompare(b.title);
+      if (taskSort === 'grading') return b.toGrade - a.toGrade || a.title.localeCompare(b.title);
+      if (taskSort === 'missing') return b.missing - a.missing || a.title.localeCompare(b.title);
+      const aDue = a.dueAt ? new Date(a.dueAt).getTime() : Number.POSITIVE_INFINITY;
+      const bDue = b.dueAt ? new Date(b.dueAt).getTime() : Number.POSITIVE_INFINITY;
+      return aDue - bDue || a.title.localeCompare(b.title);
+    });
+  }, [tasks, taskQuery, taskSort]);
+  const taskPageCount = Math.max(1, Math.ceil(filteredTasks.length / taskPageSize));
+  const visibleTasks = useMemo(
+    () => filteredTasks.slice((taskPage - 1) * taskPageSize, taskPage * taskPageSize),
+    [filteredTasks, taskPage, taskPageSize],
+  );
+
+  useEffect(() => {
+    setTaskPage(1);
+  }, [taskQuery, taskSort, loadId, status, taskPageSize]);
+
+  useEffect(() => {
+    if (taskPage > taskPageCount) setTaskPage(taskPageCount);
+  }, [taskPage, taskPageCount]);
 
   return (
     <>
@@ -387,6 +420,22 @@ export function Tasks() {
             { value: 'ARCHIVED', label: 'Archived' },
           ]}
         />
+        <Field label="Search tasks" className="min-w-[220px] flex-1 sm:max-w-xs">
+          <Input
+            value={taskQuery}
+            onChange={(event) => setTaskQuery(event.target.value)}
+            placeholder="Title, subject or section"
+            aria-label="Search tasks by title, subject or section"
+          />
+        </Field>
+        <Field label="Sort by" className="w-44">
+          <Select value={taskSort} onChange={(event) => setTaskSort(event.target.value as typeof taskSort)}>
+            <option value="due">Nearest deadline</option>
+            <option value="grading">Needs grading</option>
+            <option value="missing">Missing work</option>
+            <option value="title">Task title</option>
+          </Select>
+        </Field>
         <Button
           variant="secondary"
           onClick={() => load(loadId, status)}
@@ -406,11 +455,11 @@ export function Tasks() {
 
       {listLoading && !payload ? (
         <Skeleton className="mt-5 h-80 rounded-2xl" />
-      ) : tasks.length === 0 ? (
+      ) : filteredTasks.length === 0 ? (
         <Card className="mt-5">
           <EmptyState
             icon="clipboardCheck"
-            title={status === 'ALL' ? 'No tasks yet' : 'Nothing in this view'}
+            title={tasks.length === 0 ? (status === 'ALL' ? 'No tasks yet' : 'Nothing in this view') : 'No matching tasks'}
             body={
               status === 'ALL'
                 ? 'Create an assignment, activity, project or quiz and it will appear here with its submission board.'
@@ -439,16 +488,40 @@ export function Tasks() {
                 </TR>
               </THead>
               <TBody>
-                {tasks.map((task) => (
+                {visibleTasks.map((task) => (
                   <TaskRow key={task.id} task={task} />
                 ))}
               </TBody>
             </Table>
           </TableWrap>
-          <p className="mt-3 text-[12px] text-ink-3">
-            {tasks.length} task{tasks.length === 1 ? '' : 's'}
-            {counts ? ` · ${counts.published} published · ${counts.draft} draft` : ''}
-          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[12px] text-ink-3" aria-live="polite">
+              {filteredTasks.length === 0
+                ? 'No tasks match this search'
+                : `Showing ${(taskPage - 1) * taskPageSize + 1}–${Math.min(taskPage * taskPageSize, filteredTasks.length)} of ${filteredTasks.length} tasks`}
+              {counts ? ` · ${counts.published} published · ${counts.draft} draft` : ''}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-28">
+                <Select
+                  aria-label="Tasks per page"
+                  value={String(taskPageSize)}
+                  onChange={(event) => setTaskPageSize(Number(event.target.value))}
+                >
+                  <option value="10">10 rows</option>
+                  <option value="20">20 rows</option>
+                  <option value="50">50 rows</option>
+                </Select>
+              </div>
+              <Button variant="secondary" size="sm" disabled={taskPage <= 1} onClick={() => setTaskPage((value) => Math.max(1, value - 1))}>
+                Previous
+              </Button>
+              <span className="min-w-20 text-center text-[12px] tabular-nums text-ink-2">Page {taskPage} of {taskPageCount}</span>
+              <Button variant="secondary" size="sm" disabled={taskPage >= taskPageCount} onClick={() => setTaskPage((value) => Math.min(taskPageCount, value + 1))}>
+                Next
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
