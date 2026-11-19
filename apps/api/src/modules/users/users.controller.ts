@@ -146,6 +146,7 @@ interface UserRow {
   role: Role;
   campusId: string | null;
   organizationId: string | null;
+  organizationName: string | null;
   campusName: string | null;
   active: boolean;
   createdAt: Date;
@@ -208,7 +209,10 @@ export class UsersController {
     });
     const rows = await this.prisma.user.findMany({
       where,
-      include: { campus: { select: { name: true } } },
+      include: {
+        campus: { select: { name: true } },
+        organization: { select: { name: true } },
+      },
       orderBy: [{ active: 'desc' }, { createdAt: 'desc' }],
       take: 300,
     });
@@ -219,6 +223,7 @@ export class UsersController {
       role: row.role,
       campusId: row.campusId,
       organizationId: row.organizationId,
+      organizationName: row.organization?.name ?? null,
       campusName: row.campus?.name ?? null,
       active: row.active,
       createdAt: row.createdAt,
@@ -587,7 +592,10 @@ export class UsersController {
   private async byId(id: string): Promise<UserRow> {
     const row = await this.prisma.user.findUniqueOrThrow({
       where: { id },
-      include: { campus: { select: { name: true } } },
+      include: {
+        campus: { select: { name: true } },
+        organization: { select: { name: true } },
+      },
     });
     return {
       id: row.id,
@@ -596,6 +604,7 @@ export class UsersController {
       role: row.role,
       campusId: row.campusId,
       organizationId: row.organizationId,
+      organizationName: row.organization?.name ?? null,
       campusName: row.campus?.name ?? null,
       active: row.active,
       createdAt: row.createdAt,
