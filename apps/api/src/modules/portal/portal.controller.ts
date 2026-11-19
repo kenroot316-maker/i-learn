@@ -93,7 +93,7 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user, campusId);
-      const student = await this.studentOrThrow(tx, identity);
+      const student = await this.studentOrThrow(tx, identity, campusId);
       return buildStudentProfile(tx, student);
     });
   }
@@ -104,7 +104,7 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user, campusId);
-      const student = await this.studentOrThrow(tx, identity);
+      const student = await this.studentOrThrow(tx, identity, campusId);
       return buildSchedulePayload(tx, student);
     });
   }
@@ -337,6 +337,7 @@ export class PortalController {
   private async studentOrThrow(
     tx: Parameters<Parameters<typeof withTenant>[2]>[0],
     identity: PortalIdentity,
+    campusId: string,
   ) {
     if (!identity.studentId) {
       throw new NotFoundException('No student record is linked to this account');
