@@ -178,13 +178,19 @@ export function StudentTasks() {
             />
           ) : visible.length === 0 ? (
             <EmptyState
-              icon="list"
-              title={`Nothing ${BUCKET_LABELS[view as ToDoBucket].toLowerCase()}`}
-              body="Switch back to All to see everything you have been set."
+              icon="search"
+              title={view === 'all' ? 'No matching tasks' : `Nothing ${BUCKET_LABELS[view].toLowerCase()}`}
+              body={
+                view === 'all'
+                  ? 'Try another task title, subject, section or term.'
+                  : 'Switch back to All to see everything you have been set.'
+              }
               action={
-                <Button variant="secondary" onClick={() => setView('all')}>
-                  Show all
-                </Button>
+                view !== 'all' ? (
+                  <Button variant="secondary" onClick={() => setView('all')}>
+                    Show all
+                  </Button>
+                ) : undefined
               }
             />
           ) : (
