@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { PageHeader } from '@/components/portal/shell';
+import { RetryButton } from '@/components/portal/retry';
 import {
   Badge,
   Button,
@@ -75,9 +76,7 @@ export default function FinanceAssessmentsPage() {
       {assessments.error && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{assessments.error}</ErrorNote>
-          <Button variant="secondary" size="sm" onClick={assessments.reload}>
-            Retry loading fee charges
-          </Button>
+          <RetryButton onClick={assessments.reload} loading={assessments.loading} />
         </div>
       )}
 
