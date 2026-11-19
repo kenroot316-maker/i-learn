@@ -179,6 +179,15 @@ async function main() {
     [campusSlug, 'hr-main', 'hr-north'].every((slug) =>
       campusList.some((row) => row.slug === slug)));
 
+  const hrCampusList = expectStatus('HR_OFFICER can list campuses in its organization',
+    await call(hr.token, '/tenancy/campuses'), [200]);
+  check('HR campus directory excludes campuses in a different organization',
+    !hrCampusList.some((row) => row.slug === campusSlug));
+
+  check('HR_OFFICER cannot inspect detail counts for a campus in another organization',
+    (await call(hr.token,
+      `/tenancy/campuses/${encodeURIComponent(campus.id)}`)).status === 403);
+
   const detail = expectStatus('SUPER_ADMIN can open the new campus detail and live counts',
     await call(superadmin.token, `/tenancy/campuses/${encodeURIComponent(campus.id)}`), [200]);
   check('new campus detail returns zero live counts rather than borrowing another tenant’s counts',
