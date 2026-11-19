@@ -359,3 +359,9 @@ These changes and assertions are committed. Exact-head TypeScript compilation an
 The tenancy campus directory previously treated HR_OFFICER as an unrestricted network selector. It now resolves the authenticated HR account's organization and filters the directory to that organization; missing organization assignment fails closed with 403. Campus detail likewise verifies that an HR_OFFICER's requested campus belongs to the caller's organization before returning live tenant counts. SUPER_ADMIN retains the global campus directory/detail administration surface.
 
 Extended `scripts/verify/network-tenancy.mjs` to assert that HR cannot see a separately created organization's campus in the directory or open its detail/counts. The assertions are committed but not yet executed on this exact PR head.
+
+## HR user-directory organization boundary — 2026-11-19
+
+The user directory previously treated HR_OFFICER as a network-wide reader. HR directory requests now resolve the caller's organization and include only organization-level accounts assigned to that organization plus users attached to campuses in that organization. A requested campus filter outside that set returns 403. Role, active-state and free-text search filters are combined with the organization predicate using AND, so a search cannot overwrite or widen the tenant boundary. SUPER_ADMIN retains network-wide user-directory access; CAMPUS_ADMIN remains campus-scoped.
+
+The network/tenancy integration matrix now creates a disposable faculty account in a second organization and verifies HR cannot see it, cannot request it through a foreign-campus filter, and cannot widen the result through free-text search. These exact-head assertions remain pending execution.
