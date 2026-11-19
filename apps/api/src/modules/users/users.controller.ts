@@ -85,6 +85,11 @@ export class CreateUserDto {
   @IsString()
   campusId?: string | null;
 
+  /** Explicit organization assignment for network-level accounts. */
+  @IsOptional()
+  @IsString()
+  organizationId?: string | null;
+
   /**
    * Omitted = a strong password is generated for the account. The generated
    * value is returned ONCE, as `generatedPassword` in the create response,
@@ -249,9 +254,21 @@ export class UsersController {
     const password = dto.password ?? generatePassword();
     const generatedPassword = dto.password ? undefined : password;
     const passwordHash = await bcrypt.hash(password, 10);
-    // Network-level accounts attach to the (single) demo organization so the
-    // org relation is populated for both create paths.
-    const orgId = campusId ? null : await this.callerOrgId();
+    // Network-level accounts must have a deterministic organization. A
+    // SUPER_ADMIN may explicitly choose one; the legacy default is retained
+    // for existing single-organization account-creation screens.
+    let orgId: string | null = null;
+    if (!campusId) {
+      orgId = dto.organizationId ?? await this.callerOrgId();
+      if (!orgId) {
+        throw new BadRequestException('Select an organization for this network-level account.');
+      }
+      const organization = await this.prisma.organization.findUnique({
+        where: { id: orgId },
+        select: { id: true },
+      });
+      if (!organization) throw new NotFoundException('Organization not found');
+    }
     let created: { id: string };
     try {
       created = await this.prisma.user.create({
