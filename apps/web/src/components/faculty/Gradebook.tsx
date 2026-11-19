@@ -395,7 +395,7 @@ export function Gradebook() {
         setNote(`${result.saved} score${result.saved === 1 ? '' : 's'} saved.`);
       }
     } catch (e) {
-      setError((e as Error).message);
+      if (selectedLoadIdRef.current === targetLoadId) setError((e as Error).message);
     } finally {
       mutationInFlightRef.current = false;
       setBusy(null);
@@ -418,14 +418,14 @@ export function Gradebook() {
         if (selectedLoadIdRef.current === targetLoadId) setNote(
           targetSheet?.scope.isBasicEd
             ? `Final grades computed from the weighted written work, performance task and quarterly assessment scores, then transmuted on the DepEd scale.${
-                sheet?.mapeh
-                  ? ` The ${sheet.mapeh.parentName} learning-area average was recomputed from the component grades where all four were present.`
+                targetSheet?.mapeh
+                  ? ` The ${targetSheet.mapeh.parentName} learning-area average was recomputed from the component grades where all four were present.`
                   : ''
               } The record now waits for a principal/registrar review before it can be locked.`
             : 'Final grades recomputed with the College equivalent. The record now waits for a principal/registrar review before it can be locked.',
         );
       } else {
-        await api('/grading/lock', { method: 'POST', body: JSON.stringify({ loadId }) });
+        await api('/grading/lock', { method: 'POST', body: JSON.stringify({ loadId: targetLoadId }) });
         if (selectedLoadIdRef.current === targetLoadId) setNote('Grades locked for this term. Corrections now go through an unlock request.');
       }
       if (selectedLoadIdRef.current === targetLoadId) {
@@ -444,12 +444,12 @@ export function Gradebook() {
     if (!sheet || !loadId || mutationInFlightRef.current) return;
     const targetLoadId = loadId;
     const targetTermId = sheet.scope.termId;
-    mutationInFlightRef.current = true;
     const reason = unlockReason.trim();
     if (!reason) {
       setUnlockError('A reason is required — the reviewer decides on this text alone.');
       return;
     }
+    mutationInFlightRef.current = true;
     setBusy('unlockRequest');
     setUnlockError(null);
     try {
