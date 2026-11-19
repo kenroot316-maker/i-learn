@@ -1081,6 +1081,7 @@ export class GradingService {
   async createUnlockRequest(campusId: string, dto: CreateUnlockRequestDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, dto.sectionSubjectId);
+      await this.lockGradebookLoad(tx, scope.loadId);
       if (dto.termId !== scope.termId) {
         throw new BadRequestException('That teaching load does not belong to this term.');
       }
