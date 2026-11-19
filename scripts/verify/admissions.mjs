@@ -250,12 +250,24 @@ async function main() {
       JSON.stringify(declared));
   }
 
-  const submitted = expectStatus('family can submit after required documents are deferred',
-    await call(null, `${publicBase}/applications/${encodeURIComponent(reference)}/submit`, {
-      method: 'POST',
-      draftToken,
-      body: { consentName: values.guardianName, consentVersion: 'v1' },
-    }), [201]);
+  const submitBody = { consentName: values.guardianName, consentVersion: 'v1' };
+  const submitRace = await Promise.all([
+    call(null, `${publicBase}/applications/${encodeURIComponent(reference)}/submit`, {
+      method: 'POST', draftToken, body: submitBody,
+    }),
+    call(null, `${publicBase}/applications/${encodeURIComponent(reference)}/submit`, {
+      method: 'POST', draftToken, body: submitBody,
+    }),
+  ]);
+  const submitWinners = submitRace.filter((response) => response.status === 201);
+  const submitLosers = submitRace.filter((response) => response.status === 409);
+  check('two simultaneous submissions of one draft create exactly one application submission',
+    submitWinners.length === 1 && submitLosers.length === 1,
+    submitRace.map((response) => `${response.status}: ${message(response)}`).join(' | '));
+  if (submitWinners.length !== 1) {
+    throw new Error('Concurrent application-submit race did not produce exactly one winner.');
+  }
+  const submitted = submitWinners[0].body;
   check('submit returns its reference, tracking secret and SUBMITTED state',
     submitted.reference === reference &&
     typeof submitted.trackingCode === 'string' &&
