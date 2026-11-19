@@ -56,6 +56,8 @@ export default function AuditLogPage() {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setError(null);
     (async () => {
       try {
         const data = await api<AuditRow[]>('/audit?limit=500');
@@ -221,7 +223,7 @@ export default function AuditLogPage() {
 
       {loading ? (
         <Skeleton className="h-72 rounded-2xl" />
-      ) : filtered.length === 0 ? (
+      ) : error && rows.length === 0 ? null : filtered.length === 0 ? (
         <Card>
           <EmptyState
             icon="shield"
