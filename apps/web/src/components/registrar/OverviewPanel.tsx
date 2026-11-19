@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
+import { RetryButton } from '@/components/portal/retry';
 import {
   Badge,
   Button,
@@ -84,10 +85,7 @@ export function OverviewPanel() {
         <PageHeader title="Registrar" />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{error ?? 'The registrar overview could not be loaded.'}</ErrorNote>
-          <Button variant="secondary" size="sm" onClick={() => setNonce((n) => n + 1)}>
-            <Icon name="refresh" className="h-4 w-4" />
-            Retry
-          </Button>
+          <RetryButton onClick={() => setNonce((n) => n + 1)} loading={loading} />
         </div>
       </>
     );
