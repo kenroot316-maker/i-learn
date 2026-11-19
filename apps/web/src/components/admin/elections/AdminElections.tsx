@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@/components/icons';
@@ -74,16 +74,19 @@ export function AdminElections() {
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const listRequestRef = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++listRequestRef.current;
     setLoading(true);
     setError(null);
     try {
-      setRows(await api<AdminElectionRow[]>('/elections/admin'));
+      const payload = await api<AdminElectionRow[]>('/elections/admin');
+      if (requestId === listRequestRef.current) setRows(payload);
     } catch (e) {
-      setError((e as Error).message);
+      if (requestId === listRequestRef.current) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (requestId === listRequestRef.current) setLoading(false);
     }
   }, []);
 
