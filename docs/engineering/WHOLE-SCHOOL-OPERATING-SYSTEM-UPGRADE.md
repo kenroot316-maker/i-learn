@@ -320,3 +320,6 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 
 
 - Family portal payment integration coverage: the disposable family matrix now checks that an unrelated parent cannot initiate a payment against another family's assessment, and races two confirmations against one pending portal receipt, requiring exactly one settlement. The test uses a seeded assessment with at least 0.01 outstanding and skips only when the fixture has no qualifying balance. Added in commit `1d682d04e73dc1cef4e7bdb84ed8e3e972c50bcf`; this test has not yet run on the latest head.
+
+
+- Family portal role-boundary matrix follow-up: Maria's student account is now checked against both parent-only child routes and must receive 403 for the child list and child detail endpoints. The same disposable family matrix now covers cross-family child-detail denial, foreign-assessment payment denial, and a concurrent portal-payment confirmation race. Commits: `1d682d0`, `914afce`, `9c25fd7`, `27a2a50`. All added integration assertions remain pending exact-head CI execution.
