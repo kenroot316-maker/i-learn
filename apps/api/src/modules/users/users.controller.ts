@@ -176,7 +176,30 @@ export class UsersController {
     @Query() query: ListUsersDto,
     @Req() req: { user: AuthUser },
   ): Promise<UserRow[]> {
-    const where = this.scopeWhere(req.user, query);
+    let organizationCampusIds: string[] | undefined;
+    let organizationId: string | undefined;
+    if (req.user.role === Role.HR_OFFICER) {
+      const account = await this.prisma.user.findUnique({
+        where: { id: req.user.sub },
+        select: { organizationId: true },
+      });
+      if (!account?.organizationId) {
+        throw new ForbiddenException('Your network account is not assigned to an organization.');
+      }
+      organizationId = account.organizationId;
+      const campuses = await this.prisma.campus.findMany({
+        where: { organizationId },
+        select: { id: true },
+      });
+      organizationCampusIds = campuses.map((campus) => campus.id);
+      if (query.campusId && !organizationCampusIds.includes(query.campusId)) {
+        throw new ForbiddenException('You cannot list users from another organization.');
+      }
+    }
+    const where = this.scopeWhere(req.user, query, {
+      organizationId,
+      campusIds: organizationCampusIds,
+    });
     const rows = await this.prisma.user.findMany({
       where,
       include: { campus: { select: { name: true } } },
@@ -472,12 +495,19 @@ export class UsersController {
   private scopeWhere(
     caller: AuthUser,
     query: ListUsersDto,
+    organization?: { organizationId?: string; campusIds?: string[] },
   ): Prisma.UserWhereInput {
     const where: Prisma.UserWhereInput = {};
     if (caller.role === Role.CAMPUS_ADMIN) {
       where.campusId = this.ownCampus(caller);
     } else if (query.campusId) {
       where.campusId = query.campusId;
+    }
+    if (caller.role === Role.HR_OFFICER && organization?.organizationId) {
+      where.OR = [
+        { organizationId: organization.organizationId },
+        { campusId: { in: organization.campusIds ?? [] } },
+      ];
     }
     if (query.role) where.role = query.role as Role;
     if (typeof query.active === 'boolean') where.active = query.active;
