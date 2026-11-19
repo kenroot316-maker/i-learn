@@ -120,6 +120,11 @@ export function AttendanceTaker() {
     if (!scope) return;
     setRosterLoading(true);
     setError(null);
+    // Never leave the previous class/date's roster actionable while a new one loads.
+    setRoster(null);
+    setMarks({});
+    setNotes({});
+    setOpenNote(null);
     try {
       const params = new URLSearchParams({ date });
       if (scope.loadId) params.set('loadId', scope.loadId);
