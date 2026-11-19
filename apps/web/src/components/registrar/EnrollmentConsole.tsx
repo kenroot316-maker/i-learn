@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon, type IconName } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
+import { RetryButton } from '@/components/portal/retry';
 import {
   Badge,
   Button,
@@ -84,11 +85,14 @@ export function EnrollmentConsole() {
   const [moving, setMoving] = useState<EnrollmentRow | null>(null);
   const [moveTo, setMoveTo] = useState('');
   const [batch, setBatch] = useState<BatchOutcome | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const debounced = useDebounced(query);
 
   /* --------------------------------- loading -------------------------------- */
 
   useEffect(() => {
+    setLoading(true);
+    setError(null);
     let cancelled = false;
     (async () => {
       try {
@@ -105,7 +109,7 @@ export function EnrollmentConsole() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   useEffect(() => {
     if (!yearId) return;
@@ -123,7 +127,7 @@ export function EnrollmentConsole() {
     return () => {
       cancelled = true;
     };
-  }, [yearId]);
+  }, [yearId, reloadKey]);
 
   const refreshRoster = useMemo(
     () =>
@@ -162,7 +166,7 @@ export function EnrollmentConsole() {
     return () => {
       cancelled = true;
     };
-  }, [sectionId]);
+  }, [sectionId, reloadKey]);
 
   useEffect(() => {
     if (!yearId || tab !== 'add') return;
@@ -182,7 +186,7 @@ export function EnrollmentConsole() {
     return () => {
       cancelled = true;
     };
-  }, [yearId, debounced, tab]);
+  }, [yearId, debounced, tab, reloadKey]);
 
   const section = sections.find((row) => row.id === sectionId) ?? null;
   const seated = section ? section.enrolled : roster.filter((r) => r.status === 'ENROLLED').length;
@@ -297,11 +301,18 @@ export function EnrollmentConsole() {
       <>
         <PageHeader title="Enrollment" />
         <Card>
-          <EmptyState
-            icon="calendar"
-            title="No school year is set up yet"
-            body="Create the school year, its terms and at least one section before enrolling learners."
-          />
+          {error ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 p-5">
+              <ErrorNote>{error}</ErrorNote>
+              <RetryButton onClick={() => setReloadKey((key) => key + 1)} loading={loading} />
+            </div>
+          ) : (
+            <EmptyState
+              icon="calendar"
+              title="No school year is set up yet"
+              body="Create the school year, its terms and at least one section before enrolling learners."
+            />
+          )}
         </Card>
       </>
     );
@@ -353,6 +364,7 @@ export function EnrollmentConsole() {
       {error && (
         <div className="mb-4">
           <ErrorNote>{error}</ErrorNote>
+          <RetryButton onClick={() => setReloadKey((key) => key + 1)} loading={loading} />
         </div>
       )}
       {note && (
@@ -362,7 +374,7 @@ export function EnrollmentConsole() {
         </div>
       )}
 
-      {!section ? (
+      {!section ? error ? null : (
         <Card>
           <EmptyState
             icon="bookOpen"
@@ -426,7 +438,7 @@ export function EnrollmentConsole() {
             )}
           </div>
 
-          {roster.length === 0 ? (
+          {roster.length === 0 ? error ? null : (
             <Card>
               <EmptyState
                 icon="users"
