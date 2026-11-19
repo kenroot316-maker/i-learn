@@ -175,6 +175,16 @@ async function main() {
     mariaProfile.student?.id === mariaId &&
     mariaProfile.student?.firstName === 'Maria');
 
+  const mariaSchedule = requireStatus(
+    'Maria can load her own student portal schedule',
+    await call(maria.token, '/portal/me/schedule'),
+    [200],
+  );
+  check('student schedule is returned as a structured term/section payload',
+    Object.prototype.hasOwnProperty.call(mariaSchedule, 'term') &&
+    Object.prototype.hasOwnProperty.call(mariaSchedule, 'section') &&
+    Array.isArray(mariaSchedule.rows));
+
   check('a student cannot use the parent child-list endpoint',
     (await call(maria.token, '/portal/children')).status === 403);
   check('a student cannot open a parent child-detail route',
