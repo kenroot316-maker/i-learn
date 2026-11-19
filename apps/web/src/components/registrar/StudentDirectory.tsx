@@ -54,6 +54,8 @@ export function StudentDirectory() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setRows([]);
+    setError(null);
     (async () => {
       try {
         const params = new URLSearchParams();
@@ -177,7 +179,7 @@ export function StudentDirectory() {
 
       {loading ? (
         <Skeleton className="h-80 rounded-2xl" />
-      ) : rows.length === 0 ? (
+      ) : error ? null : rows.length === 0 ? (
         <Card>
           <EmptyState
             icon="users"
