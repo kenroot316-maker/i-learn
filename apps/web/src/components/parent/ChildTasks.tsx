@@ -1,8 +1,8 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
-import { Badge, Card, CardHeader, EmptyState, ErrorNote, Skeleton } from '@/components/ui';
+import { Badge, Card, CardHeader, EmptyState, ErrorNote, Skeleton, Input } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
 import { Deadline, KindBadge, ScoreLine, TaskMeta, trim } from '@/components/tasks/bits';
 import type { LearnerTasksViewPayload, ToDoBucket } from '@/components/tasks/types';
@@ -39,6 +39,7 @@ const BUCKET_LABELS: Record<ToDoBucket, string> = {
 };
 
 export function ChildTasksPanel({ studentId }: { studentId: string }) {
+  const [query, setQuery] = useState('');
   const payload = useApi<LearnerTasksViewPayload>(`/tasks/learner/${studentId}`);
 
   const tasks = useMemo(() => {
@@ -60,6 +61,15 @@ export function ChildTasksPanel({ studentId }: { studentId: string }) {
     for (const task of tasks) tally[task.bucket] += 1;
     return tally;
   }, [tasks]);
+
+  const visibleTasks = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    if (!q) return tasks;
+    return tasks.filter((task) =>
+      [task.title, task.subjectCode, task.sectionName, task.termCode]
+        .some((value) => value.toLocaleLowerCase().includes(q)),
+    );
+  }, [tasks, query]);
 
   if (payload.loading) {
     return (
@@ -118,8 +128,20 @@ export function ChildTasksPanel({ studentId }: { studentId: string }) {
               ))}
             </div>
 
+            <div className="border-t border-hairline px-5 py-3">
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search title, subject or term"
+                aria-label="Search child's tasks"
+              />
+              <p className="mt-2 text-[12px] text-ink-3">{visibleTasks.length} matching tasks</p>
+            </div>
+            {visibleTasks.length === 0 ? (
+              <EmptyState icon="search" title="No matching tasks" body="Try another task title, subject or term." />
+            ) : (
             <ul className="divide-y divide-hairline border-t border-hairline">
-              {tasks.map((task) => (
+              {visibleTasks.map((task) => (
                 <li key={task.id} className="flex flex-wrap items-start gap-4 px-5 py-3.5">
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
@@ -172,6 +194,7 @@ export function ChildTasksPanel({ studentId }: { studentId: string }) {
                 </li>
               ))}
             </ul>
+            )}
           </>
         )}
       </Card>
