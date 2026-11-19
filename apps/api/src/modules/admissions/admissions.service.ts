@@ -21,6 +21,8 @@ import { AdmissionsPublicService } from './admissions.public.service';
 import { canSetDocumentStatus } from './admissions.levels';
 import {
   CreateRequirementDto,
+  CreateWindowDto,
+  UpdateWindowDto,
   DecisionDto,
   DocumentStatusDto,
   ListApplicationsDto,
@@ -98,6 +100,103 @@ export class AdmissionsService {
       // The desk's one credential to hand out.
       campusCode: campus?.admissionCode ?? null,
     }));
+  }
+
+  /** Create a tenant-owned intake window with validated academic-year and banner references. */
+  async createWindow(campusId: string, dto: CreateWindowDto, caller: AuthUser) {
+    const opensAt = new Date(dto.opensAt);
+    const closesAt = new Date(dto.closesAt);
+    if (!Number.isFinite(opensAt.getTime()) || !Number.isFinite(closesAt.getTime()) || opensAt >= closesAt) {
+      throw new BadRequestException('The admission window closing date must be after its opening date.');
+    }
+
+    const created = await withTenant(this.prisma, campusId, async (tx) => {
+      if (dto.academicYearId) {
+        const year = await tx.academicYear.findFirst({ where: { id: dto.academicYearId, campusId }, select: { id: true } });
+        if (!year) throw new BadRequestException('The selected academic year does not belong to this campus.');
+      }
+      if (dto.bannerAssetId) {
+        const asset = await tx.mediaAsset.findFirst({ where: { id: dto.bannerAssetId, campusId }, select: { id: true } });
+        if (!asset) throw new BadRequestException('The selected banner asset does not belong to this campus.');
+      }
+      return tx.admissionWindow.create({
+        data: {
+          campusId,
+          name: dto.name.trim(),
+          opensAt,
+          closesAt,
+          levelTypes: dto.levelTypes as never,
+          academicYearId: dto.academicYearId ?? null,
+          blurb: dto.blurb?.trim() || null,
+          submissionCap: dto.submissionCap ?? null,
+          bannerAssetId: dto.bannerAssetId ?? null,
+          privacyNoticeVersion: dto.privacyNoticeVersion?.trim() || 'v1',
+          documentsDeleteAfterDays: dto.documentsDeleteAfterDays ?? 30,
+          status: (dto.status ?? 'OPEN') as never,
+        },
+      });
+    });
+
+    await this.record(campusId, caller, 'admissions.window_created', 'AdmissionWindow', created.id, {
+      after: admissionWindowAuditSnapshot(created),
+    });
+    return admissionWindowPayload(created);
+  }
+
+  /** Update a window under a row lock so submissions cannot race its capacity or lifecycle. */
+  async updateWindow(campusId: string, id: string, dto: UpdateWindowDto, caller: AuthUser) {
+    const { before, after } = await withTenant(this.prisma, campusId, async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "AdmissionWindow" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Admission window not found');
+      const before = await tx.admissionWindow.findFirst({ where: { id, campusId } });
+      if (!before) throw new NotFoundException('Admission window not found');
+
+      const opensAt = dto.opensAt !== undefined ? new Date(dto.opensAt) : before.opensAt;
+      const closesAt = dto.closesAt !== undefined ? new Date(dto.closesAt) : before.closesAt;
+      if (!Number.isFinite(opensAt.getTime()) || !Number.isFinite(closesAt.getTime()) || opensAt >= closesAt) {
+        throw new BadRequestException('The admission window closing date must be after its opening date.');
+      }
+      if (dto.submissionCap !== undefined && dto.submissionCap !== null && dto.submissionCap < before.submissions) {
+        throw new ConflictException(`The submission cap cannot be lower than the ${before.submissions} applications already submitted.`);
+      }
+      if (dto.academicYearId !== undefined && dto.academicYearId !== before.academicYearId) {
+        if (before.submissions > 0) {
+          throw new ConflictException('The academic year cannot be changed after applications have been submitted.');
+        }
+        if (dto.academicYearId) {
+          const year = await tx.academicYear.findFirst({ where: { id: dto.academicYearId, campusId }, select: { id: true } });
+          if (!year) throw new BadRequestException('The selected academic year does not belong to this campus.');
+        }
+      }
+      if (dto.bannerAssetId) {
+        const asset = await tx.mediaAsset.findFirst({ where: { id: dto.bannerAssetId, campusId }, select: { id: true } });
+        if (!asset) throw new BadRequestException('The selected banner asset does not belong to this campus.');
+      }
+      const after = await tx.admissionWindow.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.opensAt !== undefined ? { opensAt } : {}),
+          ...(dto.closesAt !== undefined ? { closesAt } : {}),
+          ...(dto.levelTypes !== undefined ? { levelTypes: dto.levelTypes as never } : {}),
+          ...(dto.academicYearId !== undefined ? { academicYearId: dto.academicYearId || null } : {}),
+          ...(dto.blurb !== undefined ? { blurb: dto.blurb.trim() || null } : {}),
+          ...(dto.submissionCap !== undefined ? { submissionCap: dto.submissionCap } : {}),
+          ...(dto.bannerAssetId !== undefined ? { bannerAssetId: dto.bannerAssetId || null } : {}),
+          ...(dto.privacyNoticeVersion !== undefined ? { privacyNoticeVersion: dto.privacyNoticeVersion.trim() } : {}),
+          ...(dto.documentsDeleteAfterDays !== undefined ? { documentsDeleteAfterDays: dto.documentsDeleteAfterDays } : {}),
+          ...(dto.status !== undefined ? { status: dto.status as never } : {}),
+        },
+      });
+      return { before, after };
+    });
+
+    await this.record(campusId, caller, 'admissions.window_updated', 'AdmissionWindow', id, {
+      before: admissionWindowAuditSnapshot(before),
+      after: admissionWindowAuditSnapshot(after),
+    });
+    return admissionWindowPayload(after);
   }
 
   /* ------------------------------- the queue ------------------------------- */
@@ -1019,6 +1118,32 @@ export class AdmissionsService {
       meta,
     });
   }
+}
+
+/** Small stable window shape used by audit diffs and registrar responses. */
+function admissionWindowAuditSnapshot(row: {
+  name: string; status: string; opensAt: Date; closesAt: Date; levelTypes: string[];
+  academicYearId: string | null; submissionCap: number | null; submissions: number;
+  blurb: string | null; bannerAssetId: string | null; privacyNoticeVersion: string;
+  documentsDeleteAfterDays: number;
+}) {
+  return {
+    name: row.name, status: row.status, opensAt: row.opensAt.toISOString(),
+    closesAt: row.closesAt.toISOString(), levelTypes: row.levelTypes,
+    academicYearId: row.academicYearId, submissionCap: row.submissionCap,
+    submissions: row.submissions, blurb: row.blurb, bannerAssetId: row.bannerAssetId,
+    privacyNoticeVersion: row.privacyNoticeVersion,
+    documentsDeleteAfterDays: row.documentsDeleteAfterDays,
+  };
+}
+
+function admissionWindowPayload(row: {
+  id: string; name: string; status: string; opensAt: Date; closesAt: Date;
+  levelTypes: string[]; academicYearId: string | null; submissionCap: number | null;
+  submissions: number; blurb: string | null; bannerAssetId: string | null;
+  privacyNoticeVersion: string; documentsDeleteAfterDays: number;
+}) {
+  return { id: row.id, ...admissionWindowAuditSnapshot(row) };
 }
 
 /** The requirement shape the desk's config editor reads (dates dropped). */
