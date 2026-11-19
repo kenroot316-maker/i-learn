@@ -242,18 +242,18 @@ export default function FinanceReportsPage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <StatCard
               label="Collected"
-              value={collections.loading ? '—' : formatPeso(data?.totals.amount ?? 0)}
+              value={collections.loading || collections.error ? '—' : formatPeso(data?.totals.amount ?? 0)}
               icon="banknote"
               hint={data ? formatDate(data.date) : undefined}
             />
             <StatCard
               label="Transactions"
-              value={collections.loading ? '—' : (data?.totals.count ?? 0)}
+              value={collections.loading || collections.error ? '—' : (data?.totals.count ?? 0)}
               icon="wallet"
             />
             <StatCard
               label="Methods used"
-              value={collections.loading ? '—' : methods.length}
+              value={collections.loading || collections.error ? '—' : methods.length}
               icon="creditCard"
             />
           </div>
@@ -363,9 +363,9 @@ export default function FinanceReportsPage() {
                 <StatCard
                   key={bucket}
                   label={`${bucket} days${index === 3 ? ' or more' : ''}`}
-                  value={arrears.loading ? '—' : formatPeso(cell?.amount ?? 0)}
+                  value={arrears.loading || agingError ? '—' : formatPeso(cell?.amount ?? 0)}
                   icon="hourglass"
-                  hint={`${cell?.rows ?? 0} fee charge${(cell?.rows ?? 0) === 1 ? '' : 's'}`}
+                  hint={agingError ? 'Report unavailable' : `${cell?.rows ?? 0} fee charge${(cell?.rows ?? 0) === 1 ? '' : 's'}`}
                 />
               );
             })}
