@@ -14,6 +14,7 @@ import {
   Skeleton,
   StatCard,
   Tabs,
+  Input,
 } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
 import { RetryButton } from '@/components/portal/retry';
@@ -45,6 +46,7 @@ const BUCKET_ORDER: ToDoBucket[] = ['overdue', 'dueSoon', 'upcoming', 'submitted
 export function StudentTasks() {
   const payload = useApi<LearnerTasksPayload>('/student/tasks');
   const [view, setView] = useState<View>('all');
+  const [query, setQuery] = useState('');
 
   const tasks = payload.data?.tasks ?? [];
   const toDo = payload.data?.toDo;
@@ -62,7 +64,15 @@ export function StudentTasks() {
     ];
   }, [tasks]);
 
-  const visible = view === 'all' ? tasks : tasks.filter((task) => task.bucket === view);
+  const visible = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    return tasks.filter((task) => {
+      if (view !== 'all' && task.bucket !== view) return false;
+      if (!q) return true;
+      return [task.title, task.subjectCode, task.sectionName, task.termCode]
+        .some((value) => value.toLocaleLowerCase().includes(q));
+    });
+  }, [tasks, view, query]);
 
   return (
     <>
@@ -121,6 +131,20 @@ export function StudentTasks() {
             ) : undefined
           }
         />
+
+        <div className="flex flex-wrap items-center gap-3 border-t border-hairline px-5 py-3">
+          <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
+            <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-3" />
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search title, subject or term"
+              aria-label="Search your tasks"
+              className="pl-9"
+            />
+          </div>
+          <span className="text-[12px] text-ink-3">{visible.length} matching tasks</span>
+        </div>
 
         <div className="px-5 pb-5">
           {payload.loading ? (
