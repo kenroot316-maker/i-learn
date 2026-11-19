@@ -461,6 +461,18 @@ export class ElectionsService {
         );
       }
 
+      // The voting window is part of the sealed election contract. Changing it
+      // after OPEN could extend or prematurely truncate an election while
+      // ballots are being cast, so only descriptive metadata remains editable.
+      if (
+        election.rollSealedAt &&
+        (input.startsAt !== undefined || input.endsAt !== undefined)
+      ) {
+        throw new ConflictException(
+          'The voting window is sealed — start and end times cannot change after the election opens',
+        );
+      }
+
       const data: Prisma.ElectionUpdateInput = {};
       if (input.title !== undefined) data.title = input.title.trim();
       if (input.description !== undefined) data.description = input.description?.trim() || null;
@@ -1085,6 +1097,9 @@ export class ElectionsService {
 
       if (election.status !== ElectionStatus.DRAFT && election.status !== ElectionStatus.SCHEDULED) {
         throw new ConflictException(`An election that is ${election.status} cannot be opened`);
+      }
+      if (new Date() >= election.endsAt) {
+        throw new ConflictException('This election has already passed its end time and cannot be opened');
       }
 
       const positions = await tx.electionPosition.findMany({
