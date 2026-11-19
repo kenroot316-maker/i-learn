@@ -173,6 +173,33 @@ async function main() {
     campus.levelTypes.includes('SHS') &&
     campus.faithFormationEnabled === false);
 
+  const isolatedHrEmail = `ci-hr-${unique}@aass.local`;
+  expectStatus('SUPER_ADMIN can create an HR account assigned to a selected organization',
+    await call(superadmin.token, '/users', {
+      method: 'POST',
+      body: {
+        email: isolatedHrEmail,
+        name: 'CI Isolated Organization HR',
+        role: 'HR_OFFICER',
+        organizationId: organization.id,
+        password: 'IsolatedHr-Password-2026!',
+      },
+    }), [201]);
+  const isolatedHrLogin = expectStatus('New HR account can authenticate',
+    await call(null, '/auth/login', {
+      method: 'POST',
+      body: { email: isolatedHrEmail, password: 'IsolatedHr-Password-2026!' },
+    }), [200]);
+  const isolatedHrToken = isolatedHrLogin.accessToken;
+  const isolatedHrSummary = expectStatus('New HR account can open its assigned organization summary',
+    await call(isolatedHrToken, '/network/summary'), [200]);
+  check('new HR account sees only the campus in its explicitly assigned organization',
+    (isolatedHrSummary.campuses ?? []).map((row) => row.slug).join(',') === campusSlug);
+  const isolatedHrUsers = expectStatus('New HR account can open its assigned organization user directory',
+    await call(isolatedHrToken, '/users'), [200]);
+  check('new HR account does not inherit the creator Super Admin organization',
+    !isolatedHrUsers.some((row) => row.email === 'hr@aass.local'));
+
   const foreignUserEmail = `ci-foreign-${unique}@aass.local`;
   expectStatus('SUPER_ADMIN can create a test staff account in the separate organization',
     await call(superadmin.token, '/users', {
