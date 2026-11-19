@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
@@ -66,6 +66,7 @@ export function TaskGrading({ taskId }: { taskId: string }) {
   const [total, setTotal] = useState('');
   const [feedback, setFeedback] = useState('');
   const [confirmReturn, setConfirmReturn] = useState(false);
+  const gradeInFlightRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
@@ -158,47 +159,77 @@ export function TaskGrading({ taskId }: { taskId: string }) {
   }, [move]);
 
   async function save(alsoReturn: boolean) {
-    if (!item) return;
+    if (!item || gradeInFlightRef.current) return;
+    const selectedItem = item;
+    const selectedIndex = index;
+    const selectedQuestions = [...questions];
+    const selectedMarks = { ...marks };
+    const selectedTotal = total;
+    const selectedFeedback = feedback.trim();
+
+    const body: Record<string, unknown> = {
+      feedback: selectedFeedback || undefined,
+      return: alsoReturn,
+    };
+    if (selectedQuestions.length > 0) {
+      const answers: Array<{ questionId: string; awardedPoints: number; feedback?: string }> = [];
+      for (const question of selectedQuestions) {
+        const raw = selectedMarks[question.id]?.points ?? '';
+        if (raw.trim() === '') {
+          setError(`Enter a mark for question ${question.order}, or use Zero the rest.`);
+          return;
+        }
+        const points = Number(raw);
+        if (!Number.isFinite(points) || points < 0 || points > question.points) {
+          setError(`Question ${question.order} must have a valid mark from 0 to ${trim(question.points)}.`);
+          return;
+        }
+        const answerFeedback = selectedMarks[question.id]?.feedback.trim();
+        answers.push({
+          questionId: question.id,
+          awardedPoints: points,
+          ...(answerFeedback ? { feedback: answerFeedback } : {}),
+        });
+      }
+      body.answers = answers;
+    } else {
+      if (selectedTotal.trim() === '') {
+        setError('Enter a score before saving this mark.');
+        return;
+      }
+      const score = Number(selectedTotal);
+      if (!Number.isFinite(score) || score < 0 || score > payload!.task.maxScore) {
+        setError(`The score must be between 0 and ${trim(payload!.task.maxScore)}.`);
+        return;
+      }
+      body.score = score;
+    }
+
+    gradeInFlightRef.current = true;
     setBusy(true);
     setError(null);
     setNote(null);
     try {
-      const body: Record<string, unknown> = {
-        feedback: feedback.trim() || undefined,
-        return: alsoReturn,
-      };
-      if (hasQuestions) {
-        // Every question, always — including a deliberate zero. A partial set is
-        // what makes the server store no score at all.
-        body.answers = questions.map((question) => ({
-          questionId: question.id,
-          awardedPoints: Number(marks[question.id]?.points) || 0,
-          feedback: marks[question.id]?.feedback.trim() || undefined,
-        }));
-      } else {
-        body.score = Number(total);
-      }
-
       const result = await api<GradeResult>(
-        `/tasks/${taskId}/submissions/${item.submissionId}/grade`,
+        `/tasks/${taskId}/submissions/${selectedItem.submissionId}/grade`,
         { method: 'POST', body: JSON.stringify(body) },
       );
 
-      // Drop it from the queue and reload, so `queued` reflects reality rather
-      // than a client-side guess at what the server just did.
-      const remaining = items.filter((row) => row.submissionId !== item.submissionId);
+      // Reload the authoritative queue after the grade mutation.
       const next = await api<GradingPayload>(`/tasks/${taskId}/grading`);
-      const landedOn = Math.min(index, Math.max(0, next.items.length - 1));
+      const landedOn = Math.min(selectedIndex, Math.max(0, next.items.length - 1));
       setPayload(next);
       setIndex(landedOn);
       setNote(
-        remaining.length === 0
-          ? `Marked ${item.name} — that was the last one. The queue is clear.`
-          : `Marked ${item.name} — ${trim(result.score ?? 0)} of ${trim(next.task.maxScore)}. Next up.`,
+        next.items.length === 0
+          ? `Marked ${selectedItem.name} — that was the last one. The queue is clear.`
+          : `Marked ${selectedItem.name} — ${trim(result.score ?? 0)} of ${trim(next.task.maxScore)}. Next up.`,
       );
+      setConfirmReturn(false);
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      gradeInFlightRef.current = false;
       setBusy(false);
     }
   }
@@ -449,7 +480,7 @@ export function TaskGrading({ taskId }: { taskId: string }) {
           <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-5">
             <Button
               loading={busy}
-              disabled={!complete}
+              disabled={!complete || busy}
               title={complete ? undefined : 'Mark every question first — including the ones they skipped'}
               onClick={() => save(false)}
             >
@@ -458,7 +489,7 @@ export function TaskGrading({ taskId }: { taskId: string }) {
             </Button>
             <Button
               variant="secondary"
-              disabled={!complete}
+              disabled={!complete || busy}
               onClick={() => setConfirmReturn(true)}
             >
               <Icon name="send" className="h-4 w-4" />
@@ -498,7 +529,9 @@ export function TaskGrading({ taskId }: { taskId: string }) {
 
       <Modal
         open={confirmReturn}
-        onClose={() => setConfirmReturn(false)}
+        onClose={() => {
+          if (!gradeInFlightRef.current) setConfirmReturn(false);
+        }}
         title={`Return ${item.name}?`}
         sub="They will see the score and your feedback the moment it is saved."
         footer={
@@ -508,8 +541,8 @@ export function TaskGrading({ taskId }: { taskId: string }) {
             </Button>
             <Button
               loading={busy}
+              disabled={busy}
               onClick={() => {
-                setConfirmReturn(false);
                 void save(true);
               }}
             >
