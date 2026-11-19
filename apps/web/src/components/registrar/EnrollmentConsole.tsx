@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, type IconName } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
 import { RetryButton } from '@/components/portal/retry';
@@ -86,6 +86,7 @@ export function EnrollmentConsole() {
   const [moveTo, setMoveTo] = useState('');
   const [batch, setBatch] = useState<BatchOutcome | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const mutationInFlightRef = useRef(false);
   const debounced = useDebounced(query);
 
   /* --------------------------------- loading -------------------------------- */
@@ -205,6 +206,8 @@ export function EnrollmentConsole() {
   /* -------------------------------- mutations ------------------------------- */
 
   async function moveStatus(row: EnrollmentRow, status: string) {
+    if (mutationInFlightRef.current) return;
+    mutationInFlightRef.current = true;
     setBusy(true);
     setError(null);
     setNote(null);
@@ -219,12 +222,14 @@ export function EnrollmentConsole() {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(false);
     }
   }
 
   async function moveSection() {
-    if (!moving || !moveTo) return;
+    if (!moving || !moveTo || mutationInFlightRef.current) return;
+    mutationInFlightRef.current = true;
     setBusy(true);
     setError(null);
     setNote(null);
@@ -243,12 +248,14 @@ export function EnrollmentConsole() {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(false);
     }
   }
 
   async function enrollPicked() {
-    if (!sectionId || picked.length === 0) return;
+    if (!sectionId || picked.length === 0 || mutationInFlightRef.current) return;
+    mutationInFlightRef.current = true;
     setBusy(true);
     setError(null);
     setNote(null);
@@ -283,6 +290,7 @@ export function EnrollmentConsole() {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(false);
     }
   }
