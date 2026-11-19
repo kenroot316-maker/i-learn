@@ -387,7 +387,7 @@ export class UsersController {
       throw new ForbiddenException('Only a SUPER_ADMIN may assign a network account organization.');
     }
 
-    let nextOrganizationId: string | null = target.organizationId;
+    let nextOrganizationId: string | null = target.organizationId ?? null;
     if (networkRole) {
       nextOrganizationId = dto.organizationId ?? target.organizationId;
       if (!nextOrganizationId) {
