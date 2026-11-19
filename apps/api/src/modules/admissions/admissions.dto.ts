@@ -430,6 +430,10 @@ export class CreateWindowDto {
 
   @IsOptional()
   @IsString()
+  bannerAssetId?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(2000)
   blurb?: string;
 
