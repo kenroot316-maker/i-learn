@@ -1992,8 +1992,9 @@ export class ElectionsService {
       // Serialize toggles for this exact (election, user, emoji) tuple. Without
       // this lock, two concurrent first-clicks can both observe no row and race
       // into the unique constraint instead of behaving as one toggle.
+      const reactionLockKey = `${caller.sub}:${emoji}`;
       await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
-        SELECT pg_advisory_xact_lock(hashtext(${electionId}), hashtext(`${caller.sub}:${emoji}`))`;
+        SELECT pg_advisory_xact_lock(hashtext(${electionId}), hashtext(${reactionLockKey}))`;
       const election = await this.requireElection(tx, electionId);
       // Reacting is a viewer action: available to anyone who can see the page.
       const entry = await tx.electionVoter.findFirst({
