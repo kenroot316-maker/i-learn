@@ -99,6 +99,59 @@ async function main() {
     throw new Error('The seeded Main Campus admission window/code is missing.');
   }
   const campusCode = mainWindow.campusCode;
+
+  // Registrar window CRUD is exercised only in this disposable seeded CI
+  // database. The synthetic window is intentionally retained until workflow
+  // reseed cleanup; no production or persistent QA data is touched.
+  const windowStart = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const windowEnd = new Date(Date.now() + 37 * 24 * 60 * 60 * 1000);
+  const createdWindowResult = await call(registrar.accessToken, '/admissions/windows', {
+    method: 'POST',
+    body: {
+      name: `CI Window ${Date.now()}`,
+      opensAt: windowStart.toISOString(),
+      closesAt: windowEnd.toISOString(),
+      levelTypes: ['JHS'],
+      academicYearId: mainWindow.academicYearId ?? undefined,
+      submissionCap: 25,
+      status: 'DRAFT',
+      privacyNoticeVersion: 'ci-v1',
+    },
+  });
+  const createdWindow = expectStatus('registrar can create a campus-scoped draft intake window', createdWindowResult, [201]);
+  check('created window preserves its schedule, level, cap and draft state',
+    createdWindow.status === 'DRAFT' &&
+    createdWindow.levelTypes?.includes('JHS') &&
+    createdWindow.submissionCap === 25 &&
+    new Date(createdWindow.closesAt) > new Date(createdWindow.opensAt));
+  const windowUpdate = expectStatus('registrar can update window lifecycle, dates and intake settings',
+    await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+      method: 'PATCH',
+      body: {
+        name: 'CI Window Updated',
+        status: 'OPEN',
+        submissionCap: 30,
+        privacyNoticeVersion: 'ci-v2',
+      },
+    }), [200]);
+  check('window update returns the persisted OPEN state and updated cap',
+    windowUpdate.name === 'CI Window Updated' &&
+    windowUpdate.status === 'OPEN' &&
+    windowUpdate.submissionCap === 30 &&
+    windowUpdate.privacyNoticeVersion === 'ci-v2');
+  const facultyWindowCreate = await call(faculty.accessToken, '/admissions/windows', {
+    method: 'POST',
+    body: {
+      name: 'Forbidden CI Window',
+      opensAt: windowStart.toISOString(),
+      closesAt: windowEnd.toISOString(),
+      levelTypes: ['JHS'],
+      status: 'DRAFT',
+    },
+  });
+  check('faculty cannot create or mutate registrar intake windows',
+    facultyWindowCreate.status === 403,
+    `received ${facultyWindowCreate.status}: ${message(facultyWindowCreate)}`);
   const wrongCampusCode = 'CI-NOT-A-REAL-CAMPUS-CODE';
   const publicBase = '/admissions/public';
 
