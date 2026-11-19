@@ -28,6 +28,7 @@ import {
   Tabs,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { RetryButton } from '@/components/portal/retry';
 import { formatDate } from '@/lib/format';
 import {
   GRADE_LEVELS,
@@ -66,6 +67,7 @@ export function AcademicSetup() {
   const [faculty, setFaculty] = useState<FacultyRef[]>([]);
   const [loads, setLoads] = useState<LoadsPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -150,6 +152,8 @@ export function AcademicSetup() {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setError(null);
     (async () => {
       try {
         const [yearsPayload, facultyList, subjectList] = await Promise.all([
@@ -171,7 +175,7 @@ export function AcademicSetup() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   useEffect(() => {
     if (!yearId) return;
@@ -455,8 +459,9 @@ export function AcademicSetup() {
       </div>
 
       {error && (
-        <div className="mb-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{error}</ErrorNote>
+          <RetryButton onClick={() => setReloadKey((value) => value + 1)} loading={loading} />
         </div>
       )}
       {note && (
