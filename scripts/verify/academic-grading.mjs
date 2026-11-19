@@ -317,13 +317,22 @@ async function main() {
   check('teacher unlock queue contains the new pending request',
     teacherQueue.items?.some((row) => row.id === unlockRequest.id));
 
-  const decision = requireStatus('registrar can approve a grade unlock request',
-    await call(registrar.token, `/grading/unlock-requests/${unlockRequest.id}/decide`, {
+  const decisionRace = await Promise.all([1, 2].map((attempt) =>
+    call(registrar.token, `/grading/unlock-requests/${unlockRequest.id}/decide`, {
       method: 'POST',
-      body: { decision: 'APPROVED', decisionNote: 'Approved by isolated CI reviewer.' },
-    }), [201]);
-  check('approval opens the class record and updates request state',
-    decision.status === 'APPROVED' && Number(decision.unlocked) > 0);
+      body: {
+        decision: 'APPROVED',
+        decisionNote: `Approved by isolated CI reviewer ${attempt}.`,
+      },
+    }),
+  ));
+  const decision = decisionRace.find((response) => response.status === 201)?.body;
+  check('concurrent decisions on one unlock request produce one approval and one conflict',
+    decisionRace.filter((response) => response.status === 201).length === 1 &&
+      decisionRace.filter((response) => response.status === 409).length === 1 &&
+      decision?.status === 'APPROVED' && Number(decision.unlocked) > 0,
+    JSON.stringify(decisionRace.map((response) => ({ status: response.status, body: response.body }))));
+  if (!decision) throw new Error('Unlock decision race did not produce an approved winner.');
 
   const editAfterApproval = requireStatus('faculty can edit the gradebook after approved unlock',
     await call(faculty.token, '/grading/scores', {
