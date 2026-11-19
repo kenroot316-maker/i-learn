@@ -63,6 +63,14 @@ export class AttendanceSessionsService {
       const startsAt = dto.startsAt ? instantAt(date, dto.startsAt) : derived.startsAt;
       const endsAt = dto.endsAt ? instantAt(date, dto.endsAt) : derived.endsAt;
 
+      // loadId is nullable for homeroom sessions, and PostgreSQL UNIQUE
+      // treats NULL values as distinct. Share the same transaction lock key
+      // as daily attendance saves so concurrent opens cannot create duplicate
+      // homeroom sessions for one campus/section/day.
+      const lockKey = `${scope.sectionId}:${scope.loadId ?? 'HOMEROOM'}:${isoDay(date)}`;
+      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+        SELECT pg_advisory_xact_lock(hashtext(${campusId}), hashtext(${lockKey}))`;
+
       const existing = await tx.attendanceSession.findFirst({
         where: { sectionId: scope.sectionId, loadId: scope.loadId, date },
         select: { id: true, status: true },
