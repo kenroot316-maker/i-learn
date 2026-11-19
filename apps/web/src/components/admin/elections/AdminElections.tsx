@@ -37,6 +37,7 @@ import {
   type AdminElectionDetail,
   type AdminElectionRow,
 } from '@/components/vote/types';
+import { RetryButton } from '@/components/portal/retry';
 import { ElectionFormModal } from './ElectionForm';
 
 /** Roles that may create and administer any election on their campus. */
@@ -206,6 +207,9 @@ export function AdminElections() {
       {error && (
         <div className="mb-6">
           <ErrorNote>{error}</ErrorNote>
+          <div className="mt-3">
+            <RetryButton onClick={() => void load()} loading={loading} />
+          </div>
         </div>
       )}
       {actionError && (
@@ -239,7 +243,7 @@ export function AdminElections() {
 
       {loading ? (
         <Skeleton className="h-64 rounded-2xl" />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && error ? null : rows.length === 0 ? (
         <Card>
           <EmptyState
             icon="ballot"
