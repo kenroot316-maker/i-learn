@@ -212,6 +212,7 @@ export interface UserRow {
   name: string;
   role: string;
   campusId: string | null;
+  organizationId?: string | null;
   campusName: string | null;
   active: boolean;
   createdAt: string;
