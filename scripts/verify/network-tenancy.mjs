@@ -190,6 +190,33 @@ async function main() {
     campus.levelTypes.includes('SHS') &&
     campus.faithFormationEnabled === false);
 
+  const seededHrRows = expectStatus('SUPER_ADMIN can resolve the seeded HR account for organization reassignment',
+    await call(superadmin.token, '/users?q=hr@aass.local'), [200]);
+  const seededHr = seededHrRows.find((row) => row.email === 'hr@aass.local');
+  const originalHrOrganizationId = seededHr?.organizationId;
+  check('seeded HR account has an explicit organization assignment',
+    typeof originalHrOrganizationId === 'string' && originalHrOrganizationId.length > 0);
+  if (seededHr?.id && originalHrOrganizationId) {
+    const movedHr = expectStatus('SUPER_ADMIN can reassign an existing HR account to another organization',
+      await call(superadmin.token, `/users/${encodeURIComponent(seededHr.id)}`, {
+        method: 'PATCH',
+        body: { organizationId: organization.id },
+      }), [200]);
+    check('network account update returns the new organization assignment',
+      movedHr.organizationId === organization.id);
+    const movedHrSummary = expectStatus('existing HR account summary follows its newly assigned organization',
+      await call(hr.token, '/network/summary'), [200]);
+    check('existing HR account immediately sees only the newly assigned organization',
+      (movedHrSummary.campuses ?? []).map((row) => row.slug).join(',') === campusSlug);
+    const restoredHr = expectStatus('SUPER_ADMIN can restore the HR account to its original organization',
+      await call(superadmin.token, `/users/${encodeURIComponent(seededHr.id)}`, {
+        method: 'PATCH',
+        body: { organizationId: originalHrOrganizationId },
+      }), [200]);
+    check('restored HR account retains its original organization assignment',
+      restoredHr.organizationId === originalHrOrganizationId);
+  }
+
   const isolatedHrEmail = `ci-hr-${unique}@aass.local`;
   expectStatus('SUPER_ADMIN can create an HR account assigned to a selected organization',
     await call(superadmin.token, '/users', {
@@ -208,6 +235,20 @@ async function main() {
       body: { email: isolatedHrEmail, password: 'IsolatedHr-Password-2026!' },
     }), [200]);
   const isolatedHrToken = isolatedHrLogin.accessToken;
+  const isolatedHrRows = expectStatus('SUPER_ADMIN can inspect the newly created network account',
+    await call(superadmin.token, `/users?q=${encodeURIComponent(isolatedHrEmail)}`), [200]);
+  const isolatedHrId = isolatedHrRows.find((row) => row.email === isolatedHrEmail)?.id;
+  check('created HR account response records the selected organization',
+    isolatedHrRows.find((row) => row.email === isolatedHrEmail)?.organizationId === organization.id);
+  check('SUPER_ADMIN cannot reassign a network account to a nonexistent organization',
+    typeof isolatedHrId === 'string' && (await call(superadmin.token, `/users/${encodeURIComponent(isolatedHrId)}`, {
+      method: 'PATCH',
+      body: { organizationId: `missing-org-update-${unique}` },
+    })).status === 404);
+  const afterInvalidReassignment = expectStatus('network account remains readable after invalid reassignment',
+    await call(superadmin.token, `/users?q=${encodeURIComponent(isolatedHrEmail)}`), [200]);
+  check('invalid organization reassignment does not change the account organization',
+    afterInvalidReassignment.find((row) => row.email === isolatedHrEmail)?.organizationId === organization.id);
   const isolatedHrSummary = expectStatus('New HR account can open its assigned organization summary',
     await call(isolatedHrToken, '/network/summary'), [200]);
   check('new HR account sees only the campus in its explicitly assigned organization',
