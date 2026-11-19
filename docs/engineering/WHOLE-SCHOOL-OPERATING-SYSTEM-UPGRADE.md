@@ -376,3 +376,6 @@ Exact-head execution remains pending.
 
 
 - Super Admin account creation UI follow-up: the network-level role form now loads the organization directory, requires an explicit organization selection, and submits `organizationId` with the account request. Campus-scoped roles retain their existing campus selector. The disposable network/tenancy matrix also verifies a nonexistent organization is rejected and leaves no account record. These latest source changes remain pending exact-head CI execution.
+
+
+- Network account editing now exposes the assigned organization on user records and in the Super Admin edit form. The API validates organization changes, persists them through the User–Organization relation, and refuses nonexistent organizations; campus administrators cannot submit organization reassignment. The integration matrix verifies that an existing HR account's network summary follows a reassignment and returns to its original organization, and that an invalid reassignment leaves the prior organization unchanged. Exact-head tests remain pending.
