@@ -411,8 +411,24 @@ export class UsersController {
     @Req() req: { user: AuthUser },
   ): Promise<PasswordResetResult> {
     const caller = req.user;
-    const target = await this.prisma.user.findUnique({ where: { id } });
+    const target = await this.prisma.user.findUnique({
+      where: { id },
+      include: { campus: { select: { organizationId: true } } },
+    });
     if (!target) throw new NotFoundException('User not found');
+
+    if (caller.role === Role.HR_OFFICER) {
+      const account = await this.prisma.user.findUnique({
+        where: { id: caller.sub },
+        select: { organizationId: true },
+      });
+      if (!account?.organizationId) {
+        throw new ForbiddenException('Your network account is not assigned to an organization.');
+      }
+      if (target.campus?.organizationId !== account.organizationId) {
+        throw new ForbiddenException('You can only reset passwords for users in your organization.');
+      }
+    }
 
     if (caller.role === Role.CAMPUS_ADMIN) {
       const own = this.ownCampus(caller);
