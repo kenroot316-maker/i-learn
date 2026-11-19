@@ -503,20 +503,26 @@ export class UsersController {
     } else if (query.campusId) {
       where.campusId = query.campusId;
     }
+    const and: Prisma.UserWhereInput[] = [];
     if (caller.role === Role.HR_OFFICER && organization?.organizationId) {
-      where.OR = [
-        { organizationId: organization.organizationId },
-        { campusId: { in: organization.campusIds ?? [] } },
-      ];
+      and.push({
+        OR: [
+          { organizationId: organization.organizationId },
+          { campusId: { in: organization.campusIds ?? [] } },
+        ],
+      });
     }
     if (query.role) where.role = query.role as Role;
     if (typeof query.active === 'boolean') where.active = query.active;
     if (query.q) {
-      where.OR = [
-        { name: { contains: query.q, mode: 'insensitive' } },
-        { email: { contains: query.q, mode: 'insensitive' } },
-      ];
+      and.push({
+        OR: [
+          { name: { contains: query.q, mode: 'insensitive' } },
+          { email: { contains: query.q, mode: 'insensitive' } },
+        ],
+      });
     }
+    if (and.length) where.AND = and;
     return where;
   }
 
