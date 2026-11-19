@@ -276,3 +276,7 @@ These locks are transaction-scoped and intentionally local to the resource whose
 | Finance | Payment row `FOR UPDATE`, then student-ledger lock before balance-sensitive transitions | Confirm/refund/void serialize on the receipt and ledger, protecting allocation and outstanding-balance calculations across multiple receipts. |
 
 Do not reverse these orders in future code. In particular, finance mutations must not acquire the student ledger and then wait for a payment row, and admission submissions must not lock the shared window before their application row. These changes have been committed on the upgrade branch, but exact-head CI, preview build, and seeded integration verification remain release gates; the table records implementation intent, not a claim that the latest head has passed those gates.
+
+### Additional lifecycle race coverage (2026-11-19)
+- The election integration matrix now races `publish` against `cancel` on the same CLOSED election. It requires exactly one successful terminal transition, one conflict, and a persisted final state matching the winning response.
+- This exercises the election parent-row lock across competing lifecycle transitions. The test has been committed but has not yet run against the current PR head; exact-head CI and preview remain release gates.
