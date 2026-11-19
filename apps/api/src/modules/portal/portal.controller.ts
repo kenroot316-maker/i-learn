@@ -270,7 +270,7 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user);
-      return buildChildrenPayload(tx, identity.guardianId!);
+      return buildChildrenPayload(tx, identity.guardianId!, campusId);
     });
   }
 
@@ -282,7 +282,7 @@ export class PortalController {
       const identity = await this.resolveIdentity(tx, req.user);
       // GuardianStudent has no RLS policy — verify the link explicitly.
       const link = await tx.guardianStudent.findFirst({
-        where: { guardianId: identity.guardianId!, studentId: id },
+        where: { guardianId: identity.guardianId!, studentId: id, student: { campusId } },
         select: { studentId: true },
       });
       if (!link) throw new NotFoundException('Child not found');
@@ -309,13 +309,13 @@ export class PortalController {
     if (caller.role === Role.PARENT) {
       const guardian = await tx.guardian.findFirst({
         where: { userId: caller.sub },
-        select: { id: true },
+        select: { id: true, campusId: true },
       });
       if (!guardian) {
         throw new NotFoundException('No guardian record is linked to this account');
       }
       const links = await tx.guardianStudent.findMany({
-        where: { guardianId: guardian.id },
+        where: { guardianId: guardian.id, student: { campusId: guardian.campusId } },
         select: { studentId: true },
       });
       return { role: Role.PARENT, guardianId: guardian.id, childIds: links.map((l) => l.studentId) };
