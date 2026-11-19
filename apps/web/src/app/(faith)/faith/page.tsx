@@ -50,25 +50,25 @@ export default function FaithOverviewPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Sacraments recorded"
-          value={overview.loading ? '—' : (data?.sacraments ?? 0)}
+          value={overview.loading || overview.error ? '—' : (data?.sacraments ?? 0)}
           icon="cross"
           hint="All types, all time"
         />
         <StatCard
           label="Upcoming events"
-          value={overview.loading ? '—' : (data?.upcomingEvents ?? 0)}
+          value={overview.loading || overview.error ? '—' : (data?.upcomingEvents ?? 0)}
           icon="calendar"
           hint={data ? `${data.totalEvents} total` : undefined}
         />
         <StatCard
           label="Pending service logs"
-          value={overview.loading ? '—' : (data?.pendingServiceLogs ?? 0)}
+          value={overview.loading || overview.error ? '—' : (data?.pendingServiceLogs ?? 0)}
           icon="clock"
           hint="Awaiting review"
         />
         <StatCard
           label="Approved service hours"
-          value={overview.loading ? '—' : (data?.approvedHours ?? 0)}
+          value={overview.loading || overview.error ? '—' : (data?.approvedHours ?? 0)}
           icon="checkCircle"
           hint="Community service"
         />
@@ -89,7 +89,7 @@ export default function FaithOverviewPage() {
             <div className="px-5 pb-5">
               <Skeleton className="h-40 rounded-xl" />
             </div>
-          ) : data && data.sacramentsByType.length ? (
+          ) : overview.error ? null : data && data.sacramentsByType.length ? (
             <div className="px-5 pb-5">
               <Table>
                 <TBody>
