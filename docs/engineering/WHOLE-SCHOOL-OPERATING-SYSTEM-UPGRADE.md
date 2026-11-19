@@ -367,3 +367,9 @@ The user directory previously treated HR_OFFICER as a network-wide reader. HR di
 The network/tenancy integration matrix now creates a disposable faculty account in a second organization and verifies HR cannot see it, cannot request it through a foreign-campus filter, and cannot widen the result through free-text search. These exact-head assertions remain pending execution.
 
 HR password resets follow the same organization boundary: HR_OFFICER may reset campus-user passwords only when the target campus belongs to the caller's organization. Network-level accounts remain SUPER_ADMIN-only for password rotation. The integration matrix also asserts that HR cannot reset a foreign-organization staff account.
+
+## Explicit organization assignment for network accounts — 2026-11-19
+
+Network-level user creation now accepts an optional `organizationId`. SUPER_ADMIN can assign a newly created HR_OFFICER (or other network-level account) to a specific organization instead of relying on the legacy first-organization fallback used by existing single-organization screens. The API validates the organization exists before creating the account. The integration matrix creates an HR account assigned to a second organization and verifies its network summary and user directory do not inherit the creator's organization. The user-directory controller documentation now correctly distinguishes SUPER_ADMIN global visibility from HR organization-scoped visibility.
+
+Exact-head execution remains pending.
