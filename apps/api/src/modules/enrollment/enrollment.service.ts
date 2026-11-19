@@ -292,7 +292,7 @@ export class EnrollmentService {
   async update(campusId: string, id: string, dto: UpdateEnrollmentDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       // Serialize reassignment/status requests against a fresh enrollment row.
-      const lockedRows = await tx.$queryRawUnsafe('SELECT "id" FROM "Enrollment" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', id, campusId);
+      const lockedRows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "Enrollment" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', id, campusId);
       if (!lockedRows.length) throw new NotFoundException('Enrollment not found');
       const enrollment = await tx.enrollment.findUnique({
         where: { id },
@@ -523,7 +523,7 @@ export class EnrollmentService {
 
   /** Lock the parent section row before counting or inserting enrollments. */
   private async lockSectionCapacity(tx: Tx, sectionId: string): Promise<void> {
-    const rows = await tx.$queryRawUnsafe('SELECT "id" FROM "Section" WHERE "id" = $1 FOR UPDATE', sectionId);
+    const rows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "Section" WHERE "id" = $1 FOR UPDATE', sectionId);
     if (!rows.length) throw new NotFoundException('Section not found');
   }
 
