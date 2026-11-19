@@ -1862,6 +1862,9 @@ export class TasksService {
   async startAttempt(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize opening a learner attempt with publish/archive transitions.
+      // The learner must observe the committed lifecycle state before allocating.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const student = await this.requireStudent(tx, caller);
       const task = await this.loadTask(tx, taskId);
       const enrolled = await tx.enrollment.findFirst({
