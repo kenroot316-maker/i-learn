@@ -139,6 +139,37 @@ async function main() {
     windowUpdate.status === 'OPEN' &&
     windowUpdate.submissionCap === 30 &&
     windowUpdate.privacyNoticeVersion === 'ci-v2');
+  const invalidWindowDates = await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+    method: 'PATCH',
+    body: { opensAt: windowEnd.toISOString(), closesAt: windowStart.toISOString() },
+  });
+  check('window updates reject a closing date before the opening date',
+    invalidWindowDates.status === 400,
+    `received ${invalidWindowDates.status}: ${message(invalidWindowDates)}`);
+
+  if (northWindow?.id) {
+    const foreignWindowUpdate = await call(northAdmin.accessToken,
+      `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+        method: 'PATCH',
+        body: { name: 'Cross-campus mutation must fail' },
+      });
+    check('a different campus cannot update a foreign admission window',
+      foreignWindowUpdate.status === 404,
+      `received ${foreignWindowUpdate.status}: ${message(foreignWindowUpdate)}`);
+  } else {
+    check('cross-campus admission-window update test has a seeded North Campus window',
+      false, 'North Campus fixture did not provide an admission window id');
+  }
+
+  const clearedWindow = expectStatus('registrar can clear optional window links and capacity',
+    await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+      method: 'PATCH',
+      body: { academicYearId: null, submissionCap: null, bannerAssetId: null },
+    }), [200]);
+  check('clearing optional window fields persists null values',
+    clearedWindow.academicYearId === null &&
+    clearedWindow.submissionCap === null &&
+    clearedWindow.bannerAssetId === null);
   const facultyWindowCreate = await call(faculty.accessToken, '/admissions/windows', {
     method: 'POST',
     body: {
