@@ -169,6 +169,8 @@ export function Gradebook() {
 
   /* Keyboard navigation across the score grid. */
   const gridRefs = useRef(new Map<string, HTMLInputElement>());
+  // Ignore responses from a previously selected class/subject load.
+  const sheetRequestRef = useRef(0);
 
   /* --------------------------------- loading -------------------------------- */
 
@@ -228,19 +230,24 @@ export function Gradebook() {
   const loadSheet = useCallback(
     async (id: string) => {
       if (!id) return;
+      const requestId = ++sheetRequestRef.current;
       setSheetLoading(true);
       setError(null);
+      setSheet(null);
+      setCells({});
+      setPastedKeys(new Set());
       try {
         const payload = await api<GovernedSheetPayload>(`/grading/sheet?loadId=${id}`);
+        if (requestId !== sheetRequestRef.current) return;
         setSheet(payload);
         setCells(seed(payload));
-        setPastedKeys(new Set());
         setUnlockReqNonce((n) => n + 1);
       } catch (e) {
+        if (requestId !== sheetRequestRef.current) return;
         setError((e as Error).message);
         setSheet(null);
       } finally {
-        setSheetLoading(false);
+        if (requestId === sheetRequestRef.current) setSheetLoading(false);
       }
     },
     [seed],
