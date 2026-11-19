@@ -137,6 +137,23 @@ async function main() {
     organization.slug === organizationSlug &&
     organization.name === organizationName);
 
+  const invalidOrganizationEmail = `ci-invalid-org-${unique}@aass.local`;
+  check('SUPER_ADMIN cannot create a network account with a nonexistent organization',
+    (await call(superadmin.token, '/users', {
+      method: 'POST',
+      body: {
+        email: invalidOrganizationEmail,
+        name: 'CI Invalid Organization HR',
+        role: 'HR_OFFICER',
+        organizationId: `missing-org-${unique}`,
+        password: 'InvalidOrg-Password-2026!',
+      },
+    })).status === 404);
+  const invalidOrgLookup = expectStatus('SUPER_ADMIN can verify invalid-organization account was not created',
+    await call(superadmin.token, `/users?q=${encodeURIComponent(invalidOrganizationEmail)}`), [200]);
+  check('invalid-organization account creation leaves no user record',
+    !invalidOrgLookup.some((row) => row.email === invalidOrganizationEmail));
+
   const organizations = expectStatus('SUPER_ADMIN can list organizations',
     await call(superadmin.token, '/tenancy/organizations'), [200]);
   check('organization directory includes the new synthetic organization',
