@@ -334,3 +334,12 @@ Follow-up source review added explicit campus predicates to finance paths that p
 - Academic term creation, section/class-load lookups, and faculty assignment references now verify campus ownership in their lookup predicates.
 
 These are source-level hardening changes. They have not yet been compiled or exercised by exact-head CI. Continue to require disposable multi-campus fixtures for cross-tenant negative tests; do not treat tenant predicates alone as a substitute for end-to-end authorization tests.
+
+## Account-administration escalation regression coverage — 2026-11-19
+
+Extended `scripts/verify/user-profile-security.mjs` with three disposable-fixture authorization assertions:
+- A campus administrator cannot promote an existing campus user to `SUPER_ADMIN`.
+- A campus administrator cannot clear a campus user's `campusId` and detach the account into network scope.
+- A campus administrator cannot move an existing campus user to a different campus.
+
+The test resolves the registrar's identity through `/auth/me` and uses that returned subject ID for the update attempts. These are committed integration assertions but have not been executed against the exact current PR head.
