@@ -438,20 +438,27 @@ async function main() {
 
   // A homeroom session: no loadId. The schema's `@@unique([sectionId, loadId,
   // date])` does NOT constrain this case, because Postgres treats NULLs as
-  // distinct — so if the partial index were missing, this second open would
-  // silently succeed and two boards would run against one roster.
-  const homeroom = await open(
-    { sectionId: ctx.sectionId },
-    { graceMinutes: 15, startsAt: manilaHm(-30), endsAt: manilaHm(30) },
-  );
-  checkEq('a homeroom session opens for the advising teacher', homeroom.loadId, null);
-
-  const homeroomAgain = await call(faculty.token, '/attendance/sessions', {
-    method: 'POST',
-    body: { sectionId: ctx.sectionId, date: manilaDay(), graceMinutes: 15 },
-  });
-  checkEq('opening the same homeroom twice is refused, not silently duplicated',
-    homeroomAgain.status, 409);
+  // distinct. Race two first-time opens to prove the advisory lock protects
+  // the nullable homeroom scope before either transaction can create a row.
+  const homeroomBody = {
+    sectionId: ctx.sectionId,
+    date: manilaDay(),
+    graceMinutes: 15,
+    startsAt: manilaHm(-30),
+    endsAt: manilaHm(30),
+  };
+  const homeroomOpens = await Promise.all([
+    call(faculty.token, '/attendance/sessions', { method: 'POST', body: homeroomBody }),
+    call(faculty.token, '/attendance/sessions', { method: 'POST', body: homeroomBody }),
+  ]);
+  const homeroomWinners = homeroomOpens.filter((response) => response.status === 201);
+  const homeroomLosers = homeroomOpens.filter((response) => response.status === 409);
+  check('two simultaneous homeroom opens produce exactly one session',
+    homeroomWinners.length === 1 && homeroomLosers.length === 1,
+    homeroomOpens.map((response) => `${response.status}: ${errText(response)}`).join(' | '));
+  const homeroom = homeroomWinners[0]?.body;
+  if (!homeroom?.id) throw new Error('Concurrent homeroom-open race did not return the winning session.');
+  checkEq('the winning homeroom session has no subject load', homeroom.loadId, null);
   checkEq('and only one homeroom session exists for it',
     sql(hrMain, `SELECT count(*)::text FROM "AttendanceSession" WHERE "sectionId" = '${ctx.sectionId}' AND "loadId" IS NULL AND "date" = '${manilaDay()}'`),
     '1');
