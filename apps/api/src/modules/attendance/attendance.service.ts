@@ -161,7 +161,14 @@ export class AttendanceService {
     }
 
     const wanted = new Map<string, AttendanceRowDto>();
-    for (const row of dto.records) wanted.set(row.enrollmentId, row);
+    for (const row of dto.records) {
+      if (wanted.has(row.enrollmentId)) {
+        throw new BadRequestException(
+          'The attendance submission contains the same learner more than once.',
+        );
+      }
+      wanted.set(row.enrollmentId, row);
+    }
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, dto);
