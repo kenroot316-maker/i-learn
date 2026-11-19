@@ -522,11 +522,11 @@ export class FinanceController {
       const student = await tx.student.findFirst({ where: { id: dto.studentId, campusId } });
       if (!student) throw new NotFoundException('Student not found');
 
-      const year = await tx.academicYear.findFirst({ orderBy: { startsAt: 'desc' } });
+      const year = await tx.academicYear.findFirst({ where: { campusId }, orderBy: { startsAt: 'desc' } });
       if (!year) throw new ConflictException('No academic year is configured for this campus');
 
       const existing = await tx.assessment.findFirst({
-        where: { studentId: dto.studentId, academicYearId: year.id },
+        where: { studentId: dto.studentId, academicYearId: year.id, campusId },
       });
       if (existing) {
         throw new ConflictException(
@@ -840,7 +840,7 @@ export class FinanceController {
       if (!locked) throw new NotFoundException('Pending payment not found');
 
       const payment = await tx.payment.findFirst({
-        where: { id, status: PaymentStatus.PENDING },
+        where: { id, campusId, status: PaymentStatus.PENDING },
       });
       if (!payment) throw new NotFoundException('Pending payment not found');
 
@@ -896,7 +896,7 @@ export class FinanceController {
       if (!locked) throw new NotFoundException('Confirmed payment not found');
 
       const payment = await tx.payment.findFirst({
-        where: { id, status: PaymentStatus.CONFIRMED },
+        where: { id, campusId, status: PaymentStatus.CONFIRMED },
       });
       if (!payment) throw new NotFoundException('Confirmed payment not found');
       // A refund removes settled money from the student's ledger. Serialize it
@@ -943,7 +943,7 @@ export class FinanceController {
         SELECT "id" FROM "Payment" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
       if (!locked) throw new NotFoundException('Payment not found');
 
-      const payment = await tx.payment.findFirst({ where: { id } });
+      const payment = await tx.payment.findFirst({ where: { id, campusId } });
       if (!payment) throw new NotFoundException('Payment not found');
       assertVoidable(payment.status);
 
@@ -997,7 +997,7 @@ export class FinanceController {
       // 404 for a record that does not exist in this campus (RLS scopes the
       // lookup), then an explicit who-may-read check before any data is built.
       const exists = await tx.student.findFirst({
-        where: { id: studentId },
+        where: { id: studentId, campusId },
         select: { id: true },
       });
       if (!exists) throw new NotFoundException('Student not found');
