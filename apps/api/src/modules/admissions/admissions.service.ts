@@ -647,6 +647,15 @@ export class AdmissionsService {
     caller: AuthUser,
   ) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize document verdicts with decisions/reopens on the parent
+      // application. This prevents a late review mutation from landing after
+      // an ACCEPT/REJECT transaction has already committed its decision.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Application"
+        WHERE "id" = ${applicationId} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Application not found');
+
       const application = await tx.application.findFirst({
         where: { id: applicationId, campusId },
         select: { id: true, windowId: true },
