@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import {
   Badge,
@@ -92,26 +92,34 @@ export function AdminAttendance() {
   const [error, setError] = useState<string | null>(null);
 
   const [openBoard, setOpenBoard] = useState<SessionRow | null>(null);
+  const requestRef = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++requestRef.current;
     setLoading(true);
     setError(null);
+    // Never leave a previous date/tab's records visible as if they belonged to
+    // the newly selected scope while its request is still in flight.
+    setSessions(null);
+    setStaffDay(null);
+    setLedger(null);
     try {
       if (view === 'sessions') {
-        setSessions(await api<SessionListPayload>(`/attendance/sessions?date=${date}`));
+        const payload = await api<SessionListPayload>(`/attendance/sessions?date=${date}`);
+        if (requestId === requestRef.current) setSessions(payload);
       } else if (view === 'staff') {
-        setStaffDay(await api<StaffDayPayload>(`/attendance/staff?date=${date}`));
+        const payload = await api<StaffDayPayload>(`/attendance/staff?date=${date}`);
+        if (requestId === requestRef.current) setStaffDay(payload);
       } else {
-        setLedger(
-          await api<ScanLogPayload>(
-            `/attendance/scan-log?from=${ledgerFrom}&to=${ledgerTo}&limit=200`,
-          ),
+        const payload = await api<ScanLogPayload>(
+          `/attendance/scan-log?from=${ledgerFrom}&to=${ledgerTo}&limit=200`,
         );
+        if (requestId === requestRef.current) setLedger(payload);
       }
     } catch (e) {
-      setError((e as Error).message);
+      if (requestId === requestRef.current) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
   }, [view, date, ledgerFrom, ledgerTo]);
 
