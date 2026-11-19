@@ -368,7 +368,6 @@ export function Gradebook() {
   async function save() {
     if (!sheet || !loadId || mutationInFlightRef.current) return;
     const targetLoadId = loadId;
-    mutationInFlightRef.current = true;
     const invalid = dirty.find(
       (patch) =>
         (patch.rawScore !== null && !Number.isFinite(patch.rawScore)) ||
@@ -382,6 +381,7 @@ export function Gradebook() {
       setNote('Nothing has changed since the last save.');
       return;
     }
+    mutationInFlightRef.current = true;
     setBusy('save');
     setError(null);
     setNote(null);
@@ -433,7 +433,7 @@ export function Gradebook() {
         setConfirming(null);
       }
     } catch (e) {
-      setError((e as Error).message);
+      if (selectedLoadIdRef.current === targetLoadId) setError((e as Error).message);
     } finally {
       mutationInFlightRef.current = false;
       setBusy(null);
@@ -470,7 +470,7 @@ export function Gradebook() {
         );
       }
     } catch (e) {
-      setUnlockError((e as Error).message);
+      if (selectedLoadIdRef.current === targetLoadId) setUnlockError((e as Error).message);
     } finally {
       mutationInFlightRef.current = false;
       setBusy(null);
