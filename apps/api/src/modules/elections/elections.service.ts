@@ -959,6 +959,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       await this.requireElection(tx, electionId);
       // Only a campus-level manager may appoint officers — an officer must not
       // be able to grow the commission that supervises them.
@@ -991,6 +992,7 @@ export class ElectionsService {
   async removeOfficer(caller: AuthUser, campusId: string, electionId: string, officerId: string) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       await this.requireElection(tx, electionId);
       if (!this.isManager(caller)) {
         throw new ForbiddenException('Only a campus administrator may remove election officers');
@@ -1217,6 +1219,7 @@ export class ElectionsService {
   async publish(caller: AuthUser, campusId: string, electionId: string) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       if (election.status !== ElectionStatus.CLOSED && election.status !== ElectionStatus.OPEN) {
@@ -1239,6 +1242,7 @@ export class ElectionsService {
   async cancel(caller: AuthUser, campusId: string, electionId: string) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       if (election.status === ElectionStatus.CANCELLED) {
