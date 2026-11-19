@@ -301,32 +301,6 @@ export function Tasks() {
     }
   }
 
-  /* --------------------------------- render --------------------------------- */
-
-  if (loading) {
-    return (
-      <>
-        <PageHeader title="Tasks" sub="Loading your classes…" />
-        <Skeleton className="h-96 rounded-2xl" />
-      </>
-    );
-  }
-
-  if (loads.length === 0) {
-    return (
-      <>
-        <PageHeader title="Tasks" />
-        <Card>
-          <EmptyState
-            icon="clipboardCheck"
-            title="No class to set work for"
-            body="Tasks hang off the subjects the registrar loads to you. Once a class is assigned, you can create assignments, activities, projects and quizzes here."
-          />
-        </Card>
-      </>
-    );
-  }
-
   const tasks = payload?.tasks ?? [];
   const counts = payload?.counts;
   const filteredTasks = useMemo(() => {
@@ -358,6 +332,32 @@ export function Tasks() {
   useEffect(() => {
     if (taskPage > taskPageCount) setTaskPage(taskPageCount);
   }, [taskPage, taskPageCount]);
+
+  /* --------------------------------- render --------------------------------- */
+
+  if (loading) {
+    return (
+      <>
+        <PageHeader title="Tasks" sub="Loading your classes…" />
+        <Skeleton className="h-96 rounded-2xl" />
+      </>
+    );
+  }
+
+  if (loads.length === 0) {
+    return (
+      <>
+        <PageHeader title="Tasks" />
+        <Card>
+          <EmptyState
+            icon="clipboardCheck"
+            title="No class to set work for"
+            body="Tasks hang off the subjects the registrar loads to you. Once a class is assigned, you can create assignments, activities, projects and quizzes here."
+          />
+        </Card>
+      </>
+    );
+  }
 
   return (
     <>
