@@ -175,6 +175,11 @@ async function main() {
     mariaProfile.student?.id === mariaId &&
     mariaProfile.student?.firstName === 'Maria');
 
+  check('a student cannot use the parent child-list endpoint',
+    (await call(maria.token, '/portal/children')).status === 403);
+  check('a student cannot open a parent child-detail route',
+    (await call(maria.token, `/portal/children/${encodeURIComponent(mariaId)}`)).status === 403);
+
   /* ------------------------------- Excuse filing ----------------------------- */
 
   const newExcuse = requireStatus(
