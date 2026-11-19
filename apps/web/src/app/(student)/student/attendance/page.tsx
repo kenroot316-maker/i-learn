@@ -31,9 +31,9 @@ export default function StudentAttendancePage() {
           <Skeleton className="h-28 rounded-2xl" />
           <Skeleton className="h-64 rounded-2xl" />
         </div>
-      ) : (
-        <AttendancePanel payload={attendance.data ?? { summary: { PRESENT: 0, LATE: 0, ABSENT: 0, EXCUSED: 0, total: 0, rate: null, month: '' }, recent: [] }} />
-      )}
+      ) : attendance.error ? null : attendance.data ? (
+        <AttendancePanel payload={attendance.data} />
+      ) : null}
     </div>
   );
 }
