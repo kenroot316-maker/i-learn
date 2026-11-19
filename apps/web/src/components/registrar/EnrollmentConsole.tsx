@@ -150,10 +150,9 @@ export function EnrollmentConsole() {
   );
 
   useEffect(() => {
-    if (!sectionId) {
-      setRoster([]);
-      return;
-    }
+    setRoster([]);
+    setError(null);
+    if (!sectionId) return;
     let cancelled = false;
     (async () => {
       try {
@@ -171,6 +170,9 @@ export function EnrollmentConsole() {
   useEffect(() => {
     if (!yearId || tab !== 'add') return;
     let cancelled = false;
+    setCandidates([]);
+    setPicked([]);
+    setError(null);
     (async () => {
       try {
         const params = new URLSearchParams({ academicYearId: yearId });
