@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/components/icons';
 import {
@@ -79,6 +79,7 @@ export function AttendanceLive() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const listRequestRef = useRef(0);
 
   const [loads, setLoads] = useState<LoadsPayload | null>(null);
   const [opening, setOpening] = useState(false);
@@ -93,10 +94,12 @@ export function AttendanceLive() {
   /* ------------------------------ session list ------------------------------ */
 
   const loadList = useCallback(async () => {
+    const requestId = ++listRequestRef.current;
     setListLoading(true);
     setError(null);
     try {
       const payload = await api<SessionListPayload>(`/attendance/sessions?date=${date}`);
+      if (requestId !== listRequestRef.current) return;
       setList(payload);
       setError(null);
       // Keep the selection if it is still there; otherwise fall on the first
@@ -106,9 +109,9 @@ export function AttendanceLive() {
         return payload.sessions.find((s) => s.status === 'OPEN')?.id ?? payload.sessions[0]?.id ?? null;
       });
     } catch (e) {
-      setError((e as Error).message);
+      if (requestId === listRequestRef.current) setError((e as Error).message);
     } finally {
-      setListLoading(false);
+      if (requestId === listRequestRef.current) setListLoading(false);
     }
   }, [date]);
 
