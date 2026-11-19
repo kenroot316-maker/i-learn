@@ -378,6 +378,13 @@ export class AdmissionsPublicService {
       const window = await this.openWindow(tx, campusId);
       if (!window) this.notFound();
 
+      const located = await this.draftBy(reference, draftToken, campusId, tx);
+      if (!located) this.notFound();
+      // Serialize draft edits with submission and registrar decisions.
+      const [locked] = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+        SELECT "id", "status" FROM "Application" WHERE "id" = ${located.id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) this.notFound();
+      if (locked.status !== 'DRAFT') throw new ConflictException('This application has already been submitted.');
       const application = await this.draftBy(reference, draftToken, campusId, tx);
       if (!application) this.notFound();
 
@@ -763,6 +770,17 @@ export class AdmissionsPublicService {
     file: UploadedDocument | undefined,
     ip: string | null,
   ) {
+    // An upload must finish before submit or fail after it; never attach a
+    // late document to an already-submitted application.
+    const [locked] = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+      SELECT "id", "status" FROM "Application" WHERE "id" = ${applicationId} AND "campusId" = ${campusId} FOR UPDATE`;
+    if (!locked) this.notFound();
+    if (locked.status !== 'DRAFT') throw new ConflictException('This application has already been submitted.');
+    // Family deferrals are draft-only and must serialize with submission.
+    const [locked] = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+      SELECT "id", "status" FROM "Application" WHERE "id" = ${applicationId} AND "campusId" = ${campusId} FOR UPDATE`;
+    if (!locked) this.notFound();
+    if (locked.status !== 'DRAFT') throw new ConflictException('This application has already been submitted.');
     const application = await tx.application.findFirst({
       where: { id: applicationId, campusId },
       select: { id: true, windowId: true },
