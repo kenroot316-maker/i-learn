@@ -21,7 +21,10 @@ function ChildStatementSection({ childId, childName }: { childId: string; childN
     <section>
       <h2 className="mb-3 text-[17px] font-semibold tracking-tight text-ink">{childName}</h2>
       {statement.error ? (
-        <ErrorNote>{statement.error}</ErrorNote>
+        <div className="space-y-3">
+          <ErrorNote>{statement.error}</ErrorNote>
+          <RetryButton onClick={statement.reload} loading={statement.loading} />
+        </div>
       ) : statement.loading ? (
         <Skeleton className="h-56 rounded-2xl" />
       ) : statement.data ? (
