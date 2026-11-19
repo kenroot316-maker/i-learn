@@ -134,7 +134,7 @@ export default function FaithSacramentsPage() {
 
       {sacraments.loading ? (
         <Skeleton className="h-64 rounded-2xl" />
-      ) : rows.length ? (
+      ) : sacraments.error ? null : rows.length ? (
         <TableWrap>
           <Table>
             <THead>
