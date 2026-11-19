@@ -259,3 +259,20 @@ A feature is not complete until all applicable checks pass:
 - Do not run schema push, seed, broad data updates, or production mutations as part of feature work without a reviewed migration and explicit approval.
 - Do not promise automatic recovery, backup guarantees, external integrations, or regulatory compliance without evidence.
 - Existing Vercel Hobby deployment quota may delay preview builds. Keep changes in GitHub/CI until exact-head preview deployment is available; do not upgrade or incur charges without approval.
+
+## Concurrency controls added during the 2026-11-19 hardening pass
+
+These locks are transaction-scoped and intentionally local to the resource whose lifecycle they protect. Keep lock acquisition before the state read that authorizes a mutation, then re-read state after the lock. When adding a new mutation, preserve the relevant lock order and add a concurrent-request test.
+
+| Domain | Lock scope / order | Protected behavior |
+| --- | --- | --- |
+| Elections | Parent Election row `FOR UPDATE` before child/configuration or lifecycle reads and writes | Configuration edits, roll sealing/open, close, result publication, cancellation, and officer appointment/removal serialize on one election lifecycle. |
+| Elections reactions | PostgreSQL transaction advisory lock keyed by election + user + emoji | Concurrent toggles of the same reaction serialize; a pair of rapid clicks cannot both observe an absent row and collide on the unique constraint. |
+| Tasks | Parent Task row before question/option/configuration/lifecycle reads; Task before TaskSubmission when grading | Publish/archive/configuration and question edits serialize; grading sees a stable question set; attempt start and bulk actions cannot race lifecycle changes. |
+| Task attempts | Active TaskSubmission row lock for autosave/submit; task/learner advisory lock for attempt allocation | Completed attempts stay immutable and simultaneous starts do not allocate duplicate attempt numbers. |
+| Attendance | Advisory lock keyed by campus + section + homeroom/subject scope + day before daily-save/session-open reads | Nullable homeroom load IDs cannot produce duplicate daily rows or concurrent duplicate sessions. |
+| Attendance sessions | AttendanceSession row `FOR UPDATE` before close/scan status checks | Scans cannot be accepted after a serialized close; concurrent closes do not duplicate close transitions. |
+| Admissions | Application row `FOR UPDATE` before draft edits/uploads/deferrals/submission/document verdicts; then AdmissionWindow row before shared capacity check | Draft mutations cannot land after submission; document review serializes with final decisions; distinct applicants cannot oversubscribe a shared submission cap. |
+| Finance | Payment row `FOR UPDATE`, then student-ledger lock before balance-sensitive transitions | Confirm/refund/void serialize on the receipt and ledger, protecting allocation and outstanding-balance calculations across multiple receipts. |
+
+Do not reverse these orders in future code. In particular, finance mutations must not acquire the student ledger and then wait for a payment row, and admission submissions must not lock the shared window before their application row. These changes have been committed on the upgrade branch, but exact-head CI, preview build, and seeded integration verification remain release gates; the table records implementation intent, not a claim that the latest head has passed those gates.
