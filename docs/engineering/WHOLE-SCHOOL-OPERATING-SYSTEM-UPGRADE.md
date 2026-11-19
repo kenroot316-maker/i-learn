@@ -323,3 +323,14 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 
 
 - Family portal role-boundary matrix follow-up: Maria's student account is now checked against both parent-only child routes and must receive 403 for the child list and child detail endpoints. The same disposable family matrix now covers cross-family child-detail denial, foreign-assessment payment denial, and a concurrent portal-payment confirmation race. Commits: `1d682d0`, `914afce`, `9c25fd7`, `27a2a50`. All added integration assertions remain pending exact-head CI execution.
+
+## Finance and academic campus-boundary audit — 2026-11-19
+
+Follow-up source review added explicit campus predicates to finance paths that previously relied on the surrounding tenant transaction alone:
+
+- Fee-item edits, assessment references during payment recording, voided receipt reissue references, and payment lifecycle re-reads now include the authenticated campus.
+- Finance overview totals, assessment/payment lists, collections and aging reports, academic-year code joins, finance section pickers, and bulk-assessment candidate resolution now carry explicit campus constraints.
+- Bulk enrollment resolution additionally constrains the related section to the authenticated campus for both section and grade-level scopes.
+- Academic term creation, section/class-load lookups, and faculty assignment references now verify campus ownership in their lookup predicates.
+
+These are source-level hardening changes. They have not yet been compiled or exercised by exact-head CI. Continue to require disposable multi-campus fixtures for cross-tenant negative tests; do not treat tenant predicates alone as a substitute for end-to-end authorization tests.
