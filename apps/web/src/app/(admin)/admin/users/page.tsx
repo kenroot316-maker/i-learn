@@ -247,7 +247,7 @@ export default function UsersPage() {
               <TR>
                 <TH>Account</TH>
                 <TH>Role</TH>
-                <TH>Campus</TH>
+                <TH>Campus / Organization</TH>
                 <TH>Status</TH>
                 <TH>Created</TH>
                 {showActions && (
@@ -311,8 +311,10 @@ export default function UsersPage() {
                       <Badge tone={roleTone(row.role)}>{shortRole(row.role)}</Badge>
                     </TD>
                     <TD className="text-ink-2">
-                      {isNetworkRole(row.role) && !row.campusName ? (
-                        <span className="text-ink-3">Network</span>
+                      {isNetworkRole(row.role) ? (
+                        <span className="text-ink-2">
+                          {row.organizationName ?? 'Network organization not assigned'}
+                        </span>
                       ) : (
                         row.campusName ?? '—'
                       )}
