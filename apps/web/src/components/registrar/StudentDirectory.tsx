@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
 import {
@@ -44,6 +44,9 @@ export function StudentDirectory() {
   const [query, setQuery] = useState('');
   const [level, setLevel] = useState('');
   const [status, setStatus] = useState('');
+  const [sort, setSort] = useState<'name' | 'grade' | 'status'>('name');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const debounced = useDebounced(query);
 
   useEffect(() => {
@@ -74,6 +77,32 @@ export function StudentDirectory() {
   }, [debounced, level, status]);
 
   const filtered = Boolean(debounced.trim() || level || status);
+  const sortedRows = useMemo(() => {
+    return [...rows].sort((a, b) => {
+      if (sort === 'grade') {
+        const grade = (a.gradeLevel ?? '').localeCompare(b.gradeLevel ?? '', undefined, { numeric: true });
+        return grade || a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName);
+      }
+      if (sort === 'status') {
+        const state = (a.enrollmentStatus ?? '').localeCompare(b.enrollmentStatus ?? '');
+        return state || a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName);
+      }
+      return a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName);
+    });
+  }, [rows, sort]);
+  const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
+  const visibleRows = useMemo(
+    () => sortedRows.slice((page - 1) * pageSize, page * pageSize),
+    [sortedRows, page, pageSize],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [debounced, level, status, sort, pageSize]);
+
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
 
   return (
     <>
@@ -113,6 +142,13 @@ export function StudentDirectory() {
                 {enrollmentLabel(value)}
               </option>
             ))}
+          </Select>
+        </div>
+        <div className="w-[170px]">
+          <Select aria-label="Sort learners" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
+            <option value="name">Sort: Name</option>
+            <option value="grade">Sort: Grade</option>
+            <option value="status">Sort: Status</option>
           </Select>
         </div>
         {filtered && (
@@ -187,7 +223,7 @@ export function StudentDirectory() {
               </TR>
             </THead>
             <TBody>
-              {rows.map((row) => (
+              {visibleRows.map((row) => (
                 <TR key={row.id} onClick={() => router.push(`/registrar/students/${row.id}`)}>
                   <TD>
                     <div className="flex items-center gap-3">
@@ -230,6 +266,26 @@ export function StudentDirectory() {
             </TBody>
           </Table>
         </TableWrap>
+      )}
+      {!loading && rows.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[12px] text-ink-3" aria-live="polite">
+            Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, sortedRows.length)} of {sortedRows.length} learners
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-28">
+              <Select aria-label="Learners per page" value={String(pageSize)} onChange={(event) => setPageSize(Number(event.target.value))}>
+                <option value="10">10 rows</option>
+                <option value="25">25 rows</option>
+                <option value="50">50 rows</option>
+                <option value="100">100 rows</option>
+              </Select>
+            </div>
+            <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</Button>
+            <span className="min-w-20 text-center text-[12px] tabular-nums text-ink-2">Page {page} of {pageCount}</span>
+            <Button variant="secondary" size="sm" disabled={page >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}>Next</Button>
+          </div>
+        </div>
       )}
     </>
   );
