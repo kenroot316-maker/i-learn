@@ -258,6 +258,19 @@ async function main() {
   check('new HR account does not inherit the creator Super Admin organization',
     !isolatedHrUsers.some((row) => row.email === 'hr@aass.local'));
 
+  const demotedNetworkAccount = expectStatus('SUPER_ADMIN can convert the test network account to a campus role',
+    await call(superadmin.token, `/users/${encodeURIComponent(isolatedHrId ?? '')}`, {
+      method: 'PATCH',
+      body: { role: 'FACULTY', campusId: campus.id },
+    }), [200]);
+  check('demoting a network account clears its old organization assignment',
+    demotedNetworkAccount.organizationId === null &&
+    demotedNetworkAccount.campusId === campus.id);
+  const hrUsersAfterDemotion = expectStatus('HR user directory remains available after a network account is demoted',
+    await call(hr.token, '/users'), [200]);
+  check('HR loses visibility of the demoted account when its new campus is in another organization',
+    !hrUsersAfterDemotion.some((row) => row.email === isolatedHrEmail));
+
   const foreignUserEmail = `ci-foreign-${unique}@aass.local`;
   expectStatus('SUPER_ADMIN can create a test staff account in the separate organization',
     await call(superadmin.token, '/users', {
