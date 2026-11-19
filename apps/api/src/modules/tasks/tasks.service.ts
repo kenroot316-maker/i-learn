@@ -1947,18 +1947,19 @@ export class TasksService {
       if (!submission) {
         throw new NotFoundException('Start the task before submitting it.');
       }
-      if (
-        submission.status === SubmissionStatus.SUBMITTED ||
-        submission.status === SubmissionStatus.LATE ||
-        submission.status === SubmissionStatus.GRADED ||
-        submission.status === SubmissionStatus.RETURNED
-      ) {
-        if (!task.allowResubmit) {
-          throw new ConflictException('You have already submitted this task.');
-        }
-      }
       if (submission.status === SubmissionStatus.EXCUSED) {
         throw new ConflictException('This task has been excused for you.');
+      }
+      // A completed attempt is immutable. When retries are enabled, the learner
+      // must explicitly start the next numbered attempt; submitting again to
+      // the latest completed row would overwrite its answers, score, and audit
+      // history while bypassing maxAttempts.
+      if (submission.status !== SubmissionStatus.IN_PROGRESS) {
+        throw new ConflictException(
+          task.allowResubmit
+            ? 'This attempt has already been handed in. Start your next attempt before submitting again.'
+            : 'You have already submitted this task.',
+        );
       }
 
       const override = await tx.taskStudentOverride.findUnique({
