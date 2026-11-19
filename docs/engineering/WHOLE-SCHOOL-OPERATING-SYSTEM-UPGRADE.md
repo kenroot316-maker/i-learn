@@ -1,0 +1,261 @@
+# I-LEARN Whole-School Operating System Upgrade
+
+Status: engineering blueprint and acceptance contract  
+Base: `fix/tenant-scope-campus-directory-2026-11-19` at `164049c05b8ee503b1cd3c5f4d51c2c7b460e333`  
+Scope: all 11 roles, all existing modules, end-to-end workflows, records, controls, and operational UX.
+
+## Product outcome
+
+Evolve I-LEARN from a collection of role portals into one coherent school operating system. Every record has an owner, campus, academic-year/term context where applicable, lifecycle, permissions, history, and an explicit next action. Every role sees the same underlying source of truth through a workspace appropriate to its responsibilities.
+
+This is an upgrade programme, not permission to fabricate school data or silently change live policy. Work against isolated fixtures and preview environments; production rollout requires reviewed migrations, approved policy values, exact-head preview checks, and an explicit release decision.
+
+## Non-negotiable engineering invariants
+
+1. **Tenant isolation:** every tenant-owned read and write is scoped by the authenticated actor and enforced by PostgreSQL RLS. Network-wide access is an explicit role capability, never inferred from a missing campus ID.
+2. **Least privilege:** UI visibility is not authorization. Every API mutation checks role, permission, tenant, record ownership, lifecycle state, and feature entitlement.
+3. **Traceability:** every consequential mutation records actor, role, campus, entity, action, timestamp, correlation/request ID, reason where required, and before/after field diff with sensitive values redacted.
+4. **No destructive workflow shortcuts:** holds, denials, reversals, voids, corrections, and reopenings are explicit lifecycle transitions. Preserve the original record and append the correction event.
+5. **Academic integrity:** grades, attendance, enrollment, and assessment outcomes have submission, review, approval, publication, lock, and correction states. A privileged override requires a reason and is visible in the audit history.
+6. **Privacy by relationship:** students see their own records; guardians see only linked children and permitted fields; faculty see assigned classes; staff see only their job scope.
+7. **One academic engine:** JHS and SHS use quarter-based workflows and their approved component-grade rules; College uses semester/summer, units, and college grading. Never hard-code one level's assumptions into another.
+8. **No invented institutional policy:** academic-year dates, grading weights, deadlines, fees, voting rules, retention, and approval chains must be configured by authorized school officers and versioned.
+9. **Accessible, responsive UX:** keyboard-operable controls, clear focus, readable tables on phones, predictable loading/empty/error states, and no horizontal page overflow.
+10. **Evidence before claims:** a route returning HTTP 200 is not proof of a working workflow. Verify rendered UI, authenticated API behavior, persistence, authorization denials, audit events, and cross-tenant boundaries.
+
+## Shared interaction and data architecture
+
+### Every operational list
+
+Use a consistent data-table contract:
+- Search across explicitly documented fields; filters for campus (where authorized), academic year, term, level, section, status, date range, and owner as relevant.
+- Server-side pagination, stable sorting, total counts, saved views, and URL-backed filters.
+- Column chooser, density preference, sticky header, responsive card fallback, bulk selection with permission-aware actions, and CSV export with an export audit event.
+- Row click opens a real detail route. Row actions are contextual and never rely on hidden state.
+- Loading skeleton, useful empty state, recoverable error state, and explicit stale-data/refetch feedback.
+- Bulk actions preview the affected count and consequences, require confirmation for consequential changes, and report per-row success/failure.
+
+### Every record detail
+
+Provide a consistent detail layout:
+- Identity and lifecycle status.
+- Key facts and related records.
+- Current owner/assignee and next required action.
+- Activity timeline with actor, timestamp, reason, and linked evidence.
+- Attachments with safe preview/download rules.
+- Permission-aware actions and a complete history view.
+- Version/correction history for high-integrity records.
+
+### Workflow engine pattern
+
+Represent each important process as a state machine with:
+- Named states and allowed transitions.
+- Role/permission required for each transition.
+- Preconditions and blocking reasons.
+- Required evidence and reason fields.
+- Due dates, escalation, reminders, and SLA timestamps.
+- Append-only transition history and correlation ID.
+- Optional approval chain, delegation, and policy version.
+- Idempotency and concurrency protection for API mutations.
+
+Do not introduce a generic workflow engine that weakens domain-specific invariants. Start with shared transition/audit primitives and domain-owned state machines.
+
+## Role workspace upgrade matrix
+
+### SuperAdmin — network governance and operations
+- Network overview: campus health, enrollment/retention indicators, pending approvals, overdue queues, module availability, integration status, and audit alerts.
+- Campus directory and drill-down: academic configuration, level offerings, enabled modules, policy versions, authorized staff, aggregate operational indicators, and configuration history.
+- Global control plane: permission templates, role grants, campus policy inheritance/overrides, module/feature switches, workflow holds, maintenance notices, and emergency access controls.
+- Workflow command center: search all permitted process instances; inspect state, owner, blocker, SLA, evidence, and full history; approve, reject, return, pause, resume, or escalate only where policy permits.
+- Data governance: controlled exports, import jobs, retention schedules, correction requests, data-quality exceptions, and export/access logs.
+- Security operations: user/session inventory, forced sign-out, account suspension/reactivation, access review, privileged-action review, and anomaly queues.
+- Audit explorer: filter by campus, actor, role, module, entity, action, date, outcome, and correlation ID; export immutable audit evidence.
+- Guardrails: no direct editing of grades, payments, ballots, or attendance through a global bypass. Corrections route through the owning module's audited workflow.
+
+### Campus Admin
+- Campus dashboard, calendar, policy/configuration, staffing and role assignment within delegation limits.
+- Monitor enrollment, attendance, academic completion, finance collection, service queues, and exceptions.
+- Approve delegated requests and manage campus-owned announcements, resources, and facilities as modules permit.
+- Campus-wide records and reports remain tenant-scoped.
+
+### Registrar
+- Student master records, admissions pipeline, document checklist, identity/duplicate checks, enrollment and re-enrollment, section placement, transfer/withdrawal/graduation, and official record requests.
+- Bulk import with mapping preview, validation report, duplicate resolution, dry-run, commit, and rollback/correction workflow.
+- Student 360 view with enrollment history, academic standing, approved grades, attendance summary, requirements, and official document history.
+- Queue management: incomplete applications, deficiencies, pending approvals, expiring windows, and records requiring verification.
+
+### Principal (JHS/SHS)
+- Basic Education academic calendar and quarter readiness.
+- Section/class coverage, teacher assignment oversight, attendance exceptions, grade submission and approval queues, at-risk learner follow-up, and compliance report readiness.
+- Policy-controlled intervention plans and documented parent conferences.
+- No access to College-only records unless separately authorized.
+
+### Dean (College)
+- Program and curriculum oversight, course offerings, faculty load, advising queues, prerequisites, enrollment capacity, section schedules, semester/summer readiness, grade approvals, and program-level analytics.
+- Track curriculum versions, substitutions, overload/underload exceptions, and graduation evaluation.
+
+### Faculty
+- My teaching load, class/section roster, subject resources, weekly schedule, attendance sessions, assessments, tasks, gradebook, feedback, and communication.
+- Class records: roster changes, attendance ledger, assessment plan, grade components, computed totals, missing/excused work, and submission status.
+- Assignment workflow: draft → scheduled/published → submissions → grading/moderation → returned/finalized; rubrics, question banks, randomized quizzes, accommodations, late policies, attachments, resubmission rules, and per-student overrides.
+- Gradebook: configurable category/component weights governed by approved campus policy, validation for missing marks, class statistics, draft submission, correction request, approval, publication, and lock.
+- Faculty workload and HR profile: assigned loads, schedules, attendance, leave/availability, professional documents, and review history as permitted.
+- Bulk grade/attendance entry must validate each row and return an error report; never silently skip invalid rows.
+
+### Student
+- Student home: today's schedule, tasks due, announcements, attendance status, grade progress, fee notices, and action reminders.
+- Academic workspace: timetable, enrolled courses/subjects, class materials, assessments, submissions, feedback, published grades, academic standing, and official record requests.
+- Task center: due-date calendar, draft/save, upload validation, submission receipt, resubmission status, late/extension request, feedback, rubric breakdown, and accessible quiz experience.
+- Personal records: profile update requests, enrollment history, attendance detail, report cards/transcripts when published, and privacy controls.
+- Student services: election eligibility/ballot, approved events, service/formation records when enabled, and support requests.
+
+### Parent/Guardian
+- Linked-child switcher with strict relationship checks and no cross-child leakage.
+- Child overview: attendance alerts, published grades, schedule, task status, teacher notices, enrollment requirements, and academic progress.
+- Finance: itemized assessments, statements, payment history/receipts, due dates, and payment-plan requests.
+- Communication: acknowledge notices, submit absence explanations/documents, conference requests, and track requests.
+- Guardians never see draft grades, private staff notes, another child's information, or election choices/ballots.
+
+### Accounting/Cashier
+- Fee schedules, assessments, student ledgers, receivables aging, cashier sessions, payment capture, official receipt issuance, reconciliation, refunds/voids, discounts/scholarships, payment plans, and collection reports.
+- Every money movement has a unique reference, idempotency protection, amount/balance validation, maker-checker separation where configured, and immutable reversal trail.
+- Reconciliation queues distinguish unmatched, duplicate, pending, confirmed, refunded, and voided entries.
+
+### HR Officer
+- Staff directory, contracts/appointments, credentials and expiry reminders, position history, faculty workload oversight, leave/absence records, onboarding/offboarding, account provisioning requests, and HR reports.
+- Restrict sensitive HR fields by explicit permission; network visibility does not imply unrestricted personal-data access.
+
+### Faith Formation Coordinator
+- Feature-gated workspace for sacramental records, retreats/recollections, service-hour logs, participation, consent, review queues, and reports.
+- Record consent and access purpose; keep sensitive formation details out of general student/parent views unless explicitly approved by policy.
+
+## Priority domain upgrades
+
+### Academic management and records
+- Canonical academic-year/term/level/grade/strand/program/subject/curriculum/section/room/teacher-load structures with effective dates and version history.
+- Scheduling workspace with conflict detection for teacher, room, cohort, and section; draft timetable, review, publish, and change log.
+- Enrollment checks for prerequisites, capacity, duplicate active enrollment, term eligibility, and financial/administrative holds where policy requires.
+- Academic record ledger: source assessment marks, computed component totals, final result, approval state, publication state, correction reason, and grade version.
+- JHS/SHS quarter report cards and College semester/summer transcript/GWA paths remain level-specific.
+- Academic standing, deficiency tracking, completion checks, transfer/withdrawal and graduation audit.
+- Official reports are generated from verified source records with template version, generation timestamp, and sign-off status.
+
+### Faculty, tasks, assessments, and gradebook
+- Task templates, recurring schedules, class-wide announcements, differentiated instructions, rubrics, question banks, quiz pools, time limits, attempt rules, accommodation settings, plagiarism/originality review hooks, and safe file handling.
+- Submission inbox with filters (missing, submitted, late, needs grading, returned), bulk feedback, rubric grading, moderation, regrade requests, and full version history.
+- Student-facing calendar and clear status language; notification preferences and reminders.
+- Gradebook supports draft calculations, policy validation, locked periods, approval workflow, controlled correction, and audit.
+- Avoid exposing answer keys, correctness flags, internal rubrics, or other learners' work before the configured release point.
+
+### Elections and voting
+- Election setup wizard: scope, positions, eligibility source, nomination window, candidate review, campaign period, voting window, ballot design, quorum/threshold rules, and publication plan.
+- Candidate portal: profile, platform, photo, supporting documents, eligibility verification, withdrawal, and approval/rejection history.
+- Voter roll snapshot: eligibility criteria and snapshot timestamp; controlled challenge/appeal process; freeze before opening.
+- Ballot integrity: one eligible voter/one accepted ballot per position or configured rule, server-side validation, idempotent cast, concurrency safety, anonymous ballot secrecy, and separation of voter identity from ballot choices.
+- Election officers: scoped assignments, conflict-of-interest declaration, access separation, and audited actions.
+- Lifecycle: draft → nomination → candidate review → ready for seal → sealed → open → closed → tally verified → results approved → published → archived. Exceptional cancel/reopen requires dual authorization and a reason.
+- Results: turnout, valid/blank/invalid counts, quorum status, position tallies, tie resolution per configured rule, recount workflow, signed result report, and publication controls.
+- Integrity console: eligibility snapshot hash, ballot receipt verification, chain/ledger verification, anomaly flags, and audit export. Never expose a voter's choices to administrators.
+- Student UX: accessible ballot, candidate comparison, clear confirmation, non-revealing receipt, duplicate-vote protection, and post-publication results.
+- Parent/staff voting access is explicitly determined by election scope; do not assume all portal roles are eligible.
+
+### Student, family, and service records
+- Student 360 profile with identity, guardian links, enrollment, class placement, academic record, attendance, documents, billing summary, interventions, and activity timeline under field-level permissions.
+- Guardian relationship verification and change history.
+- Service request tracking with category, priority, assignee, due date, attachments, status, and resolution.
+- Data correction requests preserve original values and approval trail.
+
+### Finance and campus operations
+- Student account ledger, fee schedules by level/program/term, scholarships/discounts with approval, receivables, payment allocation, receipts, reversals, reconciliation, and aging.
+- No overpayment, refund, void, or write-off without explicit policy and reason; respect existing balance checks and mock-payment gate.
+- Reports reconcile totals back to source ledgers; exported reports include filters and generation metadata.
+
+## SuperAdmin policy and workflow controls
+
+Implement a **Policy & Workflow Control Center** in layers:
+
+1. **Role and permission catalogue:** module/action/resource/scope permissions; inherited role templates; campus-specific overrides; effective-permission preview for a selected user.
+2. **Feature/module registry:** enabled/disabled/maintenance state per campus, dependency checks, change reason, scheduled activation, and server-side enforcement. Disabling a feature must not destroy its data.
+3. **Workflow policy registry:** per-process approval steps, eligible approvers, delegation, required evidence, deadlines, escalation, and exception rules. Policy changes are versioned and apply prospectively unless explicitly migrated.
+4. **Operational holds:** place a hold on a process instance or a defined transition (e.g. grade publication, enrollment confirmation, election opening) with scope, reason, owner, start, expiry/review date, and release authority. Show the block to the affected user with next steps.
+5. **Emergency controls:** suspend a compromised account/session, freeze a specific workflow, or disable an integration. Require reason, narrow scope, expiry, notification, and post-incident review.
+6. **Approval inbox:** approvals, rejections, returns for correction, escalations, overdue items, and delegated tasks; no self-approval for configured maker-checker actions.
+7. **Audit and trace:** append-only audit events, entity history, actor timeline, process correlation, before/after diffs, export/access logs, and privileged-action review.
+8. **Data operations:** imports, exports, correction requests, data-quality checks, retention and legal-hold queues. Bulk actions are previewed and have per-record outcomes.
+
+Controls must be deny-by-default, scoped, time-bound where possible, and tested for bypass through direct API calls. SuperAdmin cannot bypass RLS, erase audit history, reveal secret ballots, or access restricted personal data without a separately approved purpose-bound permission.
+
+## Delivery sequence and release gates
+
+### Track 0 — inventory and contract
+- Inventory all routes, API controllers, DTOs, Prisma models, role guards, feature gates, audit coverage, and existing tests.
+- Map every nav item to an implemented route and every route to its API dependencies and role permissions.
+- Identify orphaned controls, dead buttons, duplicated data sources, missing table capabilities, and lifecycle gaps.
+- Produce role × module × action × scope permission matrix and workflow state diagrams.
+- No schema or production data changes in this track.
+
+### Track 1 — shared operating foundations
+- Shared table/query/filter/export patterns, detail timeline, activity feed, notification inbox, bulk-action framework, form validation, error handling, empty/loading states.
+- Shared audit metadata and transition helpers with tests.
+- Add route/permission coverage assertions and UI interaction tests.
+- Preserve existing Lucerne design-system tokens and primitives.
+
+### Track 2 — academic and faculty core
+- Academic setup and curriculum records; class/subject/section and teaching-load management.
+- Faculty workspace and roster; attendance; tasks and assessments; gradebook submission/approval/publication.
+- Validate both Basic Ed quarter and College semester/summer paths.
+
+### Track 3 — student and parent experience
+- Student home, timetable, tasks, submission history, published grades, attendance, services, and fees.
+- Parent child overview, attendance explanations, teacher communication, documents, statements, and receipts.
+- Test relationship boundaries and unpublished-data privacy.
+
+### Track 4 — elections and campus life
+- Election wizard, nominations, eligibility snapshot/freeze, ballot UX, anonymous cast, officer console, tally/recount, result approval/publication, and integrity evidence.
+- Verify duplicate/concurrent casts, privacy separation, lifecycle gates, and audit history.
+
+### Track 5 — SuperAdmin governance
+- Network dashboard, campus drill-down, permission explorer, feature/policy registry, workflow holds, approval inbox, audit explorer, data operations, and security controls.
+- Validate every control against direct API access and tenant boundaries.
+
+### Track 6 — other role completion and reporting
+- Campus Admin, Registrar, Principal, Dean, Accounting, HR, FFC, communications, compliance reports, and operational analytics.
+- Complete role-based workflow and exception matrices.
+
+### Track 7 — rollout hardening
+- Accessibility and keyboard checks; desktop/tablet/phone layout; performance and pagination; API rate limits; idempotency; concurrency; audit completeness; data retention; backup/restore evidence.
+- Exact-head CI and preview tests; production smoke tests using approved non-destructive test records only.
+- Release notes, rollback plan, migration verification, and owner sign-off.
+
+## Definition of done for every feature
+
+A feature is not complete until all applicable checks pass:
+
+- Role permission: allowed actor succeeds; unauthorized role is denied.
+- Scope: own campus/section/child succeeds; cross-campus/section/child is denied.
+- Lifecycle: invalid transition is rejected; valid transition records state and history.
+- Persistence: refresh/relogin returns the saved state; concurrent writes do not duplicate or overwrite silently.
+- Audit: actor, action, reason, scope, entity, timestamp, correlation ID, and redacted diff are present.
+- UX: loading, empty, validation, success, failure, and recovery states are usable on desktop and phone.
+- Data integrity: constraints, duplicate detection, idempotency, and correction/reversal behavior are tested.
+- Privacy: no draft grades, secret ballots, other students' records, restricted HR/formation fields, or internal answer keys leak.
+- Reporting: totals reconcile to source data; filters and export metadata are accurate.
+- Operations: logs/metrics expose failures without leaking credentials or sensitive data.
+
+## Immediate implementation order
+
+1. Finish and validate the open tenant-directory PR before depending on it in a release.
+2. Generate the actual route/API/role inventory from the current source and compare it with this contract.
+3. Start with shared tables, record timelines, permission/audit assertions, and workflow transitions; these improve every module without inventing policy.
+4. Upgrade academics + faculty tasks/gradebook as the first end-to-end domain vertical.
+5. Upgrade elections with the complete nomination-to-publication lifecycle and ballot privacy.
+6. Add student/parent surfaces and then SuperAdmin governance controls against the same audited workflow primitives.
+7. Ship each vertical behind preview verification and explicit release gates; never merge or deploy a broad untested rewrite.
+
+## Known constraints and cautions
+
+- Existing docs and code include historical milestone counts; regenerate inventory from current source rather than treating dated counts as current truth.
+- Existing CI fixtures are synthetic and isolated; they do not prove production school records or live payment provider behavior.
+- Do not run schema push, seed, broad data updates, or production mutations as part of feature work without a reviewed migration and explicit approval.
+- Do not promise automatic recovery, backup guarantees, external integrations, or regulatory compliance without evidence.
+- Existing Vercel Hobby deployment quota may delay preview builds. Keep changes in GitHub/CI until exact-head preview deployment is available; do not upgrade or incur charges without approval.
