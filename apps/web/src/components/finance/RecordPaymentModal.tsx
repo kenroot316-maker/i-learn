@@ -89,7 +89,7 @@ export function RecordPaymentModal({
   }, [open, studentsReloadKey]);
 
   useEffect(() => {
-    if (!studentId) {
+    if (!open || !studentId) {
       setAssessments([]);
       setAssessmentId('');
       return;
@@ -115,7 +115,7 @@ export function RecordPaymentModal({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studentId, assessmentsReloadKey]);
+  }, [open, studentId, assessmentsReloadKey]);
 
   const selectedStudent = students.find((s) => s.id === studentId) ?? null;
 
