@@ -355,21 +355,22 @@ export class FinanceController {
     return withTenant(this.prisma, campusId, async (tx) => {
       const [dayRows, monthRows, assessments, pending] = await Promise.all([
         tx.payment.findMany({
-          where: { status: PaymentStatus.CONFIRMED, paidAt: { gte: dayStart, lt: dayEnd } },
+          where: { campusId, status: PaymentStatus.CONFIRMED, paidAt: { gte: dayStart, lt: dayEnd } },
           select: { amount: true },
         }),
         tx.payment.findMany({
           where: {
+            campusId,
             status: PaymentStatus.CONFIRMED,
             paidAt: { gte: monthStart, lt: monthEnd },
           },
           select: { amount: true, method: true },
         }),
-        tx.assessment.findMany({ select: { total: true } }),
-        tx.payment.count({ where: { status: PaymentStatus.PENDING } }),
+        tx.assessment.findMany({ where: { campusId }, select: { total: true } }),
+        tx.payment.count({ where: { campusId, status: PaymentStatus.PENDING } }),
       ]);
       const confirmedAll = await tx.payment.aggregate({
-        where: { status: PaymentStatus.CONFIRMED },
+        where: { campusId, status: PaymentStatus.CONFIRMED },
         _sum: { amount: true },
       });
       const sum = (rows: Array<{ amount: number }>) =>
@@ -477,7 +478,7 @@ export class FinanceController {
     @Query('ayId') ayId?: string,
   ) {
     const campusId = requireTenantCampusId();
-    const where: Prisma.AssessmentWhereInput = {};
+    const where: Prisma.AssessmentWhereInput = { campusId };
     if (studentId) where.studentId = studentId;
     if (ayId) where.academicYearId = ayId;
     return withTenant(this.prisma, campusId, async (tx) => {
@@ -655,13 +656,13 @@ export class FinanceController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const sections = await tx.section.findMany({
-        where: query.academicYearId ? { academicYearId: query.academicYearId } : undefined,
+        where: { campusId, ...(query.academicYearId ? { academicYearId: query.academicYearId } : {}) },
         select: { id: true, name: true, gradeLevel: true, levelType: true },
         orderBy: [{ levelType: 'asc' }, { gradeLevel: 'asc' }, { name: 'asc' }],
       });
       const enrolled = await tx.enrollment.groupBy({
         by: ['sectionId'],
-        where: { status: EnrollmentStatus.ENROLLED },
+        where: { status: EnrollmentStatus.ENROLLED, section: { campusId } },
         _count: { _all: true },
       });
       const countBySection = new Map(enrolled.map((row) => [row.sectionId, row._count._all]));
@@ -675,7 +676,7 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   listPayments(@Query() query: ListPaymentsDto) {
     const campusId = requireTenantCampusId();
-    const where: Prisma.PaymentWhereInput = {};
+    const where: Prisma.PaymentWhereInput = { campusId };
     if (query.method) where.method = query.method;
     if (query.status) where.status = query.status;
     if (query.from || query.to) {
@@ -1019,6 +1020,7 @@ export class FinanceController {
     // "2026-0007 … 2026-0012" shows both endpoint receipts. OR numbers sort
     // lexicographically within a year because the numeric part is zero-padded.
     const where: Prisma.PaymentWhereInput = {
+      campusId,
       status: PaymentStatus.CONFIRMED,
       paidAt: { gte: dayStart, lt: dayEnd },
     };
@@ -1139,6 +1141,7 @@ export class FinanceController {
   private async agingPayload(campusId: string) {
     return withTenant(this.prisma, campusId, async (tx) => {
       const assessments = await tx.assessment.findMany({
+        where: { campusId },
         include: {
           student: { select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } } },
           payments: { select: { amount: true, status: true } },
