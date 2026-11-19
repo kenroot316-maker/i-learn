@@ -127,6 +127,44 @@ async function main() {
   check('Nenita cannot open Luz’s child by guessing the student id',
     (await call(parent2.token, `/portal/children/${encodeURIComponent(mariaId)}`)).status === 404);
 
+  // Payment privacy and settlement race: use only the disposable seeded CI
+  // assessment. A foreign parent must not even create a pending receipt, and
+  // two confirmations of one owned receipt must settle it exactly once.
+  const mariaAssessment = mariaDetail.finance?.assessments?.find((item) => item.balance > 0);
+  if (mariaAssessment?.id) {
+    const foreignPayment = await call(parent2.token, '/portal/me/payments', {
+      method: 'POST',
+      body: { assessmentId: mariaAssessment.id, amount: 0.01, method: 'GCASH' },
+    });
+    check('a different family cannot create a portal payment against Maria’s assessment',
+      foreignPayment.status === 404,
+      `status=${foreignPayment.status} ${message(foreignPayment)}`);
+
+    const pendingPortalPayment = requireStatus(
+      'Luz can create a small pending portal payment for her own child',
+      await call(parent.token, '/portal/me/payments', {
+        method: 'POST',
+        body: { assessmentId: mariaAssessment.id, amount: 0.01, method: 'GCASH' },
+      }),
+      [201],
+    );
+    check('portal payment is pending and belongs to Maria',
+      pendingPortalPayment.status === 'PENDING' &&
+      pendingPortalPayment.studentId === mariaId);
+
+    const confirmations = await Promise.all([
+      call(parent.token, `/portal/me/payments/${encodeURIComponent(pendingPortalPayment.id)}/confirm`, { method: 'POST' }),
+      call(parent.token, `/portal/me/payments/${encodeURIComponent(pendingPortalPayment.id)}/confirm`, { method: 'POST' }),
+    ]);
+    const successCount = confirmations.filter((response) => response.status === 201).length;
+    const rejectedCount = confirmations.filter((response) => [404, 409].includes(response.status)).length;
+    check('concurrent portal confirmation settles one receipt exactly once',
+      successCount === 1 && rejectedCount === 1,
+      JSON.stringify(confirmations.map((response) => ({ status: response.status, message: message(response) }))));
+  } else {
+    console.log('  SKIP  portal payment race — seeded Maria assessment has no outstanding balance');
+  }
+
   const mariaProfile = requireStatus(
     'Maria can load her own student portal profile',
     await call(maria.token, '/portal/me'),
