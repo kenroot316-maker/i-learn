@@ -145,6 +145,7 @@ interface UserRow {
   name: string;
   role: Role;
   campusId: string | null;
+  organizationId: string | null;
   campusName: string | null;
   active: boolean;
   createdAt: Date;
@@ -217,6 +218,7 @@ export class UsersController {
       name: row.name,
       role: row.role,
       campusId: row.campusId,
+      organizationId: row.organizationId,
       campusName: row.campus?.name ?? null,
       active: row.active,
       createdAt: row.createdAt,
@@ -371,8 +373,28 @@ export class UsersController {
       }
     }
 
+    if (dto.organizationId !== undefined && caller.role !== Role.SUPER_ADMIN) {
+      throw new ForbiddenException('Only a SUPER_ADMIN may assign a network account organization.');
+    }
+
+    let nextOrganizationId: string | null = target.organizationId;
+    if (networkRole) {
+      nextOrganizationId = dto.organizationId ?? target.organizationId;
+      if (!nextOrganizationId) {
+        throw new BadRequestException('Select an organization for this network-level account.');
+      }
+      const organization = await this.prisma.organization.findUnique({
+        where: { id: nextOrganizationId },
+        select: { id: true },
+      });
+      if (!organization) throw new NotFoundException('Organization not found');
+    }
+
     const data: Prisma.UserUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
+    if (networkRole && nextOrganizationId !== target.organizationId) {
+      data.organization = { connect: { id: nextOrganizationId! } };
+    }
     if (dto.role !== undefined) data.role = dto.role;
     if (dto.active !== undefined) {
       data.active = dto.active;
@@ -406,6 +428,9 @@ export class UsersController {
           ...(dto.role !== undefined ? { role: dto.role } : {}),
           ...(dto.active !== undefined ? { active: dto.active } : {}),
           ...(dto.campusId !== undefined ? { campusId: dto.campusId } : {}),
+          ...(networkRole && nextOrganizationId !== target.organizationId
+            ? { organizationId: nextOrganizationId }
+            : {}),
         },
       },
     });
@@ -570,6 +595,7 @@ export class UsersController {
       name: row.name,
       role: row.role,
       campusId: row.campusId,
+      organizationId: row.organizationId,
       campusName: row.campus?.name ?? null,
       active: row.active,
       createdAt: row.createdAt,
