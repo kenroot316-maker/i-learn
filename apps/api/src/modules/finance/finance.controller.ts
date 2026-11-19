@@ -832,6 +832,13 @@ export class FinanceController {
   async confirmPayment(@Param('id') id: string, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Lock the receipt before checking PENDING. Without this, two confirms
+      // can both pass the initial read, then serialize only on the student
+      // ledger and each attempt to allocate the same receipt.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Payment" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Pending payment not found');
+
       const payment = await tx.payment.findFirst({
         where: { id, status: PaymentStatus.PENDING },
       });
@@ -883,6 +890,11 @@ export class FinanceController {
   ) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize refunds against duplicate refunds, voids, and confirms.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Payment" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Confirmed payment not found');
+
       const payment = await tx.payment.findFirst({
         where: { id, status: PaymentStatus.CONFIRMED },
       });
@@ -921,6 +933,12 @@ export class FinanceController {
   ) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Lock and then re-read the receipt state so concurrent void/refund/
+      // confirm requests cannot all act on the same previously-read status.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Payment" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Payment not found');
+
       const payment = await tx.payment.findFirst({ where: { id } });
       if (!payment) throw new NotFoundException('Payment not found');
       assertVoidable(payment.status);
