@@ -619,7 +619,7 @@ export function Gradebook() {
               variant="secondary"
               loading={busy === 'save'}
               onClick={save}
-              disabled={sheet?.locked}
+              disabled={sheet?.locked || Boolean(busy)}
               className="max-sm:h-11"
             >
               <Icon name="check" className="h-4 w-4" />
@@ -640,6 +640,7 @@ export function Gradebook() {
                 <Button
                   variant="secondary"
                   onClick={() => setUnlockOpen(true)}
+                  disabled={Boolean(busy)}
                   className="max-sm:h-11"
                 >
                   <Icon name="key" className="h-4 w-4" />
@@ -651,6 +652,7 @@ export function Gradebook() {
                 <Button
                   variant="secondary"
                   loading={busy === 'finalize'}
+                  disabled={Boolean(busy)}
                   onClick={() => setConfirming('finalize')}
                   className="max-sm:h-11"
                 >
@@ -663,7 +665,7 @@ export function Gradebook() {
                 <span title={lockTooltip ?? undefined} className="inline-flex">
                   <Button
                     onClick={() => setConfirming('lock')}
-                    disabled={!canLock}
+                    disabled={!canLock || Boolean(busy)}
                     className="max-sm:h-11"
                   >
                     <Icon name="lock" className="h-4 w-4" />
