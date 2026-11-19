@@ -279,6 +279,11 @@ async function main() {
   check('HR summary is not widened by another organization campus',
     (afterForeignHr.campuses ?? []).map((row) => row.slug).sort().join(',') === expectedSlugs.join(','));
 
+  check('SUPER_ADMIN cannot request audit rows for a campus in another organization',
+    (await call(superadmin.token, `/audit?campusId=${encodeURIComponent(campus.id)}`)).status === 403);
+  check('HR_OFFICER cannot export audit rows for a campus in another organization',
+    (await call(hr.token, `/audit/export?campusId=${encodeURIComponent(campus.id)}`)).status === 403);
+
   console.log(`\nNetwork/tenancy integration result: ${passed} passed, ${failures.length} failed.`);
   if (failures.length) {
     for (const failure of failures) console.error(` - ${failure.name}: ${failure.detail}`);
