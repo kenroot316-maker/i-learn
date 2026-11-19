@@ -168,25 +168,35 @@ export function TaskRunner({ taskId }: { taskId: string }) {
   }, [answers, text, attachments, questions, view.data]);
 
   const dirty = useRef(false);
+  const draftRevision = useRef(0);
+  const autosaveInFlight = useRef(false);
   useEffect(() => {
-    if (hydrated) dirty.current = true;
+    if (hydrated) {
+      draftRevision.current += 1;
+      dirty.current = true;
+    }
   }, [answers, text, attachments, hydrated]);
 
   const autosave = useCallback(
     async (silent: boolean) => {
-      if (!open || !hydrated) return;
+      if (!open || !hydrated || !dirty.current || autosaveInFlight.current) return;
+      const revisionAtStart = draftRevision.current;
+      autosaveInFlight.current = true;
       try {
         const res = await api<AutosaveResult>(`/student/tasks/${taskId}/autosave`, {
           method: 'PATCH',
           body: JSON.stringify(buildBody()),
         });
-        if (!silent) setSavedAt(res.at);
-        else setSavedAt(res.at);
-        dirty.current = false;
+        setSavedAt(res.at);
+        // Do not mark newer edits as saved when this response belongs to an
+        // older snapshot of the learner's draft.
+        if (draftRevision.current === revisionAtStart) dirty.current = false;
       } catch (e) {
         // An autosave that fails is worth saying out loud — it is the difference
         // between losing an evening's work and not — but it must not block typing.
         setError((e as Error).message);
+      } finally {
+        autosaveInFlight.current = false;
       }
     },
     [open, hydrated, buildBody, taskId],
