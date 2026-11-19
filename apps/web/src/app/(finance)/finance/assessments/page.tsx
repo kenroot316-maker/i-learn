@@ -73,8 +73,11 @@ export default function FinanceAssessmentsPage() {
       />
 
       {assessments.error && (
-        <div className="mb-6">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{assessments.error}</ErrorNote>
+          <Button variant="secondary" size="sm" onClick={assessments.reload}>
+            Retry loading fee charges
+          </Button>
         </div>
       )}
 
@@ -89,7 +92,7 @@ export default function FinanceAssessmentsPage() {
 
       {assessments.loading ? (
         <Skeleton className="h-64 rounded-2xl" />
-      ) : rows.length ? (
+      ) : assessments.error ? null : rows.length ? (
         <TableWrap>
           <Table>
             <THead>
@@ -169,6 +172,14 @@ export default function FinanceAssessmentsPage() {
       >
         {viewing && (
           <div className="space-y-5">
+            {statement.error && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <ErrorNote>{statement.error}</ErrorNote>
+                <Button variant="secondary" size="sm" onClick={statement.reload}>
+                  Retry statement
+                </Button>
+              </div>
+            )}
             {/* Per-fee statement (v2.1): each line shows how much confirmed
                 money auto-allocated to it and what is still outstanding. */}
             <Table>
