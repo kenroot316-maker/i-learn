@@ -185,6 +185,9 @@ export class EnrollmentService {
 
   async create(campusId: string, dto: EnrollStudentDto, caller: AuthUser) {
     const created = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize capacity-consuming writes so concurrent requests cannot both
+      // observe the final seat as available.
+      await this.lockSectionCapacity(tx, dto.sectionId);
       const section = await this.loadSection(tx, dto.sectionId);
       const student = await tx.student.findUnique({
         where: { id: dto.studentId },
@@ -221,6 +224,8 @@ export class EnrollmentService {
 
   async batch(campusId: string, dto: BatchEnrollDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Batch and single enrollment share this lock until the batch commits.
+      await this.lockSectionCapacity(tx, dto.sectionId);
       const section = await this.loadSection(tx, dto.sectionId);
       const academicYearId = dto.academicYearId ?? section.academicYearId;
       if (academicYearId !== section.academicYearId) {
@@ -286,6 +291,9 @@ export class EnrollmentService {
 
   async update(campusId: string, id: string, dto: UpdateEnrollmentDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize reassignment/status requests against a fresh enrollment row.
+      const lockedRows = await tx.$queryRawUnsafe('SELECT "id" FROM "Enrollment" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', id, campusId);
+      if (!lockedRows.length) throw new NotFoundException('Enrollment not found');
       const enrollment = await tx.enrollment.findUnique({
         where: { id },
         include: { section: true, academicYear: true },
@@ -295,6 +303,7 @@ export class EnrollmentService {
       const data: Prisma.EnrollmentUncheckedUpdateInput = {};
       let movedTo: SectionRow | null = null;
       if (dto.sectionId && dto.sectionId !== enrollment.sectionId) {
+        await this.lockSectionCapacity(tx, dto.sectionId);
         const section = await this.loadSection(tx, dto.sectionId);
         if (section.academicYearId !== enrollment.academicYearId) {
           throw new BadRequestException(
@@ -511,6 +520,12 @@ export class EnrollmentService {
   }
 
   /* -------------------------------- helpers -------------------------------- */
+
+  /** Lock the parent section row before counting or inserting enrollments. */
+  private async lockSectionCapacity(tx: Tx, sectionId: string): Promise<void> {
+    const rows = await tx.$queryRawUnsafe('SELECT "id" FROM "Section" WHERE "id" = $1 FOR UPDATE', sectionId);
+    if (!rows.length) throw new NotFoundException('Section not found');
+  }
 
   private async loadSection(tx: Tx, sectionId: string): Promise<SectionRow> {
     const section = await tx.section.findUnique({
