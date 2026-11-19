@@ -523,10 +523,33 @@ async function main() {
     facultyCreates.status === 403,
     `got ${facultyCreates.status}: ${errText(facultyCreates)}`);
 
-  const opened = await call(admin.token, `/elections/${managed.id}/open`, { method: 'POST' });
-  check('the election opens and seals its roll',
-    (opened.status === 201 || opened.status === 200) && !!opened.body?.lifecycle?.rollSealedAt,
-    `got ${opened.status}: ${errText(opened)}`);
+  const candidateOpenRace = await Promise.all([
+    call(admin.token, `/elections/${managed.id}/candidates`, {
+      method: 'POST',
+      body: {
+        positionId: managedPositions[0].id,
+        personId: personIds[1],
+        displayName: 'Concurrent Candidate',
+        party: 'Race',
+      },
+    }),
+    call(admin.token, `/elections/${managed.id}/open`, { method: 'POST' }),
+  ]);
+  const racedCandidate = candidateOpenRace[0];
+  const opened = candidateOpenRace[1];
+  check('candidate addition racing election opening is serialized without a partial transition',
+    (racedCandidate.status === 201 || racedCandidate.status === 409) &&
+      (opened.status === 201 || opened.status === 200) &&
+      !!opened.body?.lifecycle?.rollSealedAt,
+    `candidate=${racedCandidate.status}: ${errText(racedCandidate)}; open=${opened.status}: ${errText(opened)}`);
+  const sealedAdmin = await call(admin.token, `/elections/${managed.id}/admin`);
+  const sealedPosition = sealedAdmin.body?.positions?.find((position) => position.id === managedPositions[0].id);
+  check('sealed roll and candidate roster agree with whichever operation acquired the election lock first',
+    sealedAdmin.status === 200 && sealedAdmin.body?.status === 'OPEN' &&
+      (racedCandidate.status === 201
+        ? sealedPosition?.candidates?.length === 2
+        : racedCandidate.status === 409 && sealedPosition?.candidates?.length === 1),
+    `candidate status=${racedCandidate.status}; candidates=${sealedPosition?.candidates?.length}`);
 
   const rollAfterOpen = await call(admin.token, `/elections/${managed.id}/roll`);
   check('the roll is sealed with people on it',
