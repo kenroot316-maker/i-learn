@@ -16,9 +16,9 @@ export interface ResolvedStudent {
 }
 
 /** Resolve the caller's Student record via Student.userId = JWT sub. */
-export async function resolveStudent(tx: Tx, userId: string): Promise<ResolvedStudent | null> {
+export async function resolveStudent(tx: Tx, userId: string, campusId: string): Promise<ResolvedStudent | null> {
   return tx.student.findFirst({
-    where: { userId },
+    where: { userId, campusId },
     select: { id: true, lrn: true, campusId: true, person: { select: { firstName: true, lastName: true } } },
   });
 }
