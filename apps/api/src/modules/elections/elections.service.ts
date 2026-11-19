@@ -444,6 +444,7 @@ export class ElectionsService {
   async update(caller: AuthUser, campusId: string, electionId: string, input: UpdateElectionInput) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
 
@@ -643,6 +644,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'add positions');
@@ -688,6 +690,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'edit positions');
@@ -747,6 +750,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'delete positions');
@@ -779,6 +783,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'add candidates');
@@ -867,6 +872,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'edit candidates');
@@ -910,6 +916,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'delete candidates');
@@ -1072,6 +1079,7 @@ export class ElectionsService {
   async open(caller: AuthUser, campusId: string, electionId: string) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
 
@@ -2012,6 +2020,13 @@ export class ElectionsService {
   /* ======================================================================= */
 
   /** Configuration is frozen the moment the first ballot could exist. */
+  /** Serialize ballot configuration against OPEN and other configuration writes. */
+  private async lockElection(tx: Prisma.TransactionClient, electionId: string): Promise<void> {
+    const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Election" WHERE "id" = ${electionId} FOR UPDATE`;
+    if (!locked) throw new NotFoundException('Election not found');
+  }
+
   private assertConfigurable(status: ElectionStatus, what: string): void {
     if (
       status === ElectionStatus.OPEN ||
