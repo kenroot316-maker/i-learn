@@ -171,6 +171,9 @@ export function Gradebook() {
   const gridRefs = useRef(new Map<string, HTMLInputElement>());
   // Ignore responses from a previously selected class/subject load.
   const sheetRequestRef = useRef(0);
+  const mutationInFlightRef = useRef(false);
+  const selectedLoadIdRef = useRef(loadId);
+  selectedLoadIdRef.current = loadId;
 
   /* --------------------------------- loading -------------------------------- */
 
@@ -363,7 +366,9 @@ export function Gradebook() {
   }, [cells, components, sheet]);
 
   async function save() {
-    if (!sheet || !loadId) return;
+    if (!sheet || !loadId || mutationInFlightRef.current) return;
+    const targetLoadId = loadId;
+    mutationInFlightRef.current = true;
     const invalid = dirty.find(
       (patch) =>
         (patch.rawScore !== null && !Number.isFinite(patch.rawScore)) ||
@@ -383,13 +388,16 @@ export function Gradebook() {
     try {
       const result = await api<{ saved: number }>('/grading/scores', {
         method: 'POST',
-        body: JSON.stringify({ loadId, entries: dirty }),
+        body: JSON.stringify({ loadId: targetLoadId, entries: dirty }),
       });
-      await loadSheet(loadId);
-      setNote(`${result.saved} score${result.saved === 1 ? '' : 's'} saved.`);
+      if (selectedLoadIdRef.current === targetLoadId) {
+        await loadSheet(targetLoadId);
+        setNote(`${result.saved} score${result.saved === 1 ? '' : 's'} saved.`);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(null);
     }
   }
