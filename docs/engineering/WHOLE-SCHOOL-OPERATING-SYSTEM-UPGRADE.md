@@ -274,6 +274,7 @@ These locks are transaction-scoped and intentionally local to the resource whose
 | Attendance sessions | AttendanceSession row `FOR UPDATE` before close/scan status checks | Scans cannot be accepted after a serialized close; concurrent closes do not duplicate close transitions. |
 | Admissions | Application row `FOR UPDATE` before draft edits/uploads/deferrals/submission/document verdicts; then AdmissionWindow row before shared capacity check | Draft mutations cannot land after submission; document review serializes with final decisions; distinct applicants cannot oversubscribe a shared submission cap. |
 | Enrollment | Section row `FOR UPDATE` before capacity count/insert for single, batch, and reassignment; Enrollment row before reassignment/status read | Concurrent registrar actions cannot consume the same final seat or overwrite a stale enrollment assignment. |
+| Gradebook | SectionSubject row `FOR UPDATE` before score writes, task aggregate pushes, finalization, review, lock/unlock, and unlock-request create/decision | Grade edits and governance transitions serialize per teaching load; duplicate unlock requests cannot both pass the pending-request check. |
 | Finance | Payment row `FOR UPDATE`, then student-ledger lock before balance-sensitive transitions | Confirm/refund/void serialize on the receipt and ledger, protecting allocation and outstanding-balance calculations across multiple receipts. |
 
 Do not reverse these orders in future code. In particular, finance mutations must not acquire the student ledger and then wait for a payment row, and admission submissions must not lock the shared window before their application row. These changes have been committed on the upgrade branch, but exact-head CI, preview build, and seeded integration verification remain release gates; the table records implementation intent, not a claim that the latest head has passed those gates.
@@ -288,3 +289,9 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 ### Enrollment capacity race coverage (2026-11-19)
 - Single, batch, and reassignment writes now serialize on the destination Section row before reading capacity; reassignment also locks and re-reads its Enrollment row before applying status/section changes.
 - The academic/grading integration matrix now races two independent batch-enrollment requests against a one-seat synthetic section and requires exactly one enrollment plus one `Section is full` skip. The test is committed but has not run on the current PR head.
+
+
+### Gradebook governance race coverage (2026-11-19)
+- Gradebook mutations now take a shared `SectionSubject` row lock before reading grade or governance state. This includes manual score saves, task-to-gradebook aggregate pushes, finalization, review, lock/unlock, and unlock-request creation/decision.
+- The academic integration matrix now races two unlock-request submissions for the same locked class record and requires exactly one PENDING request plus one conflict.
+- Commits: `af3cc364c94007768c5a319c33fc8981f3be4f62`, `9c378c68ca5e13a3df82563b2eb1ea1371717876`, `6587a098f40cc103e5c709539123ab36e5fdc7e9`. The new test is committed but has not run on the current PR head; exact-head CI and preview verification remain release gates.
