@@ -163,8 +163,8 @@ interface PasswordResetResult {
 
 /**
  * User directory & account management (M2 slice). User/Campus carry no RLS
- * policies — visibility is enforced here: SUPER_ADMIN and HR_OFFICER see the
- * whole network; CAMPUS_ADMIN is restricted to their own campus. Password
+ * policies — visibility is enforced here: SUPER_ADMIN is global, HR_OFFICER
+ * is organization-scoped, and CAMPUS_ADMIN is restricted to their own campus. Password
  * hashes never leave this module; a generated password is returned once, in
  * the response that issued it, and never again.
  */
