@@ -169,7 +169,7 @@ export class PortalController {
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user, campusId);
       const assessment = await tx.assessment.findFirst({
-        where: { id: dto.assessmentId },
+        where: { id: dto.assessmentId, student: { campusId } },
         select: { id: true, studentId: true },
       });
       if (!assessment || !identity.childIds.includes(assessment.studentId)) {
@@ -222,8 +222,17 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user, campusId);
+      // Match the finance desk's lock order: lock the receipt, re-read its
+      // state, then lock the student's ledger. This prevents two simultaneous
+      // parent/student confirmations from allocating the same pending receipt.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Payment"
+        WHERE "id" = ${id} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Pending payment not found');
+
       const payment = await tx.payment.findFirst({
-        where: { id, status: PaymentStatus.PENDING },
+        where: { id, campusId, status: PaymentStatus.PENDING, student: { campusId } },
       });
       if (!payment || !identity.childIds.includes(payment.studentId)) {
         throw new NotFoundException('Pending payment not found');
