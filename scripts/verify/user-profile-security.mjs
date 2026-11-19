@@ -83,11 +83,12 @@ async function main() {
       login('pedro'),
     ]);
 
-  const [networkIdentity, mainIdentity, northIdentity, mariaIdentity, juanIdentity, pedroIdentity] =
+  const [networkIdentity, mainIdentity, northIdentity, registrarIdentity, mariaIdentity, juanIdentity, pedroIdentity] =
     await Promise.all([
       currentUser(superadmin.token),
       currentUser(campusAdmin.token),
       currentUser(northAdmin.token),
+      currentUser(registrar.token),
       currentUser(maria.token),
       currentUser(juan.token),
       currentUser(pedro.token),
@@ -192,7 +193,7 @@ async function main() {
     campusCannotResetForeignUser.status === 403);
 
   const campusCannotPromoteOwnUserToNetworkRole = await call(campusAdmin.token,
-    `/users/${encodeURIComponent(registrar.user.sub)}`, {
+    `/users/${encodeURIComponent(registrarIdentity.sub)}`, {
       method: 'PATCH',
       body: { role: 'SUPER_ADMIN' },
     });
@@ -200,7 +201,7 @@ async function main() {
     campusCannotPromoteOwnUserToNetworkRole.status === 403);
 
   const campusCannotDetachOwnUser = await call(campusAdmin.token,
-    `/users/${encodeURIComponent(registrar.user.sub)}`, {
+    `/users/${encodeURIComponent(registrarIdentity.sub)}`, {
       method: 'PATCH',
       body: { campusId: null },
     });
@@ -208,7 +209,7 @@ async function main() {
     campusCannotDetachOwnUser.status === 403);
 
   const campusCannotMoveOwnUser = await call(campusAdmin.token,
-    `/users/${encodeURIComponent(registrar.user.sub)}`, {
+    `/users/${encodeURIComponent(registrarIdentity.sub)}`, {
       method: 'PATCH',
       body: { campusId: northIdentity.campusId },
     });
