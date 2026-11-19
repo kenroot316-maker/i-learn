@@ -21,6 +21,7 @@ import { api, apiUpload } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { useAssetUrls } from '@/lib/media';
 import { useApi } from '@/components/student/use-api';
+import { RetryButton } from '@/components/portal/retry';
 import {
   AttemptClock,
   Deadline,
@@ -277,6 +278,30 @@ export function TaskRunner({ taskId }: { taskId: string }) {
       <>
         <PageHeader title="Task" sub="Loading…" />
         <Skeleton className="h-96 rounded-2xl" />
+      </>
+    );
+  }
+
+  if (view.error || record.error) {
+    return (
+      <>
+        <PageHeader title="Task" sub="We couldn't load this task's records." />
+        <Card className="p-5">
+          {view.error && <ErrorNote>{view.error}</ErrorNote>}
+          {record.error && <div className={view.error ? 'mt-3' : ''}><ErrorNote>{record.error}</ErrorNote></div>}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <RetryButton
+              onClick={() => {
+                view.reload();
+                record.reload();
+              }}
+              loading={view.loading || record.loading}
+            />
+            <Link href="/student/tasks">
+              <Button variant="secondary">Back to my tasks</Button>
+            </Link>
+          </div>
+        </Card>
       </>
     );
   }
