@@ -3,6 +3,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
+import { RetryButton } from '@/components/portal/retry';
 import {
   Badge,
   Button,
@@ -184,10 +185,7 @@ export default function FinancePaymentsPage() {
       {payments.error && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{payments.error}</ErrorNote>
-          <Button variant="secondary" size="sm" onClick={payments.reload}>
-            <Icon name="refresh" className="h-4 w-4" />
-            Retry
-          </Button>
+          <RetryButton onClick={payments.reload} loading={payments.loading} />
         </div>
       )}
 
