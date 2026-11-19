@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import {
   Badge,
@@ -62,6 +62,7 @@ export function AttendanceTaker() {
   /** Kept apart from `error` (the roster's own): only this one blanks the page. */
   const [loadError, setLoadError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const rosterRequestRef = useRef(0);
 
   /* ------------------------------- load scopes ------------------------------ */
 
@@ -117,7 +118,14 @@ export function AttendanceTaker() {
   /* --------------------------------- roster --------------------------------- */
 
   const loadRoster = useCallback(async () => {
-    if (!scope) return;
+    const requestId = ++rosterRequestRef.current;
+    if (!scope) {
+      setRoster(null);
+      setMarks({});
+      setNotes({});
+      setRosterLoading(false);
+      return;
+    }
     setRosterLoading(true);
     setError(null);
     // Never leave the previous class/date's roster actionable while a new one loads.
@@ -130,6 +138,7 @@ export function AttendanceTaker() {
       if (scope.loadId) params.set('loadId', scope.loadId);
       else params.set('sectionId', scope.sectionId);
       const payload = await api<RosterPayload>(`/attendance/roster?${params}`);
+      if (requestId !== rosterRequestRef.current) return;
       setRoster(payload);
       const seeded: Record<string, AttendanceCode | null> = {};
       const seededNotes: Record<string, string> = {};
@@ -141,9 +150,9 @@ export function AttendanceTaker() {
       setNotes(seededNotes);
       setOpenNote(null);
     } catch (e) {
-      setError((e as Error).message);
+      if (requestId === rosterRequestRef.current) setError((e as Error).message);
     } finally {
-      setRosterLoading(false);
+      if (requestId === rosterRequestRef.current) setRosterLoading(false);
     }
   }, [scope, date]);
 
