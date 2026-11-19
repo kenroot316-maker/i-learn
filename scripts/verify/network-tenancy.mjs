@@ -193,6 +193,15 @@ async function main() {
   check('HR cannot filter the user directory by a foreign organization campus',
     (await call(hr.token, `/users?campusId=${encodeURIComponent(campus.id)}`)).status === 403);
 
+  const foreignUserRows = expectStatus('SUPER_ADMIN can resolve the foreign test account',
+    await call(superadmin.token, `/users?q=ci-foreign-${unique}`), [200]);
+  const foreignUserId = foreignUserRows.find((row) => row.email === foreignUserEmail)?.id;
+  check('HR cannot reset a password for a user in another organization',
+    typeof foreignUserId === 'string' && (await call(hr.token, `/users/${encodeURIComponent(foreignUserId)}/password`, {
+      method: 'PATCH',
+      body: { newPassword: 'AnotherSecurePass123!' },
+    })).status === 403);
+
   const hrSearch = expectStatus('HR user directory search remains available',
     await call(hr.token, '/users?q=hr'), [200]);
   check('HR search does not widen results beyond the caller organization',
