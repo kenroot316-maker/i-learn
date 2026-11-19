@@ -1989,6 +1989,11 @@ export class ElectionsService {
     }
 
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize toggles for this exact (election, user, emoji) tuple. Without
+      // this lock, two concurrent first-clicks can both observe no row and race
+      // into the unique constraint instead of behaving as one toggle.
+      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+        SELECT pg_advisory_xact_lock(hashtext(${electionId}), hashtext(`${caller.sub}:${emoji}`))`;
       const election = await this.requireElection(tx, electionId);
       // Reacting is a viewer action: available to anyone who can see the page.
       const entry = await tx.electionVoter.findFirst({
