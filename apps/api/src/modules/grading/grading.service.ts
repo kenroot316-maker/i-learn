@@ -1238,6 +1238,8 @@ export class GradingService {
     caller: AuthUser,
   ) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      const requestRows = await tx.$queryRawUnsafe('SELECT "id" FROM "GradeUnlockRequest" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', requestId, campusId);
+      if (!requestRows.length) throw new NotFoundException('Unlock request not found');
       const request = await tx.gradeUnlockRequest.findUnique({ where: { id: requestId } });
       if (!request) throw new NotFoundException('Unlock request not found');
       if (request.status !== GradeUnlockStatus.PENDING) {
