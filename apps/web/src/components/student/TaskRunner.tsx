@@ -392,12 +392,19 @@ export function TaskRunner({ taskId }: { taskId: string }) {
               Hand in
             </Button>
           )}
-          {!open && !handedIn && task.submissionMode !== 'NONE' && (
-            <Button size="sm" loading={busy === 'start'} disabled={!view.data.timing.open} onClick={start}>
-              <Icon name="pencil" className="h-4 w-4" />
-              {latest ? 'Try again' : 'Start'}
-            </Button>
-          )}
+          {!open &&
+            task.submissionMode !== 'NONE' &&
+            (!handedIn || (task.allowResubmit && attempts.length < task.maxAttempts)) && (
+              <Button
+                size="sm"
+                loading={busy === 'start'}
+                disabled={!view.data.timing.open}
+                onClick={start}
+              >
+                <Icon name="pencil" className="h-4 w-4" />
+                {latest ? 'Try again' : 'Start'}
+              </Button>
+            )}
         </>
       }
     />
