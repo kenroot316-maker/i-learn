@@ -55,6 +55,9 @@ export function UserFormModal({
   const [name, setName] = useState('');
   const [role, setRole] = useState<string>('FACULTY');
   const [campusId, setCampusId] = useState('');
+  const [organizationId, setOrganizationId] = useState('');
+  const [organizations, setOrganizations] = useState<Array<{ id: string; name: string; slug: string }>>([]);
+  const [organizationsLoading, setOrganizationsLoading] = useState(false);
   const [password, setPassword] = useState('');
   const [active, setActive] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -70,6 +73,7 @@ export function UserFormModal({
       setName(editing.name);
       setRole(editing.role);
       setCampusId(editing.campusId ?? '');
+      setOrganizationId('');
       setActive(editing.active);
       setPassword('');
     } else {
@@ -77,10 +81,38 @@ export function UserFormModal({
       setName('');
       setRole(isCampusAdmin ? 'FACULTY' : 'CAMPUS_ADMIN');
       setCampusId(defaultCampusId ?? '');
+      setOrganizationId('');
       setPassword('');
       setActive(true);
     }
   }, [open, editing, defaultCampusId, isCampusAdmin]);
+
+  useEffect(() => {
+    if (!open || isEdit || isCampusAdmin || !isNetworkRole(role)) return;
+    let cancelled = false;
+    setOrganizationsLoading(true);
+    api<Array<{ id: string; name: string; slug: string }>>('/tenancy/organizations')
+      .then((rows) => {
+        if (cancelled) return;
+        setOrganizations(rows);
+        setOrganizationId((current) =>
+          current && rows.some((organization) => organization.id === current)
+            ? current
+            : rows.length === 1
+              ? rows[0].id
+              : '',
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) setError((err as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setOrganizationsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isEdit, isCampusAdmin, role]);
 
   const networkRole = isNetworkRole(role);
 
@@ -88,6 +120,10 @@ export function UserFormModal({
     e.preventDefault();
     if (!networkRole && !campusId) {
       setError('Campus-scoped roles need a campus.');
+      return;
+    }
+    if (!isEdit && networkRole && !organizationId) {
+      setError('Select the organization this network-level account will manage.');
       return;
     }
     setSaving(true);
@@ -113,6 +149,7 @@ export function UserFormModal({
             name: name.trim(),
             role,
             campusId: payloadCampusId,
+            ...(networkRole ? { organizationId } : {}),
             ...(password ? { password } : {}),
           }),
         });
@@ -197,6 +234,28 @@ export function UserFormModal({
               ))}
             </Select>
           </Field>
+          {!isEdit && networkRole && !isCampusAdmin && (
+            <Field
+              label="Organization"
+              hint="This sets the HR or Super Admin account's organization boundary. It is required even though the account is not assigned to a campus."
+            >
+              <Select
+                value={organizationId}
+                onChange={(e) => setOrganizationId(e.target.value)}
+                disabled={organizationsLoading}
+                required
+              >
+                <option value="" disabled>
+                  {organizationsLoading ? 'Loading organizations…' : 'Select organization'}
+                </option>
+                {organizations.map((organization) => (
+                  <option key={organization.id} value={organization.id}>
+                    {organization.name} ({organization.slug})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
           <Field
             label="Campus"
             hint={
