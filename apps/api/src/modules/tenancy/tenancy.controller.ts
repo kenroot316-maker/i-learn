@@ -127,7 +127,8 @@ export class TenancyController {
    * staff, sections another campus runs) are tenant information, and this
    * route takes the campus from the path — for a CAMPUS_ADMIN this check is
    * the only thing pinning them, since Campus itself carries no RLS policy.
-   * Network roles may open any campus (that is how the network console works).
+   * SUPER_ADMIN may open any campus; HR_OFFICER is restricted to campuses in
+   * its organization, and CAMPUS_ADMIN is restricted to its own campus.
    */
   @Get('campuses/:id')
   @Roles(Role.SUPER_ADMIN, Role.HR_OFFICER, Role.CAMPUS_ADMIN)
