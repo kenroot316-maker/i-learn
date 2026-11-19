@@ -449,7 +449,7 @@ export class FinanceController {
   ) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const existing = await tx.feeItem.findFirst({ where: { id } });
+      const existing = await tx.feeItem.findFirst({ where: { id, campusId } });
       if (!existing) throw new NotFoundException('Fee item not found');
       const item = await tx.feeItem.update({
         where: { id },
@@ -743,7 +743,7 @@ export class FinanceController {
 
       if (dto.assessmentId) {
         const assessment = await tx.assessment.findFirst({
-          where: { id: dto.assessmentId, studentId: dto.studentId },
+          where: { id: dto.assessmentId, studentId: dto.studentId, campusId },
         });
         if (!assessment) throw new NotFoundException('Assessment not found for this student');
       }
@@ -755,7 +755,7 @@ export class FinanceController {
       let reissueOf: { id: string; orNumber: string } | null = null;
       if (dto.reissueOfId) {
         const original = await tx.payment.findFirst({
-          where: { id: dto.reissueOfId, status: PaymentStatus.VOIDED },
+          where: { id: dto.reissueOfId, campusId, status: PaymentStatus.VOIDED },
           select: { id: true, orNumber: true },
         });
         if (!original) {
