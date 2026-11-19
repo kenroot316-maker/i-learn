@@ -1238,7 +1238,7 @@ export class GradingService {
     caller: AuthUser,
   ) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const requestRows = await tx.$queryRawUnsafe('SELECT "id" FROM "GradeUnlockRequest" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', requestId, campusId);
+      const requestRows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "GradeUnlockRequest" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', requestId, campusId);
       if (!requestRows.length) throw new NotFoundException('Unlock request not found');
       const request = await tx.gradeUnlockRequest.findUnique({ where: { id: requestId } });
       if (!request) throw new NotFoundException('Unlock request not found');
@@ -1590,7 +1590,7 @@ export class GradingService {
   /** Grades of one load in one term — matched by subject + term + enrollment. */
   /** Serialize grade writes and governance transitions for one load. */
   private async lockGradebookLoad(tx: Tx, loadId: string): Promise<void> {
-    const rows = await tx.$queryRawUnsafe('SELECT "id" FROM "SectionSubject" WHERE "id" = $1 FOR UPDATE', loadId);
+    const rows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "SectionSubject" WHERE "id" = $1 FOR UPDATE', loadId);
     if (!rows.length) throw new NotFoundException('Teaching load not found');
   }
 
