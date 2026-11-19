@@ -218,7 +218,9 @@ export function ExcuseLetterPanel({ studentId }: { studentId: string }) {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          if (!submitInFlightRef.current) setOpen(false);
+        }}
         title="Submit excuse letter"
         sub="The adviser or registrar reviews every excuse before attendance is changed."
         footer={
@@ -226,7 +228,7 @@ export function ExcuseLetterPanel({ studentId }: { studentId: string }) {
             <Button variant="ghost" onClick={() => setOpen(false)} disabled={submitting}>
               Cancel
             </Button>
-            <Button loading={submitting} disabled={!date || !reason.trim()} onClick={() => void submit()}>
+            <Button loading={submitting} disabled={submitting || !date || !reason.trim()} onClick={() => void submit()}>
               Submit
             </Button>
           </>
