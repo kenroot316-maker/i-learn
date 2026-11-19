@@ -519,7 +519,7 @@ export class FinanceController {
   createAssessment(@Body() dto: CreateAssessmentDto, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const student = await tx.student.findFirst({ where: { id: dto.studentId } });
+      const student = await tx.student.findFirst({ where: { id: dto.studentId, campusId } });
       if (!student) throw new NotFoundException('Student not found');
 
       const year = await tx.academicYear.findFirst({ orderBy: { startsAt: 'desc' } });
@@ -535,7 +535,7 @@ export class FinanceController {
       }
 
       const items = await tx.feeItem.findMany({
-        where: { id: { in: dto.feeItemIds } },
+        where: { id: { in: dto.feeItemIds }, campusId },
         orderBy: { name: 'asc' },
       });
       if (items.length !== dto.feeItemIds.length) {
@@ -595,7 +595,7 @@ export class FinanceController {
       assertBulkCap(targets.length);
       if (targets.length) {
         const items = await tx.feeItem.findMany({
-          where: { id: { in: dto.feeItemIds } },
+          where: { id: { in: dto.feeItemIds }, campusId },
           orderBy: { name: 'asc' },
         });
         if (items.length !== dto.feeItemIds.length) {
@@ -728,7 +728,7 @@ export class FinanceController {
   async recordPayment(@Body() dto: CreatePaymentDto, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const student = await tx.student.findFirst({ where: { id: dto.studentId } });
+      const student = await tx.student.findFirst({ where: { id: dto.studentId, campusId } });
       if (!student) throw new NotFoundException('Student not found');
 
       // Serialise money movement per student BEFORE reading the balance: two
