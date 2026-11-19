@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import {
   AcademicLevelType,
   AttendanceStatus,
@@ -58,8 +58,13 @@ export class NetworkService {
       where: { id: caller.sub },
       select: { organizationId: true },
     });
+    // Network dashboards must never widen to every tenant when account
+    // provisioning is incomplete. Fail closed until the caller is org-bound.
+    if (!me?.organizationId) {
+      throw new ForbiddenException('Your network account is not assigned to an organization.');
+    }
     const campuses = await this.prisma.campus.findMany({
-      where: me?.organizationId ? { organizationId: me.organizationId } : undefined,
+      where: { organizationId: me.organizationId },
       select: { id: true, name: true, slug: true, levelTypes: true },
       orderBy: { name: 'asc' },
     });
