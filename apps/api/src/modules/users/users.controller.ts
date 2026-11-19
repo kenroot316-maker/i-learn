@@ -398,12 +398,19 @@ export class UsersController {
         select: { id: true },
       });
       if (!organization) throw new NotFoundException('Organization not found');
+    } else {
+      // Campus-scoped accounts are authorized through their campus, not a
+      // stale network assignment. Clear the organization relation on demotion
+      // so HR cannot retain visibility after the account moves to another org.
+      nextOrganizationId = null;
     }
 
     const data: Prisma.UserUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
-    if (networkRole && nextOrganizationId !== target.organizationId) {
-      data.organization = { connect: { id: nextOrganizationId! } };
+    if (nextOrganizationId !== target.organizationId) {
+      data.organization = nextOrganizationId
+        ? { connect: { id: nextOrganizationId } }
+        : { disconnect: true };
     }
     if (dto.role !== undefined) data.role = dto.role;
     if (dto.active !== undefined) {
@@ -438,7 +445,7 @@ export class UsersController {
           ...(dto.role !== undefined ? { role: dto.role } : {}),
           ...(dto.active !== undefined ? { active: dto.active } : {}),
           ...(dto.campusId !== undefined ? { campusId: dto.campusId } : {}),
-          ...(networkRole && nextOrganizationId !== target.organizationId
+          ...(nextOrganizationId !== target.organizationId
             ? { organizationId: nextOrganizationId }
             : {}),
         },
