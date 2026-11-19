@@ -119,6 +119,14 @@ export class AttendanceSessionsService {
   async close(campusId: string, sessionId: string, caller: AuthUser) {
     await assertFeatureEnabled(this.prisma, campusId, 'attendance.idScan');
     const session = await withTenant(this.prisma, campusId, async (tx) => {
+      // Lock before checking status so two close requests cannot both report
+      // success or emit duplicate close audit events.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "AttendanceSession"
+        WHERE "id" = ${sessionId} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Attendance session not found');
+
       const found = await tx.attendanceSession.findUnique({ where: { id: sessionId } });
       if (!found) throw new NotFoundException('Attendance session not found');
       if (found.status === SessionStatus.CLOSED) {
