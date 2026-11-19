@@ -165,6 +165,12 @@ export class AttendanceService {
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, dto);
+      // Homeroom attendance has a nullable loadId, so PostgreSQL's ordinary
+      // unique constraint cannot prevent duplicate rows from concurrent saves.
+      // Serialize saves for this campus/section/scope/day before reading marks.
+      const lockKey = `${scope.sectionId}:${scope.loadId ?? 'HOMEROOM'}:${isoDay(date)}`;
+      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+        SELECT pg_advisory_xact_lock(hashtext(${campusId}), hashtext(${lockKey}))`;
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
         select: { id: true, studentId: true },
