@@ -15,6 +15,7 @@ describe('UsersController session generation', () => {
     name: 'Campus Faculty',
     role: Role.FACULTY,
     campusId: 'campus-main',
+    organizationId: null,
     active: true,
     sessionGeneration: 0,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
