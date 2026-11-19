@@ -16,6 +16,7 @@ import {
   Textarea,
 } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
+import { RetryButton } from '@/components/portal/retry';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 
@@ -152,8 +153,9 @@ export function ExcuseLetterPanel({ studentId }: { studentId: string }) {
             <Skeleton className="h-16 rounded-xl" />
           </div>
         ) : resource.error ? (
-          <div className="px-5 pb-5">
+          <div className="space-y-3 px-5 pb-5">
             <ErrorNote>{resource.error}</ErrorNote>
+            <RetryButton onClick={resource.reload} loading={resource.loading} />
           </div>
         ) : letters.length === 0 ? (
           <EmptyState
