@@ -130,7 +130,7 @@ async function main() {
   // Payment privacy and settlement race: use only the disposable seeded CI
   // assessment. A foreign parent must not even create a pending receipt, and
   // two confirmations of one owned receipt must settle it exactly once.
-  const mariaAssessment = mariaDetail.finance?.assessments?.find((item) => item.balance > 0);
+  const mariaAssessment = mariaDetail.finance?.assessments?.find((item) => item.balance >= 0.01);
   if (mariaAssessment?.id) {
     const foreignPayment = await call(parent2.token, '/portal/me/payments', {
       method: 'POST',
