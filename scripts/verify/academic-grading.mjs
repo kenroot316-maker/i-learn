@@ -292,17 +292,25 @@ async function main() {
   check('locked grade rows reject subsequent score edits',
     deniedWhileLocked.status === 409);
 
-  const unlockRequest = requireStatus('faculty can request an audited unlock',
-    await call(faculty.token, '/grading/unlock-requests', {
+  const unlockRequestRace = await Promise.all([1, 2].map((attempt) =>
+    call(faculty.token, '/grading/unlock-requests', {
       method: 'POST',
       body: {
         sectionSubjectId: gradeLoadId,
         termId,
-        reason: 'CI test: verify the registrar approval workflow.',
+        reason: `CI test: concurrent unlock request ${attempt}.`,
       },
-    }), [201]);
-  check('new grade unlock request enters pending state',
-    unlockRequest.status === 'PENDING');
+    }),
+  ));
+  const unlockRequest = unlockRequestRace.find((response) => response.status === 201)?.body;
+  check('concurrent unlock requests create one pending request and return one conflict',
+    unlockRequestRace.filter((response) => response.status === 201).length === 1 &&
+      unlockRequestRace.filter((response) => response.status === 409).length === 1 &&
+      unlockRequest?.status === 'PENDING',
+    JSON.stringify(unlockRequestRace.map((response) => ({
+      status: response.status, body: response.body,
+    }))));
+  if (!unlockRequest?.id) throw new Error('Concurrent unlock request fixture did not produce a winning request.');
 
   const teacherQueue = requireStatus('faculty can see their own unlock request',
     await call(faculty.token, '/grading/unlock-requests?status=PENDING'), [200]);
