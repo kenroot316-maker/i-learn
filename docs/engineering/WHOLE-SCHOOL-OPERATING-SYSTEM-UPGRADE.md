@@ -373,3 +373,6 @@ HR password resets follow the same organization boundary: HR_OFFICER may reset c
 Network-level user creation now accepts an optional `organizationId`. SUPER_ADMIN can assign a newly created HR_OFFICER (or other network-level account) to a specific organization instead of relying on the legacy first-organization fallback used by existing single-organization screens. The API validates the organization exists before creating the account. The integration matrix creates an HR account assigned to a second organization and verifies its network summary and user directory do not inherit the creator's organization. The user-directory controller documentation now correctly distinguishes SUPER_ADMIN global visibility from HR organization-scoped visibility.
 
 Exact-head execution remains pending.
+
+
+- Super Admin account creation UI follow-up: the network-level role form now loads the organization directory, requires an explicit organization selection, and submits `organizationId` with the account request. Campus-scoped roles retain their existing campus selector. The disposable network/tenancy matrix also verifies a nonexistent organization is rejected and leaves no account record. These latest source changes remain pending exact-head CI execution.
