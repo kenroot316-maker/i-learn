@@ -350,7 +350,7 @@ export class AcademicService {
         if (!academicYearId) {
           throw new BadRequestException('Create an academic year before adding sections.');
         }
-        if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId);
+        if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId, campusId);
         return tx.section.create({
           data: {
             campusId,
@@ -392,7 +392,7 @@ export class AcademicService {
     let section;
     try {
       section = await withTenant(this.prisma, campusId, async (tx) => {
-        if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId);
+        if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId, campusId);
         return tx.section.update({ where: { id }, data });
       });
     } catch (error) {
@@ -576,7 +576,7 @@ export class AcademicService {
         if (!term) throw new NotFoundException('Term not found');
         let facultyName: string | null = null;
         if (dto.facultyId) {
-          const faculty = await this.assertFaculty(tx, dto.facultyId);
+          const faculty = await this.assertFaculty(tx, dto.facultyId, campusId);
           facultyName = faculty.name;
         }
         // I5 — catch a double-booked teacher, section or room before the load
@@ -644,7 +644,7 @@ export class AcademicService {
     const load = await withTenant(this.prisma, campusId, async (tx) => {
       let facultyName = before.faculty?.name ?? null;
       if (dto.facultyId) {
-        const faculty = await this.assertFaculty(tx, dto.facultyId);
+        const faculty = await this.assertFaculty(tx, dto.facultyId, campusId);
         facultyName = faculty.name;
       }
       // I5 — the merged (faculty, schedule) picture is what must be conflict-
@@ -724,9 +724,9 @@ export class AcademicService {
     return year?.id ?? null;
   }
 
-  private async assertFaculty(tx: Tx, userId: string): Promise<{ id: string; name: string }> {
-    const user = await tx.user.findUnique({
-      where: { id: userId },
+  private async assertFaculty(tx: Tx, userId: string, campusId: string): Promise<{ id: string; name: string }> {
+    const user = await tx.user.findFirst({
+      where: { id: userId, campusId },
       select: { id: true, name: true, role: true, active: true },
     });
     if (!user || user.role !== Role.FACULTY || !user.active) {
