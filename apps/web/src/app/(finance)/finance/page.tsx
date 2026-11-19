@@ -63,25 +63,25 @@ export default function FinanceOverviewPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Collected today"
-          value={overview.loading ? '—' : formatPeso(data?.day.collected ?? 0)}
+          value={overview.loading || overview.error ? '—' : formatPeso(data?.day.collected ?? 0)}
           icon="banknote"
           hint={data ? `${data.day.count} payment${data.day.count === 1 ? '' : 's'} on ${formatDate(data.day.date)}` : undefined}
         />
         <StatCard
           label="Collected this month"
-          value={overview.loading ? '—' : formatPeso(data?.month.collected ?? 0)}
+          value={overview.loading || overview.error ? '—' : formatPeso(data?.month.collected ?? 0)}
           icon="wallet"
           hint={data ? data.month.label : undefined}
         />
         <StatCard
           label="Receivables"
-          value={overview.loading ? '—' : formatPeso(data?.receivables ?? 0)}
+          value={overview.loading || overview.error ? '—' : formatPeso(data?.receivables ?? 0)}
           icon="docText"
           hint="Fee charges less confirmed payments"
         />
         <StatCard
           label="Pending confirmations"
-          value={overview.loading ? '—' : (data?.pendingConfirmations ?? 0)}
+          value={overview.loading || overview.error ? '—' : (data?.pendingConfirmations ?? 0)}
           icon="clock"
           hint="Awaiting confirmation"
         />
@@ -96,7 +96,7 @@ export default function FinanceOverviewPage() {
           <div className="px-5 pb-5">
             {overview.loading ? (
               <Skeleton className="h-32 rounded-2xl" />
-            ) : methods.length ? (
+            ) : overview.error ? null : methods.length ? (
               <TableWrap className="rounded-none border-x-0 border-b-0">
                 <Table>
                   <THead>
