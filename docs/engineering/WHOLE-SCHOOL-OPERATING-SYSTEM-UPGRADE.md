@@ -282,6 +282,8 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 - The election integration matrix now races `publish` against `cancel` on the same CLOSED election. It requires exactly one successful terminal transition, one conflict, and a persisted final state matching the winning response.
 - This exercises the election parent-row lock across competing lifecycle transitions. The test has been committed but has not yet run against the current PR head; exact-head CI and preview remain release gates.
 
+- Election configuration race coverage now also races adding a candidate against opening/sealing the roll. It requires the opening transition to succeed, the candidate write to either commit before sealing or conflict after sealing, and the persisted sealed roster to match that outcome. Commit: `54918493d9d8b7951da0368eae1be6187e96a63d`. This test is committed but not yet executed on the current PR head.
+
 
 ### Enrollment capacity race coverage (2026-11-19)
 - Single, batch, and reassignment writes now serialize on the destination Section row before reading capacity; reassignment also locks and re-reads its Enrollment row before applying status/section changes.
