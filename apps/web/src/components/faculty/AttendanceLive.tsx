@@ -94,6 +94,7 @@ export function AttendanceLive() {
 
   const loadList = useCallback(async () => {
     setListLoading(true);
+    setError(null);
     try {
       const payload = await api<SessionListPayload>(`/attendance/sessions?date=${date}`);
       setList(payload);
@@ -291,7 +292,7 @@ export function AttendanceLive() {
 
       {listLoading && !list ? (
         <Skeleton className="h-64 w-full" />
-      ) : !list || list.sessions.length === 0 ? (
+      ) : error && !list ? null : !list || list.sessions.length === 0 ? (
         <Card>
           <EmptyState
             icon="radio"
