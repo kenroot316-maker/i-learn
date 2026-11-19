@@ -48,6 +48,10 @@ export function RecordPaymentModal({
   const [advance, setAdvance] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [studentsError, setStudentsError] = useState<string | null>(null);
+  const [assessmentsError, setAssessmentsError] = useState<string | null>(null);
+  const [studentsReloadKey, setStudentsReloadKey] = useState(0);
+  const [assessmentsReloadKey, setAssessmentsReloadKey] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -62,12 +66,14 @@ export function RecordPaymentModal({
     );
     setAdvance(false);
     setError(null);
+    setStudentsError(null);
+    setAssessmentsError(null);
     setBusy(false);
     api<StudentLite[]>('/students')
       .then(setStudents)
-      .catch((e) => setError((e as Error).message));
+      .catch((e) => setStudentsError((e as Error).message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, studentsReloadKey]);
 
   useEffect(() => {
     if (!studentId) {
@@ -76,6 +82,7 @@ export function RecordPaymentModal({
       return;
     }
     let cancelled = false;
+    setAssessmentsError(null);
     api<AdminAssessment[]>(`/finance/assessments?studentId=${encodeURIComponent(studentId)}`)
       .then((rows) => {
         if (!cancelled) {
@@ -89,13 +96,13 @@ export function RecordPaymentModal({
         }
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) setAssessmentsError((e as Error).message);
       });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studentId]);
+  }, [studentId, assessmentsReloadKey]);
 
   const selectedStudent = students.find((s) => s.id === studentId) ?? null;
 
@@ -194,6 +201,14 @@ export function RecordPaymentModal({
             ))}
           </Select>
         </Field>
+        {studentsError && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ErrorNote>{studentsError}</ErrorNote>
+            <Button variant="secondary" size="sm" onClick={() => setStudentsReloadKey((key) => key + 1)}>
+              Retry student list
+            </Button>
+          </div>
+        )}
 
         <Field label="Fee charge" hint="Link the payment to a fee charge, or leave unlinked.">
           <Select
@@ -209,6 +224,14 @@ export function RecordPaymentModal({
             ))}
           </Select>
         </Field>
+        {assessmentsError && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ErrorNote>{assessmentsError}</ErrorNote>
+            <Button variant="secondary" size="sm" onClick={() => setAssessmentsReloadKey((key) => key + 1)}>
+              Retry fee charges
+            </Button>
+          </div>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
