@@ -87,8 +87,24 @@ export class TenancyController {
       req.user.role === Role.SUPER_ADMIN || req.user.role === Role.HR_OFFICER;
     if (!isNetworkRole && !req.user.campusId) return [];
 
+    // HR is a network role within its assigned organization, not a global
+    // cross-organization directory. SUPER_ADMIN retains the global directory.
+    let where: Prisma.CampusWhereInput | undefined;
+    if (req.user.role === Role.HR_OFFICER) {
+      const account = await this.prisma.user.findUnique({
+        where: { id: req.user.sub },
+        select: { organizationId: true },
+      });
+      if (!account?.organizationId) {
+        throw new ForbiddenException('Your network account is not assigned to an organization.');
+      }
+      where = { organizationId: account.organizationId };
+    } else if (!isNetworkRole) {
+      where = { id: req.user.campusId! };
+    }
+
     return this.prisma.campus.findMany({
-      ...(isNetworkRole ? {} : { where: { id: req.user.campusId! } }),
+      ...(where ? { where } : {}),
       select: {
         id: true,
         name: true,
@@ -120,6 +136,22 @@ export class TenancyController {
       const own = tenantStorage.getStore()?.campusId ?? req.user.campusId ?? null;
       if (own !== id) {
         throw new ForbiddenException('Campus admins can only view their own campus.');
+      }
+    }
+    if (req.user.role === Role.HR_OFFICER) {
+      const account = await this.prisma.user.findUnique({
+        where: { id: req.user.sub },
+        select: { organizationId: true },
+      });
+      if (!account?.organizationId) {
+        throw new ForbiddenException('Your network account is not assigned to an organization.');
+      }
+      const inOrganization = await this.prisma.campus.findFirst({
+        where: { id, organizationId: account.organizationId },
+        select: { id: true },
+      });
+      if (!inOrganization) {
+        throw new ForbiddenException('You cannot view campuses outside your organization.');
       }
     }
     const campus = await this.prisma.campus.findUnique({ where: { id } });
