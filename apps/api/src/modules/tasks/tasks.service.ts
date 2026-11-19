@@ -1851,6 +1851,12 @@ export class TasksService {
       const timing = this.timingFor(task, override, now);
       if (!timing.accepted) throw new ForbiddenException(timing.refusedReason);
 
+      // Serialize attempt allocation for this learner/task pair. The unique
+      // (taskId, studentId, attempt) index prevents duplicate attempt numbers,
+      // but without a transaction-scoped lock two concurrent starts can both
+      // count the same rows and race to create the same next attempt.
+      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`SELECT pg_advisory_xact_lock(hashtext(${taskId}), hashtext(${student.id}))`;
+
       const existing = await tx.taskSubmission.findFirst({
         where: { taskId, studentId: student.id, status: SubmissionStatus.IN_PROGRESS },
         orderBy: { attempt: 'desc' },
