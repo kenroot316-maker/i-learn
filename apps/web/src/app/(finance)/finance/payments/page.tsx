@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
 import { RetryButton } from '@/components/portal/retry';
@@ -73,6 +73,9 @@ export default function FinancePaymentsPage() {
   const [voidReason, setVoidReason] = useState('');
   const [offerReplacement, setOfferReplacement] = useState<AdminPayment | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Payment mutations are serialized across rows so one request cannot clear
+  // another row's busy indicator or overlap a conflicting receipt operation.
+  const mutationInFlightRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const rows = useMemo(() => {
@@ -107,6 +110,8 @@ export default function FinancePaymentsPage() {
   }
 
   async function confirmPayment(p: AdminPayment) {
+    if (mutationInFlightRef.current) return;
+    mutationInFlightRef.current = true;
     setBusyId(p.id);
     setError(null);
     try {
@@ -115,16 +120,18 @@ export default function FinancePaymentsPage() {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusyId(null);
     }
   }
 
   async function submitRefund() {
-    if (!refund) return;
+    if (!refund || mutationInFlightRef.current) return;
     if (!refundNote.trim()) {
       setError('A refund note is required.');
       return;
     }
+    mutationInFlightRef.current = true;
     setBusyId(refund.id);
     setError(null);
     try {
@@ -138,16 +145,18 @@ export default function FinancePaymentsPage() {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusyId(null);
     }
   }
 
   async function submitVoid() {
-    if (!voiding) return;
+    if (!voiding || mutationInFlightRef.current) return;
     if (!voidReason.trim()) {
       setError('A void reason is required.');
       return;
     }
+    mutationInFlightRef.current = true;
     setBusyId(voiding.id);
     setError(null);
     try {
@@ -164,6 +173,7 @@ export default function FinancePaymentsPage() {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusyId(null);
     }
   }
@@ -333,7 +343,7 @@ export default function FinancePaymentsPage() {
                       <IconButton
                         icon="ellipsis"
                         label="Payment actions"
-                        disabled={busyId === p.id}
+                        disabled={busyId !== null}
                       />
                     </Menu>
                   </TD>
