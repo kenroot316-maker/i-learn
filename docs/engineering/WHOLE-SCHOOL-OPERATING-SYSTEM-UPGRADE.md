@@ -353,3 +353,9 @@ Hardened two network-level read paths:
 Extended `scripts/verify/network-tenancy.mjs` to assert that neither SUPER_ADMIN nor HR_OFFICER can read/export audit records for a campus in a separately created organization.
 
 These changes and assertions are committed. Exact-head TypeScript compilation and disposable PostgreSQL integration execution remain pending; the current Vercel Hobby build-rate limit still blocks preview builds.
+
+## HR campus-directory organization boundary — 2026-11-19
+
+The tenancy campus directory previously treated HR_OFFICER as an unrestricted network selector. It now resolves the authenticated HR account's organization and filters the directory to that organization; missing organization assignment fails closed with 403. Campus detail likewise verifies that an HR_OFFICER's requested campus belongs to the caller's organization before returning live tenant counts. SUPER_ADMIN retains the global campus directory/detail administration surface.
+
+Extended `scripts/verify/network-tenancy.mjs` to assert that HR cannot see a separately created organization's campus in the directory or open its detail/counts. The assertions are committed but not yet executed on this exact PR head.
