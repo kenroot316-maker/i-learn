@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
@@ -123,14 +123,32 @@ export class AuditService {
       );
     }
 
-    // Network-level roles (SUPER_ADMIN, HR_OFFICER).
+    // Network-level roles (SUPER_ADMIN, HR_OFFICER) are still bounded by
+    // their organization. A missing organization assignment must fail closed;
+    // it must never turn a network feed into a cross-organization data export.
+    const callerAccount = await this.prisma.user.findUnique({
+      where: { id: caller.sub },
+      select: { organizationId: true },
+    });
+    const organizationId = callerAccount?.organizationId;
+    if (!organizationId) {
+      throw new ForbiddenException('Your network account is not assigned to an organization.');
+    }
+
     if (filters.campusId) {
-      const campusId = filters.campusId;
-      return withTenant(this.prisma, campusId, (tx) =>
-        tx.auditLog.findMany({ where: { ...where, campusId }, orderBy, take }),
+      const campus = await this.prisma.campus.findFirst({
+        where: { id: filters.campusId, organizationId },
+        select: { id: true },
+      });
+      if (!campus) throw new ForbiddenException('You cannot view audit records for that campus.');
+      return withTenant(this.prisma, campus.id, (tx) =>
+        tx.auditLog.findMany({ where: { ...where, campusId: campus.id }, orderBy, take }),
       );
     }
-    const campuses = await this.prisma.campus.findMany({ select: { id: true } });
+    const campuses = await this.prisma.campus.findMany({
+      where: { organizationId },
+      select: { id: true },
+    });
     const perCampus = await Promise.all(
       campuses.map((campus) =>
         withTenant(this.prisma, campus.id, (tx) =>
@@ -139,7 +157,8 @@ export class AuditService {
       ),
     );
     const network = await this.prisma.auditLog.findMany({
-      where: { ...where, campusId: null },
+      // Network-level events have no campusId; scope them through their actor.
+      where: { ...where, campusId: null, actor: { is: { organizationId } } },
       orderBy,
       take,
     });
