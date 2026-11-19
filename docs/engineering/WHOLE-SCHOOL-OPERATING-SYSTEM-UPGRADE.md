@@ -306,3 +306,11 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 - Admission-window integration follow-up: the disposable CI matrix now checks invalid date ordering (400), cross-campus update isolation (404), and clearing nullable academic-year, banner, and submission-cap fields. These assertions are committed but have not yet run on the current PR head. Commit: `ae6be801a0bfce0daee70b4fe3cf5856719f02c5`.
 
 - Parent/student portal tenant hardening: guardian identity resolution now loads only child links whose student belongs to the guardian's own campus; parent child summaries and child-detail link checks also enforce the campus match explicitly. This prevents a malformed or stale cross-campus GuardianStudent link from expanding a parent's portal scope. Commits: `39d9443` and `0294f99`. Source changes are committed; CI/typecheck has not yet run on this head.
+
+
+### Explicit portal identity tenant binding (2026-11-19)
+
+- Student and guardian identity resolution now includes the authenticated tenant campus in the database predicate; a mismatched tenant header cannot resolve a user-linked record from another campus.
+- Guardian-child link resolution and student self-profile lookup are explicitly campus-scoped in addition to the shared tenant transaction/RLS boundary.
+- Commits: `8ae4aa3` (controller identity and link scoping), `428fe92` (shared student resolver).
+- Verification: source-level call-site and predicate inspection only; exact-head compilation and integration tests remain pending because the current Vercel Hobby build-rate limit blocks preview builds.
