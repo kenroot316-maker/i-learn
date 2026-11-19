@@ -458,18 +458,37 @@ async function main() {
     publishFromOpen.status === 409,
     `got ${publishFromOpen.status}: ${errText(publishFromOpen)}`);
 
-  const publish = await call(admin.token, `/elections/${target.id}/publish`, { method: 'POST' });
+  // The preceding publish/cancel race intentionally leaves `target` in
+  // whichever terminal state won. Use a separate election for the ordinary
+  // CLOSED -> PUBLISHED path so these independent assertions cannot interfere.
+  const publishTarget = await createElection(
+    admin,
+    { title: 'Verification election — publish after close' },
+    [{
+      title: 'President',
+      scope: 'CAMPUS',
+      candidates: [{ personId: personIds[0], displayName: 'Publish Candidate' }],
+    }],
+  );
+  const publishOpen = await call(admin.token, `/elections/${publishTarget.id}/open`, { method: 'POST' });
+  check('the dedicated publish fixture opens', publishOpen.status === 201 || publishOpen.status === 200,
+    `got ${publishOpen.status}: ${errText(publishOpen)}`);
+  const publishClose = await call(admin.token, `/elections/${publishTarget.id}/close`, { method: 'POST' });
+  check('the dedicated publish fixture closes', publishClose.status === 201 || publishClose.status === 200,
+    `got ${publishClose.status}: ${errText(publishClose)}`);
+
+  const publish = await call(admin.token, `/elections/${publishTarget.id}/publish`, { method: 'POST' });
   check('a closed election publishes', publish.status === 201 || publish.status === 200,
     `got ${publish.status}: ${errText(publish)}`);
 
-  const cancelPublished = await call(admin.token, `/elections/${target.id}/cancel`, {
+  const cancelPublished = await call(admin.token, `/elections/${publishTarget.id}/cancel`, {
     method: 'POST',
   });
   check('a published election cannot be cancelled',
     cancelPublished.status === 409,
     `got ${cancelPublished.status}: ${errText(cancelPublished)}`);
 
-  const publishedResults = await call(campus[first.email].token, `/elections/${target.id}/results`);
+  const publishedResults = await call(campus[first.email].token, `/elections/${publishTarget.id}/results`);
   check('results are visible to a voter once published',
     publishedResults.status === 200 || publishedResults.status === 201,
     `got ${publishedResults.status}: ${errText(publishedResults)}`);
