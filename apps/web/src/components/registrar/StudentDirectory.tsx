@@ -24,6 +24,7 @@ import {
   TableWrap,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { RetryButton } from '@/components/portal/retry';
 import {
   ENROLLMENT_STATUSES,
   LEVEL_SHORT,
@@ -47,6 +48,7 @@ export function StudentDirectory() {
   const [sort, setSort] = useState<'name' | 'grade' | 'status'>('name');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [reloadKey, setReloadKey] = useState(0);
   const debounced = useDebounced(query);
 
   useEffect(() => {
@@ -74,7 +76,7 @@ export function StudentDirectory() {
     return () => {
       cancelled = true;
     };
-  }, [debounced, level, status]);
+  }, [debounced, level, status, reloadKey]);
 
   const filtered = Boolean(debounced.trim() || level || status);
   const sortedRows = useMemo(() => {
@@ -167,8 +169,9 @@ export function StudentDirectory() {
       </div>
 
       {error && (
-        <div className="mb-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{error}</ErrorNote>
+          <RetryButton onClick={() => setReloadKey((value) => value + 1)} loading={loading} />
         </div>
       )}
 
