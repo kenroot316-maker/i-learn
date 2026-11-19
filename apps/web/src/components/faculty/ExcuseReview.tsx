@@ -23,6 +23,7 @@ import {
   TR,
 } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
+import { RetryButton } from '@/components/portal/retry';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 
@@ -197,7 +198,12 @@ export function ExcuseReview({ onDecided }: { onDecided?: () => void }) {
           </div>
         )}
         {queueError && <ErrorNote>{queueError}</ErrorNote>}
-        {pending.error && <ErrorNote>{pending.error}</ErrorNote>}
+        {pending.error && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <ErrorNote>{pending.error}</ErrorNote>
+            <RetryButton onClick={pending.reload} loading={pending.loading} />
+          </div>
+        )}
       </div>
 
       {pending.loading ? (
@@ -205,7 +211,7 @@ export function ExcuseReview({ onDecided }: { onDecided?: () => void }) {
           <Skeleton className="h-12 rounded-xl" />
           <Skeleton className="h-12 rounded-xl" />
         </div>
-      ) : rows.length === 0 ? (
+      ) : pending.error ? null : rows.length === 0 ? (
         <EmptyState
           icon="mail"
           title={backfillFilter === 'backfilled' ? 'No backfilled letters waiting' : 'No excuse letters waiting'}
