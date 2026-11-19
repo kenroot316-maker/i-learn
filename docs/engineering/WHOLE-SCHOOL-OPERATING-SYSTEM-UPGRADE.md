@@ -314,3 +314,6 @@ Do not reverse these orders in future code. In particular, finance mutations mus
 - Guardian-child link resolution and student self-profile lookup are explicitly campus-scoped in addition to the shared tenant transaction/RLS boundary.
 - Commits: `8ae4aa3` (controller identity and link scoping), `428fe92` (shared student resolver).
 - Verification: source-level call-site and predicate inspection only; exact-head compilation and integration tests remain pending because the current Vercel Hobby build-rate limit blocks preview builds.
+
+
+- Portal payment follow-up: parent/student assessment lookup now enforces the assessment student's campus. Portal payment confirmation locks the campus-scoped receipt row, re-reads its PENDING state, then locks the student ledger in the same order as the finance desk; concurrent confirmations cannot allocate one pending receipt twice. Commit: `d22e3193d65c57b3636ced9d2eef181a83f7ca5c`. Exact-head typecheck and integration execution remain pending.
