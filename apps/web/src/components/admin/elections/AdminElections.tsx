@@ -75,6 +75,9 @@ export function AdminElections() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const listRequestRef = useRef(0);
+  // An editor detail request belongs to the row the user clicked. Ignore it
+  // if another row is opened or the modal is dismissed before it completes.
+  const editRequestRef = useRef(0);
 
   const load = useCallback(async () => {
     const requestId = ++listRequestRef.current;
@@ -109,16 +112,18 @@ export function AdminElections() {
   // needs, so editing opens the console's record first. One extra call only when
   // someone actually clicks Edit.
   async function openEditor(row: AdminElectionRow) {
+    const requestId = ++editRequestRef.current;
     setLoadingEditFor(row.id);
     setActionError(null);
     try {
       const detail = await api<AdminElectionDetail>(`/elections/${row.id}/admin`);
+      if (requestId !== editRequestRef.current) return;
       setEditing(detail);
       setFormOpen(true);
     } catch (e) {
-      setActionError((e as Error).message);
+      if (requestId === editRequestRef.current) setActionError((e as Error).message);
     } finally {
-      setLoadingEditFor(null);
+      if (requestId === editRequestRef.current) setLoadingEditFor(null);
     }
   }
 
@@ -196,6 +201,8 @@ export function AdminElections() {
           canManage ? (
             <Button
               onClick={() => {
+                editRequestRef.current += 1;
+                setLoadingEditFor(null);
                 setEditing(null);
                 setFormOpen(true);
               }}
@@ -397,7 +404,11 @@ export function AdminElections() {
 
       <ElectionFormModal
         open={formOpen}
-        onClose={() => setFormOpen(false)}
+        onClose={() => {
+          editRequestRef.current += 1;
+          setLoadingEditFor(null);
+          setFormOpen(false);
+        }}
         election={editing}
         onSaved={(saved) => {
           // The form answers with the admin detail; the list wants the row shape,
