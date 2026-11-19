@@ -48,6 +48,23 @@ export default function CampusDetailPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
+  const hasChanges = Boolean(
+    campus &&
+      (name.trim() !== campus.name ||
+        JSON.stringify(levelTypes) !== JSON.stringify(campus.levelTypes ?? []) ||
+        faithFormationEnabled !== campus.faithFormationEnabled ||
+        JSON.stringify(featureFlags) !== JSON.stringify(campus.featureFlags ?? {})),
+  );
+
+  function resetChanges() {
+    if (!campus) return;
+    setName(campus.name);
+    setLevelTypes((campus.levelTypes ?? []) as LevelType[]);
+    setFaithFormationEnabled(campus.faithFormationEnabled);
+    setFeatureFlags(campus.featureFlags ?? {});
+    setSaveError(null);
+  }
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -80,15 +97,25 @@ export default function CampusDetailPage() {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!isSuperAdmin || !campus || !hasChanges || saving) return;
+    const normalizedName = name.trim();
+    if (!normalizedName) {
+      setSaveError('Campus name is required.');
+      return;
+    }
     setSaving(true);
     setSaveError(null);
+    setSavedAt(null);
     try {
       const updated = await api<CampusDetail>(`/tenancy/campuses/${campusId}`, {
         method: 'PATCH',
-        body: JSON.stringify({ name, levelTypes, faithFormationEnabled, featureFlags }),
+        body: JSON.stringify({ name: normalizedName, levelTypes, faithFormationEnabled, featureFlags }),
       });
       setCampus((prev) => (prev ? { ...prev, ...updated } : updated));
       setName(updated.name);
+      setLevelTypes((updated.levelTypes ?? []) as LevelType[]);
+      setFaithFormationEnabled(updated.faithFormationEnabled);
+      setFeatureFlags(updated.featureFlags ?? {});
       setSavedAt(Date.now());
     } catch (err) {
       setSaveError((err as Error).message);
@@ -149,9 +176,14 @@ export default function CampusDetailPage() {
               </Button>
             </Link>
             {isSuperAdmin && (
-              <Button type="submit" loading={saving}>
-                Save changes
-              </Button>
+              <>
+                <Button type="button" variant="secondary" disabled={!hasChanges || saving} onClick={resetChanges}>
+                  Discard changes
+                </Button>
+                <Button type="submit" loading={saving} disabled={!hasChanges || !name.trim()}>
+                  Save changes
+                </Button>
+              </>
             )}
           </>
         }
@@ -163,6 +195,9 @@ export default function CampusDetailPage() {
             Read-only — only a network administrator can change campus settings.
           </ErrorNote>
         </div>
+      )}
+      {isSuperAdmin && hasChanges && !saving && (
+        <p className="mb-4 text-[13px] text-ink-2" role="status">You have unsaved campus configuration changes.</p>
       )}
       {saveError && (
         <div className="mb-6">
