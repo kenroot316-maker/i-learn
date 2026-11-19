@@ -428,6 +428,26 @@ async function main() {
     restored.body?.valid === true && restored.body?.matchesSealedHead === true,
     JSON.stringify({ valid: restored.body?.valid, matches: restored.body?.matchesSealedHead }));
 
+  /* ------------------- 10. lifecycle transition race ------------------ */
+
+  section('10. Publish and cancel cannot both win');
+  const lifecycleRace = await Promise.all([
+    call(admin.token, `/elections/${target.id}/publish`, { method: 'POST' }),
+    call(admin.token, `/elections/${target.id}/cancel`, { method: 'POST' }),
+  ]);
+  const lifecycleWinners = lifecycleRace.filter((response) => response.status === 200 || response.status === 201);
+  const lifecycleConflicts = lifecycleRace.filter((response) => response.status === 409);
+  check('simultaneous publish/cancel yields exactly one transition and one conflict',
+    lifecycleWinners.length === 1 && lifecycleConflicts.length === 1,
+    lifecycleRace.map((response) => `${response.status}: ${errText(response)}`).join(' | '));
+
+  const lifecycleFinal = await call(admin.token, `/elections/${target.id}/admin`);
+  check('the persisted election lifecycle is exactly the winning terminal state',
+    lifecycleFinal.status === 200 &&
+      ['PUBLISHED', 'CANCELLED'].includes(lifecycleFinal.body?.status) &&
+      lifecycleFinal.body.status === lifecycleWinners[0]?.body?.status,
+    `status=${lifecycleFinal.body?.status}; winner=${lifecycleWinners[0]?.body?.status}`);
+
   /* --------------------------- 10. publish ---------------------------- */
 
   section('10. Publishing, and what it refuses');
