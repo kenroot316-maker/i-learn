@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
@@ -15,6 +15,7 @@ import {
   StatCard,
   Tabs,
   Input,
+  Select,
 } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
 import { RetryButton } from '@/components/portal/retry';
@@ -47,6 +48,8 @@ export function StudentTasks() {
   const payload = useApi<LearnerTasksPayload>('/student/tasks');
   const [view, setView] = useState<View>('all');
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const tasks = payload.data?.tasks ?? [];
   const toDo = payload.data?.toDo;
@@ -73,6 +76,20 @@ export function StudentTasks() {
         .some((value) => value.toLocaleLowerCase().includes(q));
     });
   }, [tasks, view, query]);
+
+  const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
+  const pageTasks = useMemo(
+    () => visible.slice((page - 1) * pageSize, page * pageSize),
+    [visible, page, pageSize],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, view, pageSize]);
+
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
 
   return (
     <>
@@ -172,10 +189,29 @@ export function StudentTasks() {
             />
           ) : (
             <ul className="divide-y divide-hairline">
-              {visible.map((task) => (
+              {pageTasks.map((task) => (
                 <TaskRow key={task.id} task={task} />
               ))}
             </ul>
+          )}
+          {!payload.loading && visible.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3">
+              <p className="text-[12px] text-ink-3" aria-live="polite">
+                Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, visible.length)} of {visible.length} tasks
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-28">
+                  <Select aria-label="Tasks per page" value={String(pageSize)} onChange={(event) => setPageSize(Number(event.target.value))}>
+                    <option value="10">10 rows</option>
+                    <option value="20">20 rows</option>
+                    <option value="50">50 rows</option>
+                  </Select>
+                </div>
+                <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</Button>
+                <span className="min-w-20 text-center text-[12px] tabular-nums text-ink-2">Page {page} of {pageCount}</span>
+                <Button variant="secondary" size="sm" disabled={page >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}>Next</Button>
+              </div>
+            </div>
           )}
         </div>
       </Card>
