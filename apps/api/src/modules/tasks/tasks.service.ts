@@ -607,6 +607,8 @@ export class TasksService {
   async duplicate(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep the source stable while copying its questions and options.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       const load = await this.loadOf(tx, caller, task.sectionSubjectId);
       if (task.kind === TaskKind.QUIZ) {
@@ -1101,6 +1103,8 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Stabilize the question structure before applying question-level marks.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       // Serialize faculty grading and regrading for this attempt. Without a
@@ -1285,6 +1289,8 @@ export class TasksService {
   ): Promise<Record<string, unknown>> {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize bulk overrides/submission changes with the task lifecycle.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       const loadId = task.sectionSubjectId;
