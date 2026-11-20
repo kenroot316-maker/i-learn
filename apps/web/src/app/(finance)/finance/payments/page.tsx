@@ -75,6 +75,9 @@ export default function FinancePaymentsPage() {
   useEffect(() => {
     let cancelled = false;
     historyGenerationRef.current += 1;
+    setLoadingMore(false);
+    setNextCursor(null);
+    setHasMore(false);
     if (fromDate && toDate && fromDate > toDate) {
       setHistory([]);
       setNextCursor(null);
@@ -125,9 +128,13 @@ export default function FinancePaymentsPage() {
       setNextCursor(result.page.nextCursor);
       setHasMore(result.page.hasMore);
     } catch (e) {
-      setHistoryError((e as Error).message);
+      if (generation === historyGenerationRef.current) {
+        setHistoryError((e as Error).message);
+      }
     } finally {
-      setLoadingMore(false);
+      if (generation === historyGenerationRef.current) {
+        setLoadingMore(false);
+      }
     }
   }
   async function exportAllMatchingPayments() {
@@ -177,6 +184,9 @@ export default function FinancePaymentsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const rows = useMemo(() => history, [history]);
+  const hasActiveFilters = Boolean(
+    query.trim() || statusFilter || methodFilter || fromDate || toDate,
+  );
 
   function openReplacementOffer(p: AdminPayment) {
     setOfferReplacement(p);
@@ -487,14 +497,14 @@ export default function FinancePaymentsPage() {
         <Card>
           <EmptyState
             icon="wallet"
-            title={query || statusFilter || methodFilter ? 'No matching payments' : 'No payments yet'}
+            title={hasActiveFilters ? 'No matching payments' : 'No payments yet'}
             body={
-              query || statusFilter || methodFilter
+              hasActiveFilters
                 ? 'Try clearing the filters or search term.'
                 : 'Record a payment to issue the next OR number for this campus.'
             }
             action={
-              !(query || statusFilter || methodFilter) ? (
+              !hasActiveFilters ? (
                 <Button onClick={() => { setReissue(null); setRecordOpen(true); }}>Record payment</Button>
               ) : undefined
             }
