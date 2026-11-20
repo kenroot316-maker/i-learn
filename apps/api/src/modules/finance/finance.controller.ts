@@ -69,6 +69,7 @@ import {
   assertVoidable,
   pickBulkTargets,
   round2,
+  summarizeCollectionsCash,
 } from './finance.rules';
 import {
   allocateConfirmedPayment,
@@ -1426,13 +1427,7 @@ export class FinanceController {
         },
         orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
       });
-      const methodTotals: Record<string, number> = {};
-      for (const row of rows) {
-        methodTotals[row.method] =
-          Math.round(((methodTotals[row.method] ?? 0) + row.amount) * 100) / 100;
-      }
-      const grossAmount = round2(rows.reduce((sum, row) => sum + row.amount, 0));
-      const refundedAmount = round2(refunds.reduce((sum, refund) => sum + refund.amount, 0));
+      const cash = summarizeCollectionsCash(rows, refunds);
       return {
         date: isoDay(ref),
         rows: rows.map((r) => ({
@@ -1461,12 +1456,12 @@ export class FinanceController {
         totals: {
           // Keep amount/count/byMethod as gross receipt fields for backwards
           // compatibility; the explicit net fields expose cash returned.
-          amount: grossAmount,
-          count: rows.length,
-          byMethod: methodTotals,
-          refundedAmount,
-          refundCount: refunds.length,
-          netAmount: round2(grossAmount - refundedAmount),
+          amount: cash.grossAmount,
+          count: cash.receiptCount,
+          byMethod: cash.byMethod,
+          refundedAmount: cash.refundedAmount,
+          refundCount: cash.refundCount,
+          netAmount: cash.netAmount,
         },
       };
     });
