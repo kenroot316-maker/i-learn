@@ -1082,8 +1082,16 @@ export class AdmissionsPublicService {
     // the bytes sit on the MediaAsset row, and RLS hides that row from any
     // read outside withTenant() (see MediaService.readBytes).
     const found = await withTenant(this.prisma, payload.campusId, async (tx) => {
+      // A valid signed media token is not, by itself, proof that this is an
+      // applicant document. Bind this route to a live ApplicationDocument row
+      // and the dedicated APPLICANT_DOCUMENT media kind.
+      const document = await tx.applicationDocument.findFirst({
+        where: { campusId: payload.campusId, assetId },
+        select: { id: true },
+      });
+      if (!document) return null;
       const asset = await this.media.findInTenant(tx, assetId);
-      if (!asset) return null;
+      if (!asset || asset.kind !== 'APPLICANT_DOCUMENT') return null;
       return { asset, bytes: await this.media.readBytes(asset, tx) };
     });
     if (!found) this.notFound();
