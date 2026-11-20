@@ -7,6 +7,7 @@ import {
   includeLegacyPaidByAssessment,
   CoverageRow,
   effectiveCoverageByItem,
+  effectiveCoverageFromDb,
 } from './finance.allocations';
 
 /**
@@ -361,5 +362,47 @@ describe('void → reissue lifecycle (composed, the H5 path)', () => {
     expect(next.allocations).toEqual([
       { assessmentItemId: 'item_tuition', amount: 1500 },
     ]);
+  });
+});
+
+
+describe('effectiveCoverageFromDb — payment ownership filter', () => {
+  it('queries only confirmed allocations belonging to the same student', async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      {
+        assessmentItemId: 'own_item',
+        amount: 750,
+        payment: { status: PaymentStatus.CONFIRMED },
+      },
+    ]);
+    const tx = {
+      paymentAllocation: { findMany },
+    } as unknown as import('@prisma/client').Prisma.TransactionClient;
+
+    const covered = await effectiveCoverageFromDb(tx, ['own_item', 'foreign_item'], 'student_a', 'payment_current');
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        assessmentItemId: { in: ['own_item', 'foreign_item'] },
+        payment: {
+          studentId: 'student_a',
+          status: PaymentStatus.CONFIRMED,
+          id: { not: 'payment_current' },
+        },
+      },
+      select: {
+        assessmentItemId: true,
+        amount: true,
+        payment: { select: { status: true } },
+      },
+    });
+    expect(covered).toEqual(new Map([['own_item', 750]]));
+  });
+
+  it('does not query when there are no assessment items', async () => {
+    const findMany = jest.fn();
+    const tx = { paymentAllocation: { findMany } } as unknown as import('@prisma/client').Prisma.TransactionClient;
+    await expect(effectiveCoverageFromDb(tx, [], 'student_a')).resolves.toEqual(new Map());
+    expect(findMany).not.toHaveBeenCalled();
   });
 });
