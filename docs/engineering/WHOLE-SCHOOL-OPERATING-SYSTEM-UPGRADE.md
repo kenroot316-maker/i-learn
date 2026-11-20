@@ -445,3 +445,10 @@ Exact-head execution remains pending.
 - Reuses the existing statement builder so fee allocations, legacy receipt attribution, credit treatment, and payment status semantics remain consistent. Existing GET /statement response and its legacy payment-array contract remain unchanged.
 - Student and parent FeeStatement views now fetch the first 50 history rows and provide Load more navigation. Existing statement totals and fee-line balances continue to come from the canonical statement response.
 - Exact-head tests/builds remain outstanding; this change does not alter production data or deployment state.
+
+### Complete finance payment-history CSV export (2026-11-20)
+- Added GET /finance/payments/history.csv. It applies the same campus scope, search, status, payment-method, and date filters as the paginated register but deliberately does not apply page cursors or page-size limits; the export therefore includes every matching receipt, not only rows already loaded in the browser.
+- CSV includes OR/date, student/LRN, status/method, amount, reference, assessment ID, item-level allocation summary, receiver, and note. User-controlled text is CSV-escaped and prefixed when it begins with spreadsheet formula characters.
+- Finance payment register now offers Export all matching and downloads the server-generated CSV using the current search/status/method filters.
+- Daily collections CSV was audited: its underlying query has no row cap and the client exports every returned row for the selected Manila day and OR range. Aging CSV uses the complete shared aging builder.
+- Exact-head test/build verification remains outstanding; no production deployment or data changes were made.
