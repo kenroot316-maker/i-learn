@@ -12,7 +12,7 @@ import { PrismaService } from '../../common/prisma.service';
 import { assertFeatureEnabled } from '../../common/feature-flags';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
-import { scheduleEntries, today } from '../academic/academic.util';
+import { isoDay, scheduleEntries, today } from '../academic/academic.util';
 import { ScanDto, StaffScanDto } from './attendance.dto';
 import { ScanWindow, dedupKeyFor, judgeScan, windowFor } from './attendance-scan.util';
 
@@ -633,7 +633,13 @@ export class AttendanceScansService {
       scannedAt: input.scannedAt,
     };
 
-    const dedupKey = dedupKeyFor(input.sessionId, input.person.userId, input.kind);
+    const date = today();
+    const dedupKey = dedupKeyFor(
+      input.sessionId,
+      input.person.userId,
+      input.kind,
+      input.sessionId === null ? isoDay(date) : undefined,
+    );
     const already = await tx.attendanceScan.findUnique({
       where: { dedupKey },
       select: { id: true },
@@ -654,7 +660,6 @@ export class AttendanceScansService {
         person,
       });
     }
-    const date = today();
     const select = { status: true, minutesLate: true, timeIn: true, timeOut: true } as const;
 
     const existing = await tx.staffAttendance.findFirst({
