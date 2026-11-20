@@ -615,3 +615,56 @@ Before case schema/API/UI implementation, obtain school approval for:
 7. Whether aggregate dashboard metrics may be shown to campus leadership and what minimum group-size/privacy threshold applies.
 
 Until these are approved, safe preparatory work may continue, but do not create case tables, case APIs, evidence uploads, automatic notifications, student/guardian disclosure, or disciplinary/welfare actions.
+
+
+### Existing identity, role, campus, and guardian-access architecture review (2026-11-20)
+
+This is a source inspection and design update only. No role, permission, identity, guardian, or student data was changed.
+
+#### Verified current implementation
+
+- The Prisma `Role` enum and shared `ROLE_KEYS` currently define 11 canonical roles: `SUPER_ADMIN`, `CAMPUS_ADMIN`, `REGISTRAR`, `PRINCIPAL`, `DEAN`, `FACULTY`, `STUDENT`, `PARENT`, `ACCOUNTING`, `FFC`, and `HR_OFFICER`. There is no dedicated Discipline Reviewer or Student Welfare Officer role today.
+- `RolesGuard` checks only whether the authenticated account's current role appears in route metadata. It does not check a case assignment, a domain-specific permission, a conflict, a disclosure relationship, or field classification.
+- `JwtAuthGuard` reloads the active user account from the database on each request and binds the tenant from the current account. Role and campus changes therefore affect subsequent requests rather than relying only on stale token role claims.
+- `bindTenantToUser` allows campus selection for the network-scoped roles `SUPER_ADMIN` and `HR_OFFICER`; campus-bound accounts cannot select a different campus. A campus-scoped role without a campus is denied.
+- The existing user-management controller limits Campus Admin account management to their own campus and prevents them from assigning network roles or moving accounts off-campus. User role, campus, and active-state changes are audited.
+- The `User` model contains one canonical role and one optional campus/organization association. There is no current multi-role or per-user capability-grant model.
+- `Student` and `Guardian` are separate campus-owned records, each optionally linked to a portal `User`. `GuardianStudent` is a join table with a relationship string, but it has no explicit verification status, authority scope, expiry, or disclosure-consent fields.
+- The existing profile service lets a `PARENT` read a child's basic profile only when a `GuardianStudent` row links that child to the guardian account. That profile permission is not a verified legal-authority check and must not be reused as sufficient authorization for confidential discipline or welfare disclosures.
+- The current general media module has broad staff visibility rules for coursework files. It must remain separate from case evidence.
+
+#### Architecture recommendation — scoped duty grants, not new broad roles by default
+
+Prefer a dedicated, auditable case-duty assignment/capability layer over immediately adding new global roles to the Prisma enum. A duty grant should be explicit and narrow: user, campus, domain (`DISCIPLINE` or `STUDENT_WELFARE`), capability, assignment authority, effective time, optional expiry/revocation, and audit history. Reviewer assignment to an individual case should remain a separate relationship from the user's general eligibility to perform that duty.
+
+This is a recommendation, not an approved permission policy. It must not be implemented until the school confirms:
+- whether existing roles can receive a duty grant, or new canonical roles are required;
+- who can grant, revoke, and delegate each duty;
+- whether duties are campus-only or can be delegated across campuses;
+- who can triage, review, decide, close, reopen, and handle appeals;
+- how conflicts of interest are declared, detected, and resolved.
+
+If the school chooses new canonical roles instead, the change must update the Prisma enum, shared `ROLE_KEYS` and labels, account-management validation, navigation/portal visibility, seed data, and tests together. A label or front-end-only role check is not authorization.
+
+#### Guardian and student disclosure gate
+
+The current guardian-child join is useful for finding a linked child but does not establish the full legal/operational disclosure policy. Before a student or guardian can view a case-related notice or decision, the system needs an approved disclosure policy and a separately verified relationship/authority check appropriate to the type of disclosure. The implementation must account for:
+- a guardian linked to more than one child;
+- a child linked to more than one guardian;
+- outdated or disputed guardian relationships;
+- student age/capacity and any school-approved student privacy rules;
+- restricted welfare/safeguarding matters where guardian disclosure may be unsafe or inappropriate;
+- a student or guardian's right to submit an appeal or correction without exposing another person's confidential statement or evidence.
+
+No student/guardian case portal, notification, or disclosure endpoint should be built from the current profile endpoint as a shortcut.
+
+#### Implementation shape after policy approval
+
+1. Add separate domain-scoped permission grants and case assignments with revocation/expiry and auditability.
+2. Add a server-side authorization service that evaluates account status, campus, domain, capability, assignment, field classification, lifecycle state, and conflict checks. Route-level `RolesGuard` may remain a coarse outer gate but never the final case authorization.
+3. Keep Discipline and Student Welfare data tables, evidence access, list queries, and disclosure DTOs separate. Shared low-level workflow code must receive an explicit domain and fail closed on missing or mismatched domain.
+4. Add tenant RLS to every new tenant-owned table and test cross-campus access at the database and API layers. For child tables, make campus scope explicit or prove parent-scoped RLS works with the actual SQL/query paths.
+5. Add a dedicated evidence service with case-specific upload/download authorization and access events; do not extend general media visibility to confidential evidence.
+6. Add regression tests for: revoked/expired duty grants, cross-domain access, unassigned reviewer, wrong campus, inactive user, conflict-of-interest, guardian-child mismatch, disputed/unverified guardian relationship, restricted welfare disclosure, evidence URL reuse, and append-only audit integrity.
+
+**Current gate:** the user has approved the combined module scope (Discipline + Student Welfare) only. All policy choices above remain unapproved. Continue source review and non-sensitive design work; do not create case schema, API, evidence upload, student/guardian disclosure, notifications, or case actions yet.
