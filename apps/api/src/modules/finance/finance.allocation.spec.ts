@@ -11,6 +11,7 @@ import {
   effectiveCoverageByItem,
   effectiveCoverageFromDb,
   applyLegacyPaymentsToStatementItems,
+  remainingPaymentCredit,
   outstandingByAssessment,
 } from './finance.allocations';
 
@@ -562,6 +563,32 @@ describe('legacy receipt attribution in student statements', () => {
     ]);
     expect(result.coverage).toEqual(new Map([['first_item', 750]]));
     expect(result.coverage.has('second_item')).toBe(false);
+  });
+
+  it('carries only the unallocated remainder of a partially allocated receipt forward', () => {
+    const laterItems = [
+      { id: 'old_year_fee', assessmentId: 'ay1', name: 'Old year fee', amount: 600 },
+      { id: 'new_year_fee', assessmentId: 'ay2', name: 'New year fee', amount: 1000 },
+    ];
+    const persistedCoverage = new Map([['old_year_fee', 600]]);
+    const remainder = remainingPaymentCredit(1000, [600]);
+    expect(remainder).toBe(400);
+
+    const result = applyLegacyPaymentsToStatementItems(laterItems, persistedCoverage, [
+      { id: 'partially_allocated_receipt', assessmentId: null, amount: remainder, paidAt: '2026-01-01T00:00:00.000Z' },
+    ]);
+    expect(result.coverage).toEqual(new Map([
+      ['old_year_fee', 600],
+      ['new_year_fee', 400],
+    ]));
+    expect(result.allocationsByPayment.get('partially_allocated_receipt')).toEqual([
+      { assessmentItemId: 'new_year_fee', itemName: 'New year fee', amount: 400 },
+    ]);
+  });
+
+  it('does not turn an over-allocated receipt into negative credit', () => {
+    expect(remainingPaymentCredit(500, [300, 250])).toBe(0);
+    expect(remainingPaymentCredit(500, [200, 100])).toBe(200);
   });
 
   it('does not invent fee-line allocations when there are no legacy payments', () => {
