@@ -161,6 +161,18 @@ async function main() {
   check('faculty cannot open accounting overview',
     (await call(faculty, '/finance/overview')).status === 403);
 
+  check('payment reference rejects oversized input before persistence',
+    (await call(accounting, '/finance/payments', {
+      method: 'POST',
+      body: {
+        studentId: mariaId,
+        assessmentId: mariaAssessment.id,
+        amount: 1,
+        method: 'CASH',
+        reference: 'R'.repeat(121),
+      },
+    })).status === 400);
+
   // Fee item CRUD and validation.
   const feeItem = requireStatus('accounting can create a fee item',
     await call(accounting, '/finance/fee-items', {
