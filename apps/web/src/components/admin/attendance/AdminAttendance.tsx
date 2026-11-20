@@ -32,6 +32,7 @@ import { todayIso } from '@/components/faculty/types';
 import {
   AttendanceCountStrip,
   AttendanceStatusBadge,
+  StaffAttendanceStatusBadge,
   RosterProgress,
   ScanKindBadge,
   ScanResultBadge,
@@ -386,7 +387,7 @@ function StaffTab({ payload }: { payload: StaffDayPayload | null }) {
                   </TD>
                   <TD className="font-mono text-[13px] text-ink-3">{row.employeeNo ?? '—'}</TD>
                   <TD>
-                    <AttendanceStatusBadge status={row.status} />
+                    <StaffAttendanceStatusBadge status={row.status} timeIn={row.timeIn} timeOut={row.timeOut} />
                   </TD>
                   <TD>
                     <TimeCell timeIn={row.timeIn} timeOut={row.timeOut} minutesLate={row.minutesLate} />
