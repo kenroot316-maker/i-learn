@@ -322,12 +322,16 @@ export class ReportsService {
             gradeLevel: true,
             levelType: true,
             program: true,
+            academicYearId: true,
             adviser: { select: { name: true } },
           },
         },
       },
     });
     if (!enrollment) throw new NotFoundException('Learner enrollment not found');
+    if (enrollment.section.academicYearId !== term.academicYear.id) {
+      throw new NotFoundException('Learner enrollment not found for this academic year');
+    }
 
     const loads = await tx.sectionSubject.findMany({
       where: { sectionId: enrollment.section.id, termId },
