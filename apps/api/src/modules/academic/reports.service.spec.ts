@@ -366,6 +366,71 @@ describe('ReportsService — Permanent record (SF10)', () => {
     expect(report.years[0].eligibility).toBe('Incomplete');
   });
 
+  it('collapses fully reviewed MAPEH components into one SF10 subject and term cell', async () => {
+    const components = [
+      { id: 'sub-music', code: 'MUSIC', name: 'Music' },
+      { id: 'sub-arts', code: 'ARTS', name: 'Arts' },
+      { id: 'sub-pe', code: 'PE', name: 'Physical Education' },
+      { id: 'sub-health', code: 'HEALTH', name: 'Health' },
+    ];
+    const parent = { id: 'sub-mapeh', code: 'MAPEH', name: 'MAPEH', components };
+    const loads = components.map((subject) => ({
+      id: `load-${subject.id}`,
+      termId: TERM_ID,
+      subject: { ...subject, parentSubject: parent, components: [] },
+      faculty: null,
+    }));
+    const tx = buildTx({
+      student: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'stu-maria', lrn: null,
+          person: { firstName: 'Maria', lastName: 'Santos', middleName: null, sex: 'F', birthDate: null },
+        }),
+      },
+      campus: { findUnique: jest.fn().mockResolvedValue({ name: 'HR Main Campus', slug: 'hr-main' }) },
+      enrollment: {
+        findMany: jest.fn().mockResolvedValue([{
+          id: 'enr-maria', status: 'ENROLLED',
+          academicYear: {
+            id: 'ay-2026-2027', code: '2026-2027',
+            startsAt: new Date('2026-06-01T00:00:00.000Z'),
+            endsAt: new Date('2027-03-31T00:00:00.000Z'),
+          },
+          section: {
+            id: 'sec-amethyst', name: 'Amethyst', gradeLevel: 'G7',
+            levelType: AcademicLevelType.JHS, program: null, adviser: null,
+          },
+        }]),
+      },
+      term: {
+        findUnique: jest.fn().mockResolvedValue(term),
+        findMany: jest.fn().mockResolvedValue([term]),
+      },
+      sectionSubject: { findMany: jest.fn().mockResolvedValue(loads) },
+      classRecordReview: {
+        findMany: jest.fn().mockResolvedValue(loads.map((load) => ({
+          sectionSubjectId: load.id, termId: TERM_ID,
+        }))),
+      },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([{
+          enrollmentId: 'enr-maria', sectionSubjectId: loads[0].id,
+          subjectId: parent.id, termId: TERM_ID,
+          component: GradeComponent.FINAL, rawScore: 88, baseScore: 100,
+          transmuted: 88, remarks: 'Passed',
+        }]),
+      },
+    });
+    const service = await buildService(tx);
+    const report = await service.sf10(CAMPUS, 'stu-maria');
+    expect(report.years[0].subjects).toEqual([
+      expect.objectContaining({ subjectId: 'sub-mapeh', code: 'MAPEH', name: 'MAPEH' }),
+    ]);
+    expect(report.years[0].terms[0].subjects).toEqual([
+      { subjectId: 'sub-mapeh', quarterly: 88 },
+    ]);
+  });
+
   it('does not count an unreviewed subject in a term as an incomplete SF10 cell', async () => {
     const tx = buildTx({
       student: {
