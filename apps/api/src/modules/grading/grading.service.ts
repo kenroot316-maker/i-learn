@@ -870,6 +870,9 @@ export class GradingService {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
       await this.lockGradebookScope(tx, scope);
+      // MAPEH is one learning area: do not freeze a component while a sibling
+      // class record remains unreviewed.
+      await this.assertMapehFamilyReviewed(tx, scope);
       // C3: the freeze is authorized by a REVIEWED record — finalize alone only
       // submits the record for the principal/registrar review.
       const review = await tx.classRecordReview.findUnique({
@@ -1681,6 +1684,34 @@ export class GradingService {
     });
     const loadIds = [...new Set([scope.loadId, ...familyLoads.map((load) => load.id)])].sort();
     for (const loadId of loadIds) await this.lockGradebookLoad(tx, loadId);
+  }
+
+  private async assertMapehFamilyReviewed(tx: Tx, scope: GradeScope): Promise<void> {
+    if (!scope.mapehFamily) return;
+    const familyLoads = await tx.sectionSubject.findMany({
+      where: {
+        sectionId: scope.sectionId,
+        termId: scope.termId,
+        subjectId: { in: scope.mapehFamily.components.map((component) => component.subjectId) },
+      },
+      select: { id: true, subjectId: true },
+    });
+    const loadBySubject = new Map(familyLoads.map((load) => [load.subjectId, load.id]));
+    const requiredLoadIds = scope.mapehFamily.components.map((component) => loadBySubject.get(component.subjectId));
+    if (requiredLoadIds.some((id) => !id)) {
+      throw new ConflictException('The MAPEH record cannot be locked until every component has a teaching load.');
+    }
+    const reviews = await tx.classRecordReview.findMany({
+      where: { sectionSubjectId: { in: requiredLoadIds as string[] }, termId: scope.termId },
+      select: { sectionSubjectId: true, status: true },
+    });
+    const reviewedIds = new Set(
+      reviews.filter((review) => review.status === ClassRecordReviewStatus.REVIEWED)
+        .map((review) => review.sectionSubjectId),
+    );
+    if (requiredLoadIds.some((id) => !id || !reviewedIds.has(id))) {
+      throw new ConflictException('All MAPEH component class records must be reviewed before the learning area can be locked.');
+    }
   }
 
   private gradeWhere(scope: GradeScope, enrollmentIds: string[]): Prisma.GradeWhereInput {
