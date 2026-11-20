@@ -143,7 +143,7 @@ export default function FinanceReportsPage() {
       ['TOTAL REFUNDS', '', '', '', '', '', csvCell((-data.totals.refundedAmount).toFixed(2)), '', ''].join(','),
       ['NET CASH', '', '', '', '', '', csvCell(data.totals.netAmount.toFixed(2)), '', ''].join(','),
     ];
-    return [header.join(','), ...receiptLines, ...refundLines, '', ...summaryLines].join('\\r\\n');
+    return [header.join(','), ...receiptLines, ...refundLines, '', ...summaryLines].join('\r\n');
   }, [data]);
 
   function exportCsv() {
