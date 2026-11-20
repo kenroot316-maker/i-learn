@@ -374,6 +374,16 @@ async function main() {
   const campusAdmin = session.campusadmin;
   const oversightBoard = await call(campusAdmin.token, `/tasks/${other}/board`);
   checkEq('campus oversight can review the faculty task board', oversightBoard.status, 200);
+  const oversightDirectory = await call(campusAdmin.token, '/tasks');
+  checkEq('campus oversight can open the campus task directory', oversightDirectory.status, 200);
+  check('campus task directory includes faculty-authored tasks for review',
+    (oversightDirectory.body?.tasks ?? []).some((task) => task.id === other),
+    JSON.stringify((oversightDirectory.body?.tasks ?? []).map((task) => task.id)));
+  const colleagueDirectory = await call(faculty2.token, '/tasks');
+  checkEq('faculty task directory remains available', colleagueDirectory.status, 200);
+  check('faculty task directory does not expose another teacher’s tasks',
+    !(colleagueDirectory.body?.tasks ?? []).some((task) => task.id === other),
+    JSON.stringify((colleagueDirectory.body?.tasks ?? []).map((task) => task.id)));
   const oversightEdit = await call(campusAdmin.token, `/tasks/${other}`, {
     method: 'PATCH',
     body: { title: 'Unauthorized oversight edit' },
