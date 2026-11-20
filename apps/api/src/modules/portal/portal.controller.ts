@@ -147,7 +147,7 @@ export class PortalController {
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user, campusId);
-      return buildFaithPayload(tx, identity.studentId!);
+      return buildFaithPayload(tx, identity.studentId!, campusId);
     });
   }
 
