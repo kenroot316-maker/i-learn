@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   AttendanceMode,
   AttendanceStatus,
+  Role,
   EnrollmentStatus,
   Prisma,
   ScanKind,
@@ -328,10 +329,23 @@ export class AttendanceScansService {
   /* ------------------------------- recent scans ----------------------------- */
 
   /** The kiosk's own ticker: the last N reads on this campus, newest first. */
-  async recent(campusId: string, limit = 10) {
+  async recent(campusId: string, limit = 10, caller?: AuthUser) {
     await assertFeatureEnabled(this.prisma, campusId, 'attendance.idScan');
     return withTenant(this.prisma, campusId, async (tx) => {
       const scans = await tx.attendanceScan.findMany({
+        where:
+          caller?.role === Role.FACULTY
+            ? {
+                session: {
+                  is: {
+                    OR: [
+                      { load: { facultyId: caller.sub } },
+                      { loadId: null, section: { adviserId: caller.sub } },
+                    ],
+                  },
+                },
+              }
+            : undefined,
         include: {
           student: { include: { person: true } },
           staffUser: { select: { id: true, name: true } },
