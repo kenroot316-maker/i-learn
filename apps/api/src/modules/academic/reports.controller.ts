@@ -70,7 +70,7 @@ export class ReportsController {
       query.enrollmentId,
       query.termId,
     );
-    const filename = `SF9_${fileSafe(report.learner.name)}_${report.term.code}.csv`;
+    const filename = `SF9_${fileSafe(report.learner.name)}_${fileSafe(report.term.code)}.csv`;
     res.set({
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${filename}"`,
@@ -90,7 +90,7 @@ export class ReportsController {
       query.termId,
     );
     const filename = `SF9-batch_${fileSafe(reports[0]?.section.name ?? 'section')}_${
-      reports[0]?.term.code ?? 'term'
+      fileSafe(reports[0]?.term.code ?? 'term')
     }.csv`;
     res.set({
       'Content-Type': 'text/csv; charset=utf-8',
@@ -115,7 +115,7 @@ export class ReportsController {
   @Roles(...REPORTS_ROLES)
   async sf5Csv(@Query() query: Sf5QueryDto, @Res({ passthrough: true }) res: Response) {
     const report = await this.reports.sf5(requireTenantCampusId(), query.sectionId, query.termId);
-    const filename = `SF5_${fileSafe(report.section.name)}_${report.term.code}.csv`;
+    const filename = `SF5_${fileSafe(report.section.name)}_${fileSafe(report.term.code)}.csv`;
     res.set({
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${filename}"`,
@@ -132,7 +132,7 @@ export class ReportsController {
       query.termId,
       query.levelType,
     );
-    const filename = `SF6_${fileSafe(report.gradeLevel)}_${report.term.code}.csv`;
+    const filename = `SF6_${fileSafe(report.gradeLevel)}_${fileSafe(report.term.code)}.csv`;
     res.set({
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${filename}"`,
