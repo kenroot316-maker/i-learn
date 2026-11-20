@@ -299,7 +299,10 @@ export async function allocateConfirmedPayment(
           studentId: payment.studentId,
           status: PaymentStatus.CONFIRMED,
           id: { not: payment.id },
-          assessmentId: { in: assessments.map((assessment) => assessment.id) },
+          OR: [
+            { assessmentId: { in: assessments.map((assessment) => assessment.id) } },
+            ...(payment.assessmentId ? [] : [{ assessmentId: null }]),
+          ],
           allocations: { none: {} },
         },
         orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
@@ -401,13 +404,20 @@ export function applyLegacyPaymentsToStatementItems(
   }
 
   const allocationsByPayment = new Map<string, Array<{ assessmentItemId: string; itemName: string; amount: number }>>();
+  const allItemsInFifoOrder = [...itemsByAssessment.values()].flat();
   const orderedPayments = [...legacyPayments].sort(
     (a, b) => new Date(a.paidAt).getTime() - new Date(b.paidAt).getTime() || a.id.localeCompare(b.id),
   );
   for (const payment of orderedPayments) {
     let remaining = Math.max(0, round2(payment.amount));
     const allocations: Array<{ assessmentItemId: string; itemName: string; amount: number }> = [];
-    for (const item of itemsByAssessment.get(payment.assessmentId) ?? []) {
+    // A legacy receipt without an assessment link is account-level credit.
+    // The existing balance guard nets that credit against all assessments, so
+    // FIFO must materialize it across the same account-wide fee lines here.
+    const targetItems = payment.assessmentId
+      ? (itemsByAssessment.get(payment.assessmentId) ?? [])
+      : allItemsInFifoOrder;
+    for (const item of targetItems) {
       if (remaining <= ALLOCATION_EPSILON) break;
       const alreadyCovered = coverage.get(item.id) ?? 0;
       const room = Math.max(0, round2(item.amount - alreadyCovered));
