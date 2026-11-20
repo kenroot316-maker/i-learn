@@ -539,6 +539,7 @@ export class FinanceController {
           })),
         legacyPayments.map((payment) => ({
           id: payment.id,
+          studentId: payment.studentId,
           assessmentId: payment.assessmentId,
           amount: payment.amount,
           paidAt: payment.paidAt,
