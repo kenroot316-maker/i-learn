@@ -204,8 +204,11 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
     const reviewedLoadIds = new Set(componentReviews.map((review) => review.sectionSubjectId));
     mapehApproval.set(
       key,
-      allComponentsHaveLoads && componentLoadIds.length === componentIds.length &&
-        componentLoadIds.every((id) => reviewedLoadIds.has(id)),
+      allComponentsHaveLoads &&
+        componentIds.every((subjectId) => {
+          const loadId = componentLoadBySubject.get(subjectId);
+          return Boolean(loadId && reviewedLoadIds.has(loadId));
+        }),
     );
   }
   const publishedGrades = grades.filter((grade) => {
