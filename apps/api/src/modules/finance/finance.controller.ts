@@ -113,10 +113,15 @@ export class StatementPaymentHistoryQueryDto {
 
   @IsOptional()
   @IsString()
+  @Matches(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/, {
+    message: 'cursorPaidAt must be an ISO UTC timestamp with milliseconds.',
+  })
   cursorPaidAt?: string;
 
   @IsOptional()
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
   cursorId?: string;
 }
 
@@ -959,8 +964,13 @@ export class FinanceController {
       throw new BadRequestException('Both cursorPaidAt and cursorId are required together.');
     }
     const cursorDate = query.cursorPaidAt ? new Date(query.cursorPaidAt) : null;
-    if (cursorDate && !Number.isFinite(cursorDate.getTime())) {
-      throw new BadRequestException('cursorPaidAt must be a valid ISO date.');
+    if (
+      cursorDate &&
+      (!Number.isFinite(cursorDate.getTime()) || cursorDate.toISOString() !== query.cursorPaidAt)
+    ) {
+      throw new BadRequestException(
+        'cursorPaidAt must be a canonical ISO UTC timestamp with milliseconds.',
+      );
     }
     const where: Prisma.PaymentWhereInput = { campusId };
     if (query.method) where.method = query.method;
