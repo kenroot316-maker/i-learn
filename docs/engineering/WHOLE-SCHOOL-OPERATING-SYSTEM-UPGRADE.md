@@ -1605,3 +1605,15 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - Unreferenced uploads remain deletable by their owner.
 
 **Regression coverage added:** The Tasks verifier checks that an unused upload can be deleted, but both the uploader and campus administrator receive 409 when attempting to delete a file already attached to submitted coursework. These tests are committed but have not run because CI runner provisioning is failing before job steps begin.
+
+
+### Security audit finding and remediation — cross-campus staff badge resolution (2026-11-21)
+
+**Finding:** Attendance badge resolution looked up staff by globally unique `User.employeeNo` without a campus predicate. The `User` table has no row-level security policy, so a staff badge from another campus could resolve while a scanner was operating inside the current campus tenant. The scan could then create a `StaffAttendance` row for the foreign user's ID but stamped with the scanning campus, corrupting attendance ownership and hiding the row from the employee's actual campus.
+
+**Fix committed:**
+- Staff badge lookup now requires the employee account to belong to the active tenant campus, be active, and not be a STUDENT or PARENT account.
+- Self-service staff scans apply the same campus, active-account and non-learner role checks.
+- Student LRN resolution remains tenant-scoped through the Student table's existing RLS policy.
+
+**Regression coverage added:** The attendance integration verifier creates a disposable FACULTY account in a second campus, attempts to scan that employee number in the first campus, expects UNKNOWN, verifies no foreign StaffAttendance row was created, and cleans up the fixture. The verifier has not executed; CI runner provisioning remains blocked before job steps.
