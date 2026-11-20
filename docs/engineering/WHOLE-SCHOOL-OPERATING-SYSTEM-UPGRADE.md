@@ -1251,3 +1251,55 @@ Use barriers/latches to make races deterministic rather than relying on timing s
 6. No production migration or deployment occurs until explicitly approved.
 
 **Test implementation boundary:** these cases must not be represented as passing until actual executable tests exist and have been run. No sensitive endpoints or schema should be implemented solely to make this test plan executable before policy approval.
+
+
+### Existing automated test infrastructure and safe execution strategy (2026-11-20)
+
+#### Repository findings (read from this branch)
+
+The repository already defines these root/workspace commands:
+
+- `npm run test` delegates to `apps/api` Jest.
+- `npm run typecheck` runs workspace typechecks.
+- `npm run build` builds the shared package, API, and web app.
+- `npm run db:push` uses `scripts/db/push-safe.mjs`; it explicitly blocks schema push when `NODE_ENV=production` unless an override is set.
+- `npm run db:seed` uses `scripts/db/seed-safe.mjs`; it blocks demo seeding when `NODE_ENV=production`.
+- API Jest config is embedded in `apps/api/package.json`: tests are `*.spec.ts` under API `src`, using Jest and ts-jest.
+- Web workspace currently defines typecheck/build scripts but no browser-test script in its package manifest.
+
+The existing GitHub Actions workflow `.github/workflows/ci.yml` has two jobs:
+
+1. **verify** — Node 22, `npm ci`, non-blocking full npm audit report, blocking high/critical production dependency audit, shared build, workspace typecheck, API Jest tests, and production builds.
+2. **browser-and-feature-integration** — depends on verify; provisions an ephemeral PostgreSQL 17 service named `ilearn_test`; pushes schema and applies existing SQL guards; seeds synthetic demo tenants; creates a non-superuser, `NOBYPASSRLS` runtime role named `aass_app`; applies RLS; verifies Admissions RLS; starts API and web production builds locally; runs Chrome route/modal/overflow checks and existing feature matrices for Elections, Tasks, Attendance, Admissions, Finance, Academic/Grading, Faith Formation, Family Communications, User/Profile Security, and Network/Tenancy. It reseeds and reapplies RLS between feature suites and attempts a final clean seed in an `always()` step.
+
+The existing RLS application script applies `scripts/db/001-rls.sql` and `scripts/db/002-indexes.sql` sequentially with `ON_ERROR_STOP=1`. Its `--dry-run` mode is a preview only. The Admissions RLS probe explicitly checks that its runtime role is neither superuser nor `BYPASSRLS`, and uses rolled-back fixtures for denial measurements.
+
+#### Important workflow trigger detail
+
+The current workflow runs on pushes to all branches, but its `pull_request` trigger is filtered to PRs targeting `main`. PR #33 currently targets `fix/tenant-scope-campus-directory-2026-11-19`, not `main`. Therefore, do not assume a pull-request event will run for this PR; branch pushes should still match the push trigger. If PR-targeted checks are desired for non-main base branches, update the workflow trigger deliberately in a separate reviewed change.
+
+#### Recommended safe test environment for Discipline and Student Welfare
+
+Use the existing ephemeral GitHub Actions PostgreSQL service as the default integration environment. Do not point these tests at production Neon, the existing QA Neon branch, a developer's shared database, or any database containing real student records.
+
+When policy approvals and implementation exist, add a dedicated, clearly named confidential-workflow suite to the integration job:
+
+1. Start from a newly provisioned disposable PostgreSQL service for that workflow run.
+2. Install dependencies from the committed lockfile with `npm ci`; never run unpinned global tooling.
+3. Apply the Prisma schema to this disposable database only, then apply all relevant SQL migrations and RLS policies in documented order.
+4. Create the runtime role as a non-owner, non-superuser, `NOBYPASSRLS` role. Run API integration tests using that role, not the schema owner.
+5. Seed only synthetic users, campuses, guardians, cases, and unique secret-marker strings. Do not copy production/QA rows or uploaded evidence.
+6. Use an isolated temporary upload directory or private test object-store namespace. Set CI-only signing/JWT secrets; use mock payments and external notification providers disabled.
+7. Run the domain-specific Jest/API suite and direct PostgreSQL RLS denial probes. Verify both positive and negative access cases, including unassigned, revoked, expired, cross-campus, cross-domain, conflict-of-interest, and field-level restrictions.
+8. Keep evidence and logs free of case narratives; upload only redacted test reports and screenshots. Retain artifacts briefly.
+9. Recreate or drop the database at job end. No shared Neon branch, production deployment, or persistent student record is needed.
+
+Do not add the new suite as a placeholder command before executable tests exist. Once implemented, use an explicit command such as `node scripts/verify/confidential-workflows.mjs` only if that script is actually created and reviewed. Otherwise, place service-level cases in Jest and database denial probes in a real checked-in verifier, and wire only those real paths into CI.
+
+#### Current limitations and release interpretation
+
+- This inspection verifies repository configuration and script contents, not that the workflow currently passes.
+- The CI integration job provisions its own PostgreSQL service; it does not require the local developer's database or Neon.
+- Existing scripts include destructive-capable schema push and demo seed commands. Their production guards are useful but do not make them safe for a shared QA database. Run them only against a disposable database whose connection target has been positively checked.
+- The current local execution environment still has no repository checkout or installed project dependencies, so these commands have not been run here.
+- No new database, CI workflow, confidential schema, endpoint, evidence bucket, or production setting was created or changed by this inspection.
