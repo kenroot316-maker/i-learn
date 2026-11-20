@@ -345,6 +345,7 @@ export class ReportsService {
     const grades = await tx.grade.findMany({
       where: { enrollmentId, termId },
       select: {
+        sectionSubjectId: true,
         subjectId: true,
         component: true,
         rawScore: true,
@@ -362,7 +363,7 @@ export class ReportsService {
 
     const bySubject = new Map<string, GradeLikeRow[]>();
     for (const grade of grades) {
-      if (!loads.some((load) => load.subject.id === grade.subjectId && publishedLoadIds.has(load.id))) continue;
+      if (!grade.sectionSubjectId || !publishedLoadIds.has(grade.sectionSubjectId)) continue;
       const bucket = bySubject.get(grade.subjectId) ?? [];
       bucket.push(grade);
       bySubject.set(grade.subjectId, bucket);
@@ -566,6 +567,7 @@ export class ReportsService {
           where: { enrollmentId: enrollment.id, termId: { in: termIds } },
           select: {
             termId: true,
+            sectionSubjectId: true,
             subjectId: true,
             component: true,
             rawScore: true,
@@ -582,10 +584,9 @@ export class ReportsService {
         })
       : [];
     const publishedLoadIds = new Set(reviewedLoads.map((review) => review.sectionSubjectId));
-    const publishedTermSubjectKeys = new Set(
-      loads.filter((load) => publishedLoadIds.has(load.id)).map((load) => `${load.termId}:${load.subject.id}`),
+    const publishedGrades = grades.filter(
+      (grade) => Boolean(grade.sectionSubjectId && publishedLoadIds.has(grade.sectionSubjectId)),
     );
-    const publishedGrades = grades.filter((grade) => publishedTermSubjectKeys.has(`${grade.termId}:${grade.subjectId}`));
     const attendance = await tx.attendanceRecord.findMany({
       where: { enrollmentId: enrollment.id },
       select: { status: true },
@@ -841,9 +842,6 @@ export class ReportsService {
       select: { sectionSubjectId: true },
     });
     const publishedLoadIds = new Set(reviewedLoads.map((review) => review.sectionSubjectId));
-    const publishedSubjectIds = new Set(
-      loads.filter((load) => publishedLoadIds.has(load.id)).map((load) => load.subject.id),
-    );
     // A subject may appear twice on a section's schedule set (two loads) — the
     // report card grades the SUBJECT once, so columns are deduplicated by id.
     const subjectById = new Map<string, ReportSubject>();
@@ -884,6 +882,7 @@ export class ReportsService {
           where: { enrollmentId: { in: enrollmentIds }, termId },
           select: {
             enrollmentId: true,
+            sectionSubjectId: true,
             subjectId: true,
             component: true,
             rawScore: true,
@@ -896,7 +895,7 @@ export class ReportsService {
 
     const byEnrollment = new Map<string, Map<string, GradeLikeRow[]>>();
     for (const grade of grades) {
-      if (!publishedSubjectIds.has(grade.subjectId)) continue;
+      if (!grade.sectionSubjectId || !publishedLoadIds.has(grade.sectionSubjectId)) continue;
       const subjectBucket = byEnrollment.get(grade.enrollmentId) ?? new Map<string, GradeLikeRow[]>();
       const rows = subjectBucket.get(grade.subjectId) ?? [];
       rows.push(grade);
