@@ -10,6 +10,7 @@ import {
   round2,
   settledTotal,
   summarizeCollectionsCash,
+  summarizeCollectionsByMethod,
 } from './finance.rules';
 
 /**
@@ -17,6 +18,25 @@ import {
  * state machine (H5), the settled-money exclusion that every balance leans on,
  * and the bulk-assessment (H6) scope resolution, without touching Prisma.
  */
+
+describe('summarizeCollectionsByMethod — net cash by tender', () => {
+  it('subtracts refunds from the original tender method without hiding gross receipts', () => {
+    expect(summarizeCollectionsByMethod(
+      [
+        { amount: 1000, method: 'CASH' },
+        { amount: 500, method: 'GCASH' },
+      ],
+      [
+        { amount: 300, method: 'CASH' },
+        { amount: 700, method: 'BANK_TRANSFER' },
+      ],
+    )).toEqual({
+      grossByMethod: { CASH: 1000, GCASH: 500 },
+      refundedByMethod: { CASH: 300, BANK_TRANSFER: 700 },
+      netByMethod: { CASH: 700, GCASH: 500, BANK_TRANSFER: -700 },
+    });
+  });
+});
 
 describe('assertVoidable — the void state machine (H5)', () => {
   it('lets a CONFIRMED payment void', () => {
