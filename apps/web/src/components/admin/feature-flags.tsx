@@ -78,15 +78,15 @@ export function FeatureFlagsEditor({
   }, [resetKey, flags]);
 
   function emit(nextResolved: Record<FeatureKey, boolean>, nextTier: 'STANDARD' | 'ADVANCED') {
-    const next: Record<string, unknown> = {};
-    // Only keys with something enabled are written — an all-off campus gets `{}`,
-    // which fails closed exactly like a campus never configured.
+    // Preserve unrelated campus rules stored beside licensed feature flags.
+    const next: Record<string, unknown> = { ...(flags ?? {}) };
     if (nextResolved.elections || nextResolved['elections.advanced']) {
       next.elections = {
         enabled: nextResolved.elections,
-        // tier only matters while elections are on; ADVANCED implies the base flag.
         tier: nextResolved['elections.advanced'] ? 'ADVANCED' : nextTier,
       };
+    } else {
+      delete next.elections;
     }
     if (nextResolved.tasks || nextResolved['tasks.onlineQuizzes'] || nextResolved['tasks.analytics']) {
       next.tasks = {
@@ -94,10 +94,16 @@ export function FeatureFlagsEditor({
         onlineQuizzes: nextResolved['tasks.onlineQuizzes'],
         analytics: nextResolved['tasks.analytics'],
       };
+    } else {
+      delete next.tasks;
     }
-    if (nextResolved['attendance.idScan']) {
-      next.attendance = { idScan: true };
-    }
+    const currentAttendance = next.attendance && typeof next.attendance === 'object' && !Array.isArray(next.attendance)
+      ? next.attendance as Record<string, unknown> : {};
+    const nextAttendance = { ...currentAttendance };
+    if (nextResolved['attendance.idScan']) nextAttendance.idScan = true;
+    else delete nextAttendance.idScan;
+    if (Object.keys(nextAttendance).length) next.attendance = nextAttendance;
+    else delete next.attendance;
     onChange(next);
   }
 
