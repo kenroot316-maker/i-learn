@@ -130,6 +130,7 @@ export class AttendanceScansService {
         if (!session) throw new NotFoundException('Attendance session not found');
 
         const scannedAt = new Date();
+        const attendanceDate = today();
         const kind = dto.kind === 'IN' ? ScanKind.IN : ScanKind.OUT;
         const base: ScanBase = {
           sessionId: session.id,
@@ -164,6 +165,7 @@ export class AttendanceScansService {
             kind,
             scannedAt,
             window: { startsAt: session.startsAt, endsAt: session.endsAt },
+            attendanceDate,
             graceMinutes: session.graceMinutes,
             sessionId: session.id,
             idValue: dto.idValue,
@@ -283,6 +285,7 @@ export class AttendanceScansService {
     try {
       return await withTenant(this.prisma, campusId, async (tx) => {
         const scannedAt = new Date();
+        const attendanceDate = today();
         const kind = dto.kind === 'IN' ? ScanKind.IN : ScanKind.OUT;
         const idValue = dto.idValue ?? caller.sub;
 
@@ -308,7 +311,8 @@ export class AttendanceScansService {
           person,
           kind,
           scannedAt,
-          window: windowFor(today(), scheduleEntries(person.workSchedule)),
+          window: windowFor(attendanceDate, scheduleEntries(person.workSchedule)),
+          attendanceDate,
           graceMinutes: 15,
           sessionId: null,
           idValue,
@@ -613,6 +617,7 @@ export class AttendanceScansService {
       kind: ScanKind;
       scannedAt: Date;
       window: ScanWindow;
+      attendanceDate: Date;
       graceMinutes: number;
       sessionId: string | null;
       idValue: string;
@@ -633,7 +638,7 @@ export class AttendanceScansService {
       scannedAt: input.scannedAt,
     };
 
-    const date = today();
+    const date = input.attendanceDate;
     const dedupKey = dedupKeyFor(
       input.sessionId,
       input.person.userId,
