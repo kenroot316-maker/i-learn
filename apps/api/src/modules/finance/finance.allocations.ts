@@ -666,7 +666,6 @@ export async function buildStudentStatement(
           { assessmentId: { in: assessments.map((assessment) => assessment.id) } },
           { assessmentId: null },
         ],
-        allocations: { none: {} },
       },
       orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
       select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { select: { amount: true } } },
