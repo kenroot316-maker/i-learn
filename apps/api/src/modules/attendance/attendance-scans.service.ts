@@ -553,7 +553,7 @@ export class AttendanceScansService {
     // row (same enrollment, load/homeroom scope, and date). Session row locks
     // alone do not serialize those requests. Lock the actual record identity
     // before the read/create sequence to prevent a concurrent unique-key race.
-    const recordScope = input.session.loadId ?? `homeroom:${input.session.id}`;
+    const recordScope = input.session.loadId ?? 'homeroom';
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(
       hashtext(${`student-attendance:${input.campusId}:${input.enrollmentId}:${recordScope}:${isoDay(input.session.date)}`})
     )`;
