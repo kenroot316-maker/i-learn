@@ -49,6 +49,25 @@ export function effectivePaidByAssessment(rows: AssessmentCoverageRow[]): Map<st
   return paid;
 }
 
+/** Add legacy confirmed receipts that have no allocation rows but retain a
+ * direct assessment link. Ownership is checked before adding the amount. */
+export function includeLegacyPaidByAssessment(
+  paid: Map<string, number>,
+  rows: Array<{
+    assessmentId: string;
+    assessmentStudentId: string;
+    paymentStudentId: string;
+    amount: number;
+  }>,
+): Map<string, number> {
+  const result = new Map(paid);
+  for (const row of rows) {
+    if (row.assessmentStudentId !== row.paymentStudentId) continue;
+    result.set(row.assessmentId, round2((result.get(row.assessmentId) ?? 0) + row.amount));
+  }
+  return result;
+}
+
 /**
  * Outstanding balance from fee-item allocations. Legacy confirmed payments
  * that predate allocation rows retain their old assessment link; legacy
