@@ -369,7 +369,8 @@ export class ReportsService {
       bySubject.set(grade.subjectId, bucket);
     }
 
-    const subjects = loads
+    const publishedLoads = loads.filter((load) => publishedLoadIds.has(load.id));
+    const subjects = publishedLoads
       .slice()
       .sort((a, b) => a.subject.name.localeCompare(b.subject.name))
       .map((load) => {
@@ -584,6 +585,7 @@ export class ReportsService {
         })
       : [];
     const publishedLoadIds = new Set(reviewedLoads.map((review) => review.sectionSubjectId));
+    const publishedLoads = loads.filter((load) => publishedLoadIds.has(load.id));
     const publishedGrades = grades.filter(
       (grade) => Boolean(grade.sectionSubjectId && publishedLoadIds.has(grade.sectionSubjectId)),
     );
@@ -595,7 +597,7 @@ export class ReportsService {
     // Rows: the year's subjects — loads may repeat the subject per term, so
     // dedupe by id exactly like the SF5 matrix does.
     const subjectById = new Map<string, ReportSubject>();
-    for (const load of loads) {
+    for (const load of publishedLoads) {
       if (!subjectById.has(load.subject.id)) {
         subjectById.set(load.subject.id, {
           subjectId: load.subject.id,
@@ -619,7 +621,7 @@ export class ReportsService {
     // Columns: only the terms that actually carry loads or grades — a summer
     // term with nothing scheduled prints no empty quarter column.
     const termsWithData = new Set<string>([
-      ...loads.map((load) => load.termId),
+      ...publishedLoads.map((load) => load.termId),
       ...publishedGrades.map((grade) => grade.termId),
     ]);
     const termEntries: Sf10TermEntry[] = terms
@@ -845,7 +847,7 @@ export class ReportsService {
     // A subject may appear twice on a section's schedule set (two loads) — the
     // report card grades the SUBJECT once, so columns are deduplicated by id.
     const subjectById = new Map<string, ReportSubject>();
-    for (const load of loads) {
+    for (const load of publishedLoads) {
       if (!subjectById.has(load.subject.id)) {
         subjectById.set(load.subject.id, {
           subjectId: load.subject.id,
