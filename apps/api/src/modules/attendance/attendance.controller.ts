@@ -39,14 +39,20 @@ const ATTENDANCE_READ: Role[] = [
   Role.DEAN,
   Role.FACULTY,
 ];
-const ATTENDANCE_WRITE: Role[] = ATTENDANCE_READ;
+/**
+ * Manual attendance changes and session lifecycle are operational actions,
+ * not read-only oversight. Teachers manage their own classes in the service;
+ * the Registrar administers records campus-wide. Campus Admin, Principal and
+ * Dean retain visibility but do not directly alter learner attendance.
+ */
+const ATTENDANCE_WRITE: Role[] = [Role.SUPER_ADMIN, Role.REGISTRAR, Role.FACULTY];
 /**
  * Who may hold a scanner. Deliberately broader than "owns this class": manning
  * a station is not taking your own attendance, and a learner or a parent is
  * deliberately excluded — otherwise a student account could mark a teacher
  * present at the gate.
  */
-const ATTENDANCE_SCAN: Role[] = ATTENDANCE_WRITE;
+const ATTENDANCE_SCAN: Role[] = ATTENDANCE_READ;
 
 /**
  * Who may read the *whole campus's* staff attendance.
