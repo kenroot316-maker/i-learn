@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -86,9 +86,11 @@ export function FeeStatement({
   const [paymentsLoadingMore, setPaymentsLoadingMore] = useState(false);
   const [paymentsError, setPaymentsError] = useState<string | null>(null);
   const [paymentsReload, setPaymentsReload] = useState(0);
+  const historyRequestRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    historyRequestRef.current += 1;
     setPaymentsLoading(true);
     setPaymentsError(null);
     api<StatementPaymentPage>(`/finance/students/${studentId}/statement/payments?limit=50`)
@@ -109,6 +111,7 @@ export function FeeStatement({
 
   async function loadMorePayments() {
     if (!paymentCursor || paymentsLoadingMore) return;
+    const requestGeneration = historyRequestRef.current;
     setPaymentsLoadingMore(true);
     setPaymentsError(null);
     const params = new URLSearchParams({
@@ -120,6 +123,7 @@ export function FeeStatement({
       const result = await api<StatementPaymentPage>(
         `/finance/students/${studentId}/statement/payments?${params.toString()}`,
       );
+      if (requestGeneration !== historyRequestRef.current) return;
       setPayments((current) => [...current, ...result.payments]);
       setPaymentCursor(result.page.nextCursor);
       setPaymentsHasMore(result.page.hasMore);
