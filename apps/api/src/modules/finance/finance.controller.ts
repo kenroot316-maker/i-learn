@@ -1212,15 +1212,15 @@ export class FinanceController {
         where: { campusId },
         include: {
           student: { select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } } },
-          items: { select: { id: true } },
+          items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
         },
         orderBy: { createdAt: 'asc' },
       });
 
-      // FIFO can spread one unlinked receipt across multiple academic years.
-      // payment.assessmentId is therefore not a reliable source for per-
-      // assessment paid totals. Rebuild them from confirmed fee-item
-      // allocations, rejecting cross-student legacy/corrupt references.
+      // Rebuild item-level coverage so legacy account credits can be
+      // applied FIFO across each student's own oldest assessment items.
+      // Grouping by student is essential: one learner's credit must never
+      // reduce another learner's aging balance.
       const assessmentItemIds = assessments.flatMap((assessment) =>
         assessment.items.map((item) => item.id),
       );
@@ -1232,6 +1232,7 @@ export class FinanceController {
               payment: { campusId, status: PaymentStatus.CONFIRMED },
             },
             select: {
+              assessmentItemId: true,
               amount: true,
               assessmentItem: {
                 select: {
@@ -1243,48 +1244,76 @@ export class FinanceController {
             },
           })
         : [];
-      const allocatedPaidByAssessment = effectivePaidByAssessment(
-        allocationRows.map((allocation) => ({
-          assessmentId: allocation.assessmentItem.assessmentId,
-          assessmentStudentId: allocation.assessmentItem.assessment.studentId,
-          paymentStudentId: allocation.payment.studentId,
-          amount: allocation.amount,
-          paymentStatus: allocation.payment.status,
-        })),
+      const allocatedCoverage = effectiveCoverageByItem(
+        allocationRows
+          .filter((allocation) =>
+            allocation.payment.studentId === allocation.assessmentItem.assessment.studentId,
+          )
+          .map((allocation) => ({
+            assessmentItemId: allocation.assessmentItemId,
+            amount: allocation.amount,
+            paymentStatus: allocation.payment.status,
+          })),
       );
 
-      // Pre-FIFO receipts have no PaymentAllocation rows. Preserve their
-      // original assessment attribution in aging, but only when the payment
-      // and assessment belong to the same student.
+      // Pre-FIFO receipts have no allocation rows. Linked receipts retain
+      // assessment scope; unlinked receipts are account-level credit and are
+      // applied FIFO across this student's assessment years.
       const legacyPayments = assessments.length
         ? await tx.payment.findMany({
             where: {
               campusId,
               status: PaymentStatus.CONFIRMED,
-              assessmentId: { in: assessments.map((assessment) => assessment.id) },
+              OR: [
+                { assessmentId: { in: assessments.map((assessment) => assessment.id) } },
+                { assessmentId: null },
+              ],
               allocations: { none: {} },
             },
-            select: { assessmentId: true, studentId: true, amount: true },
+            select: { id: true, assessmentId: true, studentId: true, amount: true, paidAt: true },
           })
         : [];
-      const studentByAssessment = new Map<string, string>(
-        assessments.map(
-          (assessment): [string, string] => [assessment.id, assessment.studentId],
-        ),
+
+      const statementItems = assessments.flatMap((assessment) =>
+        assessment.items.map((item) => ({
+          id: item.id,
+          assessmentId: assessment.id,
+          name: item.name,
+          amount: item.amount,
+          studentId: assessment.studentId,
+        })),
       );
-      const paidByAssessment = includeLegacyPaidByAssessment(
-        allocatedPaidByAssessment,
-        legacyPayments.flatMap((payment) =>
-          payment.assessmentId
-            ? [{
-                assessmentId: payment.assessmentId,
-                assessmentStudentId: studentByAssessment.get(payment.assessmentId) ?? '',
-                paymentStudentId: payment.studentId,
-                amount: payment.amount,
-              }]
-            : [],
-        ),
-      );
+      const paidByAssessment = new Map<string, number>();
+      const studentIds = [...new Set(assessments.map((assessment) => assessment.studentId))];
+      for (const studentId of studentIds) {
+        const studentItems = statementItems
+          .filter((item) => item.studentId === studentId)
+          .map(({ id, assessmentId, name, amount }) => ({ id, assessmentId, name, amount }));
+        const studentItemIds = new Set(studentItems.map((item) => item.id));
+        const initialCoverage = new Map(
+          [...allocatedCoverage].filter(([itemId]) => studentItemIds.has(itemId)),
+        );
+        const reconciled = applyLegacyPaymentsToStatementItems(
+          studentItems,
+          initialCoverage,
+          legacyPayments
+            .filter((payment) => payment.studentId === studentId)
+            .map((payment) => ({
+              id: payment.id,
+              assessmentId: payment.assessmentId,
+              amount: payment.amount,
+              paidAt: payment.paidAt,
+            })),
+        ).coverage;
+        for (const assessment of assessments) {
+          if (assessment.studentId !== studentId) continue;
+          const paid = assessment.items.reduce(
+            (sum, item) => sum + (reconciled.get(item.id) ?? 0),
+            0,
+          );
+          paidByAssessment.set(assessment.id, Math.round(paid * 100) / 100);
+        }
+      }
 
       // Assessment carries only academicYearId (no relation in the schema) —
       // join the codes in code, exactly as the portal finance payload does.
