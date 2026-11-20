@@ -30,7 +30,7 @@ export function AttendancePanel({ payload }: { payload: AttendancePayload }) {
             label="Attendance rate"
             value={s.rate === null ? '—' : `${s.rate}%`}
             icon="checkCircle"
-            hint={`${s.PRESENT} of ${s.total} present`}
+            hint={`${s.PRESENT + s.LATE} of ${s.total} present or late`}
           />
           <StatCard label="Present" value={s.PRESENT} icon="check" />
           <StatCard label="Late" value={s.LATE} icon="clock" />
