@@ -44,7 +44,7 @@ describe('UsersController session generation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.user.findUnique.mockResolvedValue({ ...target });
-    prisma.user.update.mockResolvedValue({ ...target, active: false, sessionGeneration: 1 });
+    prisma.user.updateMany.mockResolvedValue({ count: 1 });
     prisma.user.updateMany.mockResolvedValue({ count: 1 });
     prisma.user.findUniqueOrThrow.mockResolvedValue({
       ...target,
@@ -59,10 +59,19 @@ describe('UsersController session generation', () => {
   it('increments the session generation when an administrator deactivates an account', async () => {
     await controller.update(target.id, { active: false }, { user: admin } as never);
 
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: target.id },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: target.id,
+        role: target.role,
+        campusId: target.campusId,
+        organizationId: target.organizationId,
+        active: target.active,
+        sessionGeneration: target.sessionGeneration,
+      },
       data: {
         active: false,
+        campusId: target.campusId,
+        organizationId: target.organizationId,
         sessionGeneration: { increment: 1 },
       },
     });
@@ -74,11 +83,7 @@ describe('UsersController session generation', () => {
       active: false,
       sessionGeneration: 1,
     });
-    prisma.user.update.mockResolvedValueOnce({
-      ...target,
-      active: true,
-      sessionGeneration: 2,
-    });
+    
     prisma.user.findUniqueOrThrow.mockResolvedValueOnce({
       ...target,
       active: true,
@@ -88,10 +93,19 @@ describe('UsersController session generation', () => {
 
     await controller.update(target.id, { active: true }, { user: admin } as never);
 
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: target.id },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: target.id,
+        role: target.role,
+        campusId: target.campusId,
+        organizationId: target.organizationId,
+        active: false,
+        sessionGeneration: 1,
+      },
       data: {
         active: true,
+        campusId: target.campusId,
+        organizationId: target.organizationId,
         sessionGeneration: { increment: 1 },
       },
     });
@@ -100,16 +114,24 @@ describe('UsersController session generation', () => {
   it('does not increment the session generation for unrelated profile changes', async () => {
     await controller.update(target.id, { name: 'Updated Staff Name' }, { user: admin } as never);
 
-    const [input] = prisma.user.update.mock.calls[0];
-    expect(input.data).toEqual({ name: 'Updated Staff Name' });
+    const [input] = prisma.user.updateMany.mock.calls[0];
+    expect(input.data).toEqual({
+      name: 'Updated Staff Name',
+      campusId: target.campusId,
+      organizationId: target.organizationId,
+    });
     expect(input.data).not.toHaveProperty('sessionGeneration');
   });
 
   it('does not increment the generation when the active state is unchanged', async () => {
     await controller.update(target.id, { active: true }, { user: admin } as never);
 
-    const [input] = prisma.user.update.mock.calls[0];
-    expect(input.data).toEqual({ active: true });
+    const [input] = prisma.user.updateMany.mock.calls[0];
+    expect(input.data).toEqual({
+      active: true,
+      campusId: target.campusId,
+      organizationId: target.organizationId,
+    });
     expect(input.data).not.toHaveProperty('sessionGeneration');
   });
 
@@ -128,6 +150,33 @@ describe('UsersController session generation', () => {
     ).rejects.toThrow('well-known default');
 
     expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects an account update when its tenant or role changes after authorization', async () => {
+    prisma.user.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(
+      controller.update(target.id, { name: 'Changed by stale request' }, { user: admin } as never),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it('increments session generation when organization scope changes', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce({
+      ...target,
+      campusId: null,
+      organizationId: 'org-old',
+      role: Role.HR_OFFICER,
+    });
+    await controller.update(
+      target.id,
+      { organizationId: 'org-new' },
+      { user: admin } as never,
+    );
+    const [input] = prisma.user.updateMany.mock.calls[0];
+    expect(input.data.organizationId).toBe('org-new');
+    expect(input.data.sessionGeneration).toEqual({ increment: 1 });
   });
 
   it('rejects an administrator reset when the target changed after authorization checks', async () => {
