@@ -668,3 +668,139 @@ No student/guardian case portal, notification, or disclosure endpoint should be 
 6. Add regression tests for: revoked/expired duty grants, cross-domain access, unassigned reviewer, wrong campus, inactive user, conflict-of-interest, guardian-child mismatch, disputed/unverified guardian relationship, restricted welfare disclosure, evidence URL reuse, and append-only audit integrity.
 
 **Current gate:** the user has approved the combined module scope (Discipline + Student Welfare) only. All policy choices above remain unapproved. Continue source review and non-sensitive design work; do not create case schema, API, evidence upload, student/guardian disclosure, notifications, or case actions yet.
+
+
+### Reviewer appointment, authority lifecycle, decision separation, and revocation design (2026-11-20)
+
+This section defines a proposed control model based on the inspected authentication and audit implementation. It does not create or grant permissions.
+
+#### 1. Separate eligibility, appointment, and case assignment
+
+These are three different things and must never be collapsed into one role check:
+
+- **Eligibility (duty grant):** a named staff account is approved to perform a specific capability in one campus and one domain. Example: may triage Student Welfare cases in Campus A.
+- **Appointment (case assignment):** an eligible person is assigned to one specific case, with an assignment reason, start time, and optional end time.
+- **Action authority:** the specific transition the person may perform on that case (triage, investigate, recommend, decide, close, or hear an appeal). Authority is checked again at action time.
+
+Being a Principal, Campus Admin, or Super Admin must not automatically create any of these permissions. A duty grant must never imply access to every case in its domain.
+
+#### 2. Proposed duty-grant lifecycle
+
+`REQUESTED → APPROVED → ACTIVE → EXPIRED / REVOKED / SUSPENDED`
+
+- Request: record the requested domain, campus, capabilities, justification, training/qualification confirmation, and requested duration.
+- Approval: a separately authorized appointing authority approves or rejects; requester cannot approve their own request.
+- Activation: grant becomes usable only after approval and the effective start time.
+- Review: periodic review is required; a grant without a defined review date must not be created.
+- Expiry: permissions stop automatically at the stored expiry time; no manual cleanup may be required to enforce it.
+- Revocation: immediately disables future access and actions; preserve the historical grant and reason.
+- Suspension: temporarily disables access pending review without deleting the grant or audit history.
+- Renewal: creates a new approval decision and effective period; never silently extends an expired grant.
+
+Every grant must contain: immutable ID, user ID, campus ID, domain, capability set, status, requestedBy, approvedBy, reason, effectiveFrom, expiresAt, revokedAt, revokedBy, revocationReason, reviewDueAt, createdAt, and updatedAt. Do not put confidential case narrative in the grant record.
+
+#### 3. Who may appoint or revoke — policy must be chosen
+
+Do not assume a global administrator is the right appointing authority. The school must explicitly choose one of these governance patterns:
+
+- **Campus governance:** a designated campus authority approves campus-limited duty grants; a separate authority approves that approver's own grant.
+- **Central governance:** a named organization-level authority approves grants across campuses, with no routine access to case narratives.
+- **Dual approval:** one campus authority requests and a different central/campus authority approves, for high-risk capabilities such as decision-maker or appeal reviewer.
+
+Minimum safeguards regardless of selected pattern:
+- no self-approval;
+- no approval by the person being appointed;
+- no approval by a conflicted person;
+- grant scope cannot exceed the approver's own delegation;
+- all grant, change, suspension, revocation, and renewal events are audited;
+- emergency temporary access, if approved by policy, must be time-limited, reason-coded, notified to an independent reviewer, and reviewed after use.
+
+The current code does not establish a safe appointing authority for confidential case duties. Do not map this power to `SUPER_ADMIN`, `CAMPUS_ADMIN`, or `PRINCIPAL` by assumption.
+
+#### 4. Case assignment lifecycle
+
+`UNASSIGNED → ASSIGNED → ACCEPTED → IN_PROGRESS → REASSIGNED / COMPLETED`
+
+- A case can only be assigned to a currently active person with a matching active duty grant for the exact campus and domain.
+- Assignment must record assigner, assignee, domain, case ID, capability scope, reason, start time, and optional end time.
+- Assignee must accept or decline; a declined assignment returns to the authorized queue without revealing the narrative to an ineligible user.
+- Reassignment ends the prior assignment before the new assignment becomes active.
+- A case may have multiple participants only where each participant's purpose and permitted fields are explicit.
+- Assignment does not grant decision authority unless the separate decision capability is present.
+- A case must not be assigned to its reporter, subject, guardian, or a person with a declared/identified conflict unless an approved exceptional process explicitly handles that condition.
+
+#### 5. Separate investigation, recommendation, decision, and appeal
+
+Proposed separation-of-duties baseline:
+
+| Stage | Authority | Restriction |
+|---|---|---|
+| Intake / report | Authorized reporter | Cannot determine finding or outcome |
+| Triage | Assigned triage duty | May route/assess urgency; cannot impose sanction |
+| Investigation / support review | Assigned domain reviewer | Records findings/recommendations; cannot decide unless separately approved |
+| Decision | Designated decision-maker | Must be independent of reporter and primary investigator where practicable |
+| Communication | Authorized disclosure role | Sends only approved, audience-specific content |
+| Appeal | Different reviewer/authority | Must not be the original decision-maker or primary investigator |
+| Closure | Designated closure authority | Verifies required actions, notices, and review/appeal steps |
+
+Discipline must preserve the distinction between allegation, evidence, finding, and outcome. A report is not a finding. Student Welfare must use support-oriented outcomes and must not inherit discipline sanctions or conduct labels.
+
+If staffing constraints make separation impossible, the system must not silently waive it. A school-approved exception must record why, who authorized it, what independent review is required, and the expiry of the exception.
+
+#### 6. Revocation must take effect immediately
+
+The current JWT guard reloads active account, role, and campus on every request, so account deactivation, role changes, and campus reassignment can invalidate or constrain future requests. However, case-duty grants and assignments do not exist yet; they need a separate request-time lookup.
+
+Required enforcement:
+- check active duty grant and active case assignment on every read, search, export, evidence access, and mutation;
+- check expiry/revocation against database state on every request, not a long-lived JWT claim or cached front-end permission;
+- revoke active sessions or increment session generation only if the security design requires it, but do not rely on session invalidation as a substitute for checking grants;
+- invalidate outstanding evidence download tokens when possible; otherwise keep tokens extremely short-lived and re-check authorization at download time;
+- stop background jobs and queued notifications from using stale permissions;
+- preserve audit events and prior decisions after revocation; revocation removes future access, not historical evidence.
+
+#### 7. Audit model: separate governance events from confidential case content
+
+The existing general AuditLog is visible to campus/network leadership according to broad role and campus scopes. Therefore it must never store case narratives, witness statements, welfare details, evidence filenames that reveal sensitive facts, or decision rationale.
+
+Use two distinct event streams:
+- **Governance audit:** duty grant requested/approved/rejected/renewed/revoked, assignment changed, break-glass invoked, and policy configuration changed. Metadata limited to opaque IDs, domain, capability names, actor, time, and reason codes.
+- **Confidential case access/action log:** case opened, field group viewed, evidence accessed, note created/changed, transition attempted/completed, disclosure generated, and appeal action. Stored with strict case-domain/campus authorization; no general audit-feed access.
+
+Audit events must be append-only at the application and database permission levels. Corrections are new events that supersede prior entries; do not edit or delete the original event. Failed authorization attempts should be logged without copying confidential request payloads.
+
+#### 8. Fail-closed behavior and regression matrix
+
+If the domain, campus, grant, assignment, capability, conflict check, or lifecycle state is missing/ambiguous, deny access. Never fall back to general staff access or the other domain.
+
+Required automated tests before production:
+- requester cannot approve own duty grant;
+- approver cannot approve beyond own delegation;
+- expired/revoked/suspended grant blocks access immediately;
+- user role change, account deactivation, and campus transfer block stale assignments;
+- Discipline grant cannot access Welfare data and vice versa;
+- domain and campus cannot be overridden by request body, URL, or query parameters;
+- eligible but unassigned reviewer cannot open case narrative or evidence;
+- assigned reviewer cannot decide without separate decision authority;
+- investigator cannot decide or hear appeal unless a school-approved exception exists;
+- conflicted reviewer/decision-maker is blocked;
+- re-assignment removes prior access;
+- evidence download token cannot be reused after authorization revocation;
+- general audit list/export contains no confidential case details;
+- all successful and denied sensitive access attempts are traceable without logging the sensitive payload;
+- student/guardian disclosure requires a separately approved disclosure grant and verified relationship/authority, not merely profile access.
+
+#### 9. School decisions still required
+
+Before implementation, the school must approve:
+1. Who is the appointing authority for each campus and domain.
+2. Whether approval is single-person or dual-control for high-risk capabilities.
+3. The exact capability list and which existing staff roles may request or receive each capability.
+4. Grant duration, review frequency, and renewal process.
+5. Who handles emergency access and independent post-event review.
+6. The case assignment, acceptance, reassignment, and workload rules.
+7. The required separation between investigator, decision-maker, communicator, and appeal reviewer, including any narrow exception.
+8. The audit retention period and who may inspect confidential access logs.
+9. The guardian/student disclosure authority and verification process.
+
+**Implementation boundary:** this is a proposed governance and technical blueprint only. Do not add schema, endpoints, grants, assignments, evidence storage, notification jobs, or case-action UI until these decisions are approved.
