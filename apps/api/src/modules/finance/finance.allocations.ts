@@ -265,19 +265,56 @@ export async function allocateConfirmedPayment(
     },
     orderBy: { createdAt: 'asc' },
     select: {
+      id: true,
       items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
     },
   });
 
   // Assessment-major, id-minor: the oldest charge's lines fill first.
-  const items: FifoItem[] = assessments.flatMap((a) =>
-    a.items.map((i) => ({ id: i.id, amount: i.amount })),
+  const statementItems = assessments.flatMap((assessment) =>
+    assessment.items.map((item) => ({
+      id: item.id,
+      assessmentId: assessment.id,
+      name: item.name,
+      amount: item.amount,
+    })),
   );
+  const items: FifoItem[] = statementItems.map((item) => ({ id: item.id, amount: item.amount }));
   const nameByItem = new Map(
     assessments.flatMap((a) => a.items.map((i) => [i.id, i.name] as const)),
   );
 
-  const covered = await effectiveCoverageFromDb(tx, items.map((i) => i.id), payment.studentId, payment.id);
+  const confirmedCoverage = await effectiveCoverageFromDb(
+    tx,
+    items.map((item) => item.id),
+    payment.studentId,
+    payment.id,
+  );
+  // Legacy receipts predate PaymentAllocation. Materialize their linked
+  // assessment coverage before splitting a new payment, but exclude the
+  // current payment because it is already CONFIRMED in its caller's tx.
+  const legacyPayments = assessments.length
+    ? await tx.payment.findMany({
+        where: {
+          studentId: payment.studentId,
+          status: PaymentStatus.CONFIRMED,
+          id: { not: payment.id },
+          assessmentId: { in: assessments.map((assessment) => assessment.id) },
+          allocations: { none: {} },
+        },
+        orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
+        select: { id: true, assessmentId: true, amount: true, paidAt: true },
+      })
+    : [];
+  const covered = applyLegacyPaymentsToStatementItems(
+    statementItems,
+    confirmedCoverage,
+    legacyPayments.flatMap((legacy) =>
+      legacy.assessmentId
+        ? [{ id: legacy.id, assessmentId: legacy.assessmentId, amount: legacy.amount, paidAt: legacy.paidAt }]
+        : [],
+    ),
+  ).coverage;
   const { allocations, unallocated } = computeFifoAllocations(items, covered, payment.amount);
 
   if (allocations.length) {
