@@ -34,6 +34,7 @@ export default function CampusDetailPage() {
   const campusId = params.id;
   const { user } = useSession();
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+  const canManageSchoolControls = isSuperAdmin || user?.role === 'CAMPUS_ADMIN';
 
   const [campus, setCampus] = useState<CampusDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,6 +44,9 @@ export default function CampusDetailPage() {
   const [levelTypes, setLevelTypes] = useState<LevelType[]>([]);
   const [faithFormationEnabled, setFaithFormationEnabled] = useState(false);
   const [featureFlags, setFeatureFlags] = useState<Record<string, unknown>>({});
+  const [outWithoutInBlocked, setOutWithoutInBlocked] = useState(false);
+  const [controlsSaving, setControlsSaving] = useState(false);
+  const [controlsSavedAt, setControlsSavedAt] = useState<number | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -80,6 +84,12 @@ export default function CampusDetailPage() {
         setLevelTypes((detail.levelTypes ?? []) as LevelType[]);
         setFaithFormationEnabled(detail.faithFormationEnabled);
         setFeatureFlags(detail.featureFlags ?? {});
+        const attendance = detail.featureFlags?.attendance;
+        setOutWithoutInBlocked(
+          typeof attendance === 'object' && attendance !== null && !Array.isArray(attendance)
+            ? (attendance as Record<string, unknown>).outWithoutIn === 'BLOCK'
+            : false,
+        );
       } catch (e) {
         if (!cancelled) setLoadError((e as Error).message);
       } finally {
@@ -91,6 +101,25 @@ export default function CampusDetailPage() {
     };
   }, [campusId]);
 
+  async function saveSchoolControls() {
+    if (!canManageSchoolControls || !campus || controlsSaving) return;
+    setControlsSaving(true);
+    setSaveError(null);
+    setControlsSavedAt(null);
+    try {
+      const updated = await api<{ featureFlags: Record<string, unknown> }>(`/tenancy/campuses/${campusId}/school-controls`, {
+        method: 'PATCH',
+        body: JSON.stringify({ outWithoutIn: outWithoutInBlocked ? 'BLOCK' : 'ALLOW_FLAG' }),
+      });
+      setCampus((prev) => prev ? { ...prev, featureFlags: updated.featureFlags } : prev);
+      setFeatureFlags(updated.featureFlags ?? {});
+      setControlsSavedAt(Date.now());
+    } catch (err) {
+      setSaveError((err as Error).message);
+    } finally {
+      setControlsSaving(false);
+    }
+  }
   function toggleLevel(level: LevelType) {
     setLevelTypes((prev) =>
       prev.includes(level) ? prev.filter((l) => l !== level) : [...prev, level],
@@ -292,6 +321,36 @@ export default function CampusDetailPage() {
             onChange={setFeatureFlags}
             disabled={!isSuperAdmin}
           />
+        </div>
+      </Card>
+      <Card className="mt-4">
+        <CardHeader
+          title="School rules and decisions"
+          sub="Campus-level operating rules. Changes here affect this campus only."
+        />
+        <div className="space-y-4 px-5 pb-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-hairline px-4 py-3">
+            <div className="min-w-0 pr-3">
+              <p className="text-[14px] font-medium text-ink">Require time-in before staff time-out</p>
+              <p className="mt-1 text-[12px] text-ink-3">When enabled, a staff OUT scan without an earlier IN is refused and saved in the scan log. When off, it is accepted and flagged for review.</p>
+            </div>
+            <Toggle
+              checked={outWithoutInBlocked}
+              onChange={setOutWithoutInBlocked}
+              disabled={!canManageSchoolControls || controlsSaving}
+              label="Require time-in first"
+            />
+          </div>
+          {canManageSchoolControls && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[12px] text-ink-3">{controlsSavedAt ? 'School rule saved.' : 'Save this rule separately from campus identity and feature access.'}</p>
+              <Button type="button" onClick={saveSchoolControls} loading={controlsSaving} disabled={controlsSaving || (outWithoutInBlocked === (
+                typeof campus.featureFlags?.attendance === 'object' && campus.featureFlags.attendance !== null && !Array.isArray(campus.featureFlags.attendance)
+                  ? (campus.featureFlags.attendance as Record<string, unknown>).outWithoutIn === 'BLOCK'
+                  : false
+              ))}>Save school rule</Button>
+            </div>
+          )}
         </div>
       </Card>
     </form>
