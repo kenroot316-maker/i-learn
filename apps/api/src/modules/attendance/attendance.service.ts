@@ -269,6 +269,12 @@ export class AttendanceService {
 
   /** Per-learner attendance totals for a load or section over a date range. */
   async summary(campusId: string, query: SummaryQueryDto, caller: AuthUser) {
+    // YYYY-MM-DD values sort lexicographically, so reject inverted ranges
+    // before opening a tenant transaction or issuing a database query.
+    if (query.from && query.to && query.from > query.to) {
+      throw new BadRequestException('"from" must be on or before "to".');
+    }
+
     return withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, query);
       const enrollments = await this.loadRoster(tx, scope.sectionId);
