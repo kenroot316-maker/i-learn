@@ -383,6 +383,7 @@ async function main() {
   check('refund response includes an immutable dated refund event',
     Boolean(refund.refund?.id) &&
     refund.refund?.paymentId === refundable.id &&
+    Number(refund.refund?.amount) === Number(refundable.amount) &&
     Number(refund.refund?.amount) === 750 &&
     Boolean(refund.refund?.refundedAt) &&
     Boolean(refund.refund?.actorId) &&
