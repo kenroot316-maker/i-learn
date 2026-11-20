@@ -67,18 +67,30 @@ export default function FinancePaymentsPage() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const reloadHistory = useCallback(() => setHistoryReload((n) => n + 1), []);
   const historyGenerationRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     historyGenerationRef.current += 1;
+    if (fromDate && toDate && fromDate > toDate) {
+      setHistory([]);
+      setNextCursor(null);
+      setHasMore(false);
+      setHistoryError('The start date must be on or before the end date.');
+      setHistoryLoading(false);
+      return () => { cancelled = true; };
+    }
     setHistoryLoading(true);
     const params = new URLSearchParams();
     params.set('limit', '50');
     if (query.trim()) params.set('search', query.trim());
     if (statusFilter) params.set('status', statusFilter);
     if (methodFilter) params.set('method', methodFilter);
+    if (fromDate) params.set('from', fromDate);
+    if (toDate) params.set('to', toDate);
     const timer = window.setTimeout(() => {
       setHistoryLoading(true);
       setHistoryError(null);
@@ -93,7 +105,7 @@ export default function FinancePaymentsPage() {
         .finally(() => { if (!cancelled) setHistoryLoading(false); });
     }, query.trim() ? 250 : 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [query, statusFilter, methodFilter, historyReload]);
+  }, [query, statusFilter, methodFilter, fromDate, toDate, historyReload]);
 
   async function loadMore() {
     if (!nextCursor || loadingMore) return;
@@ -104,6 +116,8 @@ export default function FinancePaymentsPage() {
     if (query.trim()) params.set('search', query.trim());
     if (statusFilter) params.set('status', statusFilter);
     if (methodFilter) params.set('method', methodFilter);
+    if (fromDate) params.set('from', fromDate);
+    if (toDate) params.set('to', toDate);
     try {
       const result = await api<PaymentHistoryPage>(`/finance/payments/history?${params.toString()}`);
       if (generation !== historyGenerationRef.current) return;
@@ -124,6 +138,8 @@ export default function FinancePaymentsPage() {
     if (query.trim()) params.set('search', query.trim());
     if (statusFilter) params.set('status', statusFilter);
     if (methodFilter) params.set('method', methodFilter);
+    if (fromDate) params.set('from', fromDate);
+    if (toDate) params.set('to', toDate);
     try {
       const csv = await apiText(`/finance/payments/history.csv?${params.toString()}`);
       downloadText(`payment-history-${new Date().toISOString().slice(0, 10)}.csv`, csv);
@@ -277,6 +293,20 @@ export default function FinancePaymentsPage() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search name, OR or reference"
           className="max-w-xs"
+        />
+        <Input
+          type="date"
+          aria-label="Payments from date"
+          value={fromDate}
+          onChange={(e) => setFromDate(e.target.value)}
+          className="w-[155px]"
+        />
+        <Input
+          type="date"
+          aria-label="Payments to date"
+          value={toDate}
+          onChange={(e) => setToDate(e.target.value)}
+          className="w-[155px]"
         />
         <Select
           value={statusFilter}
