@@ -835,6 +835,88 @@ export class FinanceController {
   }
 
   /**
+   * Complete CSV export for the finance register. Deliberately ignores page
+   * cursors and limits so export scope is every row matching the active filters.
+   */
+  @Get('payments/history.csv')
+  @Roles(...FINANCE_ROLES)
+  async paymentHistoryCsv(
+    @Query() query: PaymentHistoryQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const campusId = requireTenantCampusId();
+    const search = query.search?.trim();
+    const where: Prisma.PaymentWhereInput = { campusId };
+    if (query.method) where.method = query.method;
+    if (query.status) where.status = query.status;
+    if (query.from || query.to) {
+      where.paidAt = {};
+      if (query.from) where.paidAt.gte = parseDay(query.from);
+      if (query.to) where.paidAt.lt = parseDay(query.to, true);
+    }
+    if (search) {
+      where.OR = [
+        { orNumber: { contains: search, mode: 'insensitive' } },
+        { reference: { contains: search, mode: 'insensitive' } },
+        { student: { person: { firstName: { contains: search, mode: 'insensitive' } } } },
+        { student: { person: { lastName: { contains: search, mode: 'insensitive' } } } },
+      ];
+    }
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const rows = await tx.payment.findMany({
+        where,
+        include: {
+          student: {
+            select: { lrn: true, person: { select: { firstName: true, lastName: true } } },
+          },
+          assessment: { select: { id: true } },
+          receivedBy: { select: { name: true } },
+          allocations: {
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            select: { amount: true, assessmentItem: { select: { name: true } } },
+          },
+        },
+        orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
+      });
+      const escape = (value: unknown): string => {
+        let text = value === null || value === undefined ? '' : String(value);
+        // Prevent spreadsheet formula execution for user-controlled text cells.
+        if (/^[\t\r ]*[=+\-@]/.test(text)) text = `'${text}`;
+        return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      };
+      const header = [
+        'OR Number', 'Paid At', 'Student', 'LRN', 'Status', 'Method',
+        'Amount', 'Reference', 'Assessment ID', 'Allocations', 'Received By', 'Note',
+      ];
+      const lines = [header.map(escape).join(',')];
+      for (const row of rows) {
+        const allocations = row.allocations
+          .map((allocation) => `${allocation.assessmentItem.name}: ${Number(allocation.amount).toFixed(2)}`)
+          .join('; ');
+        lines.push([
+          row.orNumber,
+          row.paidAt.toISOString(),
+          `${row.student.person.firstName} ${row.student.person.lastName}`,
+          row.student.lrn,
+          row.status,
+          row.method,
+          Number(row.amount).toFixed(2),
+          row.reference,
+          row.assessment?.id,
+          allocations,
+          row.receivedBy?.name,
+          row.note,
+        ].map(escape).join(','));
+      }
+      res.set({
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="payment-history.csv"',
+      });
+      return lines.join('\r\n');
+    });
+  }
+
+  /**
    * Cursor-paginated receipt history. Kept separate from GET /payments so
    * existing clients retain the legacy array response while the register can
    * retrieve the complete filtered ledger in stable descending order.
