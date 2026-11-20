@@ -254,13 +254,38 @@ export class ProfilesService {
     if (writable.every((value) => value === undefined)) return current;
 
     if (current.personId) {
-      const campusId = this.requireCampus();
+      // Bind the write to the campus resolved from the caller's own account,
+      // never to a caller-controlled tenant header. Person has no campus RLS;
+      // verify the owning account and Student/Guardian relation inside the
+      // tenant transaction before updating it.
+      const campusId = current.campusId;
+      const personId = current.personId;
+      if (!campusId) throw new NotFoundException('Profile not found');
+
       await withTenant(this.prisma, campusId, async (tx) => {
+        const account = await tx.user.findFirst({
+          where: { id: caller.sub, campusId, active: true },
+          select: { id: true },
+        });
+        if (!account) throw new NotFoundException('Profile not found');
+
+        const student = await tx.student.findFirst({
+          where: { userId: caller.sub, personId, campusId },
+          select: { id: true },
+        });
+        const guardian = student
+          ? null
+          : await tx.guardian.findFirst({
+              where: { userId: caller.sub, personId, campusId },
+              select: { id: true },
+            });
+        if (!student && !guardian) throw new NotFoundException('Profile not found');
+
         if (dto.photoAssetId) {
           await this.assertAvatarAsset(tx, campusId, dto.photoAssetId, caller.sub);
         }
         await tx.person.update({
-          where: { id: current.personId! },
+          where: { id: personId },
           data: {
             ...(dto.email !== undefined ? { email: dto.email } : {}),
             ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
