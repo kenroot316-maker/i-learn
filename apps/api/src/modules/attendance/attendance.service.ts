@@ -140,6 +140,7 @@ export class AttendanceService {
           total: rows.length,
           marked: marks,
           unmarked: rows.length - marks,
+          coverageRate: rows.length ? Math.round((marks / rows.length) * 1000) / 10 : null,
           present: rows.filter((row) => row.status === AttendanceStatus.PRESENT).length,
           late: rows.filter((row) => row.status === AttendanceStatus.LATE).length,
           absent: rows.filter((row) => row.status === AttendanceStatus.ABSENT).length,
