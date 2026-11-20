@@ -1565,3 +1565,17 @@ A second gap existed at media URL minting: the media controller treated all staf
 
 
 **Read-time defense added:** Profile reads now independently confirm the stored photo reference still resolves to a same-campus AVATAR before generating a signed URL. This also blocks legacy or previously corrupted references left in the database before the write-side validation was deployed. Network-scoped accounts without a campus do not receive a campus avatar reference or URL.
+
+
+### Security audit finding and remediation — network-wide RLS write boundaries (2026-11-20)
+
+**Finding:** The Announcement and AuditLog policies correctly allowed readers to see network-wide rows (campusId NULL) and campus rows in their own tenant. However, their original WITH CHECK clauses repeated the read predicate, so a campus-pinned database session could also insert a NULL-campus row. That contradicted the application contract: network-wide announcements and audit events must be written outside withTenant; tenant sessions may write only rows for their own campus.
+
+**Fix committed:** Both policies retain the read rule but now use a stricter write check: a non-null campusId must equal the current tenant; a NULL campusId is accepted only when app.tenant_id is unset. This preserves legitimate network-wide writes while blocking a campus-scoped connection from creating globally visible rows.
+
+**Regression coverage added:** scripts/verify/network-null-scope-rls.mjs uses the non-superuser, NOBYPASSRLS runtime role and a disposable CI database to prove:
+- campus-scoped Announcement and AuditLog inserts succeed;
+- campus-scoped attempts to insert NULL-campus rows fail;
+- tenant-less network-wide inserts still succeed.
+
+The verifier is now part of the CI integration job after tenant RLS setup. It has been committed but not executed yet because the current GitHub Actions runner jobs fail before any steps start.
