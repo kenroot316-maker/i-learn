@@ -26,6 +26,20 @@ describe('RateLimiter', () => {
     }
   });
 
+  it('bounds memory when callers submit many unique keys', () => {
+    for (let i = 0; i < 10_000; i += 1) {
+      RateLimiter.check(`attacker-controlled:${i}`, 1, 60_000);
+    }
+
+    expect(() => RateLimiter.check('attacker-controlled:overflow', 1, 60_000)).toThrow(
+      HttpException,
+    );
+    // Existing keys remain protected; capacity handling must not evict limits.
+    expect(() => RateLimiter.check('attacker-controlled:0', 1, 60_000)).toThrow(
+      HttpException,
+    );
+  });
+
   it('isolates different keys and resets expired windows', () => {
     RateLimiter.check('user:one', 1, 60_000);
     expect(() => RateLimiter.check('user:two', 1, 60_000)).not.toThrow();
