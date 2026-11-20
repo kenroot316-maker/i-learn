@@ -228,16 +228,36 @@ export class TenancyController {
       const own = tenantStorage.getStore()?.campusId ?? req.user.campusId ?? null;
       if (own !== id) throw new ForbiddenException('Campus admins can only change rules for their own campus.');
     }
-    const campus = await this.prisma.campus.findUnique({ where: { id }, select: { id: true, featureFlags: true } });
-    if (!campus) throw new NotFoundException('Campus not found');
-    const current = campus.featureFlags && typeof campus.featureFlags === 'object' && !Array.isArray(campus.featureFlags)
-      ? campus.featureFlags as Record<string, unknown> : {};
-    const attendance = current.attendance && typeof current.attendance === 'object' && !Array.isArray(current.attendance)
-      ? current.attendance as Record<string, unknown> : {};
-    const featureFlags = { ...current, attendance: { ...attendance, outWithoutIn: dto.outWithoutIn } };
-    const updated = await this.prisma.campus.update({
-      where: { id }, data: { featureFlags: featureFlags as Prisma.InputJsonValue },
-      select: { id: true, featureFlags: true },
+    // Lock the Campus row before reading and merging the JSON document. A
+    // concurrent School Controls change must not overwrite unrelated feature
+    // flags with a stale snapshot (or vice versa).
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Campus" WHERE "id" = ${id} FOR UPDATE
+      `;
+      if (!locked.length) throw new NotFoundException('Campus not found');
+      const campus = await tx.campus.findUnique({
+        where: { id },
+        select: { id: true, featureFlags: true },
+      });
+      if (!campus) throw new NotFoundException('Campus not found');
+      const current =
+        campus.featureFlags && typeof campus.featureFlags === 'object' && !Array.isArray(campus.featureFlags)
+          ? campus.featureFlags as Record<string, unknown>
+          : {};
+      const attendance =
+        current.attendance && typeof current.attendance === 'object' && !Array.isArray(current.attendance)
+          ? current.attendance as Record<string, unknown>
+          : {};
+      const featureFlags = {
+        ...current,
+        attendance: { ...attendance, outWithoutIn: dto.outWithoutIn },
+      };
+      return tx.campus.update({
+        where: { id },
+        data: { featureFlags: featureFlags as Prisma.InputJsonValue },
+        select: { id: true, featureFlags: true },
+      });
     });
     await this.audit.write({
       campusId: id, userId: req.user.sub, actorName: req.user.name ?? req.user.email,
