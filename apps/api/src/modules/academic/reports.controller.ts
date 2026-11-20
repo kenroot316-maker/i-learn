@@ -260,7 +260,7 @@ export class ReportsController {
   private sf10CsvBody(report: Sf10Report): string {
     const escape = csvEscape();
     const lines: string[] = [
-      `Permanent record (SF10 / Form 137) - ${report.school.name} (${report.school.code})`,
+      escape(`Permanent record (SF10 / Form 137) - ${report.school.name} (${report.school.code})`),
       `Learner,${escape(report.learner.name)}`,
       `LRN,${escape(report.learner.lrn ?? '')}`,
       `Sex,${escape(report.learner.sex ?? '')}`,
