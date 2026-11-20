@@ -79,6 +79,25 @@ export function AttendanceStatusBadge({ status }: { status: string | null }) {
   return <Badge tone={tone}>{ATTENDANCE_LABELS[status] ?? status}</Badge>;
 }
 
+/** A staff OUT scan without a matching IN is recorded, but needs review. */
+export function StaffAttendanceStatusBadge({
+  status,
+  timeIn,
+  timeOut,
+}: {
+  status: string | null;
+  timeIn: string | null;
+  timeOut: string | null;
+}) {
+  const outOnly = !timeIn && !!timeOut;
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <AttendanceStatusBadge status={status} />
+      {outOnly && <Badge tone="amber">OUT only · review</Badge>}
+    </span>
+  );
+}
+
 /* ---------------------------------- times ---------------------------------- */
 
 /**
