@@ -177,3 +177,50 @@ describe('buildGradesPayload MAPEH publication', () => {
     expect(payload.terms[0].gwa).toBe(90);
   });
 });
+
+
+describe('buildGradesPayload ordinary grade publication', () => {
+  it('does not publish a locked grade without an explicit REVIEWED class-record approval', async () => {
+    const tx = {
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enr-1' }]) },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([{
+          enrollmentId: 'enr-1',
+          sectionSubjectId: 'load-math',
+          subjectId: 'sub-math',
+          component: 'FINAL',
+          rawScore: 90,
+          baseScore: 100,
+          transmuted: 90,
+          remarks: 'Passed',
+          lockedAt: new Date('2026-08-01T00:00:00.000Z'),
+          subject: {
+            id: 'sub-math',
+            code: 'MATH',
+            name: 'Mathematics',
+            units: null,
+            parentSubjectId: null,
+            components: [],
+            parentSubject: null,
+          },
+          termId: 'term-q1',
+          term: {
+            id: 'term-q1',
+            code: 'Q1',
+            type: 'QUARTER',
+            startsAt: new Date('2026-06-01T00:00:00.000Z'),
+            endsAt: new Date('2026-08-31T00:00:00.000Z'),
+            academicYear: { code: '2026-2027' },
+          },
+          enrollment: { section: { id: 'sec-1', levelType: 'JHS' } },
+        }]),
+      },
+      classRecordReview: { findMany: jest.fn().mockResolvedValue([]) },
+      sectionSubject: { findMany: jest.fn() },
+    } as any;
+
+    const payload = await buildGradesPayload(tx, 'student-1');
+
+    expect(payload.terms).toEqual([]);
+  });
+});
