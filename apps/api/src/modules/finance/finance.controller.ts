@@ -73,6 +73,7 @@ import {
   assertStatementAccess,
   buildStudentStatement,
   effectivePaidByAssessment,
+  includeLegacyPaidByAssessment,
 } from './finance.allocations';
 
 const FINANCE_ROLES = [Role.ACCOUNTING, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN] as const;
@@ -1175,7 +1176,7 @@ export class FinanceController {
             },
           })
         : [];
-      const paidByAssessment = effectivePaidByAssessment(
+      const allocatedPaidByAssessment = effectivePaidByAssessment(
         allocationRows.map((allocation) => ({
           assessmentId: allocation.assessmentItem.assessmentId,
           assessmentStudentId: allocation.assessmentItem.assessment.studentId,
@@ -1183,6 +1184,37 @@ export class FinanceController {
           amount: allocation.amount,
           paymentStatus: allocation.payment.status,
         })),
+      );
+
+      // Pre-FIFO receipts have no PaymentAllocation rows. Preserve their
+      // original assessment attribution in aging, but only when the payment
+      // and assessment belong to the same student.
+      const legacyPayments = assessments.length
+        ? await tx.payment.findMany({
+            where: {
+              campusId,
+              status: PaymentStatus.CONFIRMED,
+              assessmentId: { in: assessments.map((assessment) => assessment.id) },
+              allocations: { none: {} },
+            },
+            select: { assessmentId: true, studentId: true, amount: true },
+          })
+        : [];
+      const studentByAssessment = new Map(
+        assessments.map((assessment) => [assessment.id, assessment.studentId]),
+      );
+      const paidByAssessment = includeLegacyPaidByAssessment(
+        allocatedPaidByAssessment,
+        legacyPayments.flatMap((payment) =>
+          payment.assessmentId
+            ? [{
+                assessmentId: payment.assessmentId,
+                assessmentStudentId: studentByAssessment.get(payment.assessmentId) ?? '',
+                paymentStudentId: payment.studentId,
+                amount: payment.amount,
+              }]
+            : [],
+        ),
       );
 
       // Assessment carries only academicYearId (no relation in the schema) —
