@@ -804,3 +804,127 @@ Before implementation, the school must approve:
 9. The guardian/student disclosure authority and verification process.
 
 **Implementation boundary:** this is a proposed governance and technical blueprint only. Do not add schema, endpoints, grants, assignments, evidence storage, notification jobs, or case-action UI until these decisions are approved.
+
+
+### Logical database blueprint for separate Discipline and Student Welfare records (2026-11-20)
+
+This is a logical model for school review, not a Prisma migration or an approved data-retention policy. It deliberately uses two distinct root record families instead of a polymorphic `Case(domain, ...)` table. That makes accidental cross-domain joins, broad list queries, and inherited permissions harder to introduce.
+
+#### 1. Domain-specific record families
+
+**Discipline family (all rows tenant-owned and restricted):**
+
+| Logical table | Purpose | Sensitive fields / constraints |
+|---|---|---|
+| `DisciplineCase` | Case identity, campus, student subject, current lifecycle state, assigned coordinator, timestamps | No narrative blob; unique opaque case number per campus; campus is explicit |
+| `DisciplineReport` | One submitted report or referral | Reporter identity, report text, submitted time, source; allegation is not a finding |
+| `DisciplineStatement` | A separately authored statement linked to the case | Author, statement text, classification, created time; corrections append a new version/event |
+| `DisciplineEvidence` | Evidence metadata and private object key | No public URL; content hash, media type, byte size, uploader, classification, scan status |
+| `DisciplineReview` | Investigation/review assignment and progress | Reviewer, assignment interval, scope, status; assignment is not decision authority |
+| `DisciplineFinding` | Authorized finding and rationale | Finding type, rationale reference, author/approver, effective time; immutable decision history |
+| `DisciplineAction` | Approved outcome/action and follow-up | Action code, responsible party, due/completed dates; no automatic grade/attendance/enrollment/finance mutation |
+| `DisciplineAppeal` | Appeal, grounds, assigned independent reviewer, result | Must link to original decision; reviewer independence enforced by service |
+| `DisciplineEvent` | Append-only case timeline | Actor, event type, opaque references, timestamp; no general-audit visibility |
+| `DisciplineAccessLog` | Confidential reads, exports, evidence access, denied attempts | Actor, case, field group/action, purpose code, result, timestamp; no copied narrative |
+
+**Student Welfare family (parallel tables, separate authorization and retention):**
+
+| Logical table | Purpose | Sensitive fields / constraints |
+|---|---|---|
+| `WelfareCase` | Support/safeguarding case identity, campus, student subject, lifecycle state, assigned coordinator | No discipline status, sanction, or conduct label |
+| `WelfareReferral` | Referral or request for support | Referrer, referral text, referral source, submitted time |
+| `WelfareNote` | Support note or contact record | Author, note text, classification, created time; field-level restrictions |
+| `WelfareEvidence` | Private welfare evidence metadata and object key | Separate namespace and authorization path from Discipline evidence |
+| `WelfareAssignment` | Welfare officer/support participant assignment | Purpose, field scope, assignment interval; no automatic Discipline access |
+| `WelfarePlan` | Support goals, services, responsible parties, review dates | Support-oriented actions only; no sanction fields |
+| `WelfareReferralOutcome` | Referral acceptance, disposition, and follow-up | Minimal outcome data; disclosure policy applies |
+| `WelfareEvent` | Append-only confidential case timeline | No narrative in general audit |
+| `WelfareAccessLog` | Confidential reads, exports, evidence access, denied attempts | Separate from Discipline access log |
+
+Do not create a generic shared `Case`, `CaseNote`, `CaseEvidence`, or `CaseEvent` table with a free-form domain discriminator in the first implementation. Shared code may provide primitives, but every query and write must use a domain-specific repository and authorization policy.
+
+#### 2. Shared governance tables (not shared case content)
+
+These tables can support both domains because they describe authority rather than student case information:
+
+- `ConfidentialDutyGrant`: account, campus, domain enum, capability, lifecycle state, approval, reason code, effective period, expiry, review date, revocation.
+- `ConfidentialCaseAssignment`: domain, opaque case ID, assignee, assigner, scope, status, accepted/ended timestamps. This is an index of authority, not a narrative store. A domain-specific assignment table may instead be preferred if foreign-key integrity cannot be guaranteed safely.
+- `ConfidentialGovernanceEvent`: append-only changes to grants, delegation, and assignments, with opaque identifiers and non-sensitive reason codes.
+
+A polymorphic assignment table cannot have an ordinary relational foreign key to both domain case tables. Prefer separate `DisciplineAssignment` and `WelfareAssignment` tables if that is needed to guarantee referential integrity. This is the safer default.
+
+#### 3. Relationship and integrity rules
+
+- Every root case and every child row carries explicit `campusId`; do not rely only on joining through a parent to infer tenant ownership.
+- Use composite uniqueness on parent `(campusId, id)` and composite foreign keys `(campusId, caseId)` for child rows. This prevents a child record from referencing a parent in another campus even if an application bug supplies a valid ID.
+- Student subject must be verified to belong to the same campus as the case at write time and by relational constraints where the current schema permits.
+- Reporter, subject, reviewer, decision-maker, and guardian identities are separate relationships; never infer one from another.
+- Do not copy guardian relationships into a case as proof of legal authority. Any later disclosure grant must point to a separately verified authority record and an approved disclosure decision.
+- Keep narrative, statements, notes, evidence metadata, decisions, and access logs out of broad general audit metadata.
+- Use opaque IDs in cross-domain governance events. Do not make a Discipline case ID a route into Welfare records or vice versa.
+
+#### 4. Evidence storage and retrieval boundary
+
+Store binary evidence in a private object store; store only metadata and opaque object keys in Postgres. Use distinct key prefixes/buckets and distinct domain-specific retrieval services.
+
+A download must:
+1. authenticate the current active account;
+2. resolve the case through the correct domain repository;
+3. verify campus equality from server-bound tenant context;
+4. verify active duty grant and exact case assignment/capability;
+5. verify the evidence classification is permitted for this actor and purpose;
+6. write the confidential access event;
+7. only then stream the object or issue a very short-lived URL.
+
+Do not put object keys, signed URLs, evidence filenames, or student names in general audit logs, public media routes, client-side permanent state, or notification payloads. A signed URL is a bearer credential; where feasible proxy downloads through the authorization service so revocation is effective immediately.
+
+#### 5. Tenant isolation and database policy
+
+For every domain table:
+- enable and force Postgres row-level security;
+- require a transaction-local tenant setting derived from authenticated account context;
+- enforce `campusId = current tenant` in both read and write policies;
+- deny access when tenant context is absent;
+- use narrowly scoped service-only access for approved cross-campus governance operations, never for case narrative retrieval;
+- ensure child-table policies enforce both campus and parent-case domain scope;
+- test the real Prisma query shape under RLS, including nested relations, counts, exports, and evidence lookup.
+
+Do not assume the existing generic tenant RLS script automatically covers new tables. Every migration must explicitly add and verify policies for every new table. Use database constraints as a second line of defense; application authorization remains necessary for assignment, capability, classification, and conflict checks.
+
+#### 6. Lifecycle and immutable history
+
+Keep current state on the root record for efficient queues, but record every transition in the domain-specific append-only event table. A state change must be one transaction that:
+- verifies the current state and authorized actor;
+- verifies required fields and approvals;
+- updates the current state;
+- appends the transition event;
+- writes the appropriate confidential access/action log.
+
+Do not hard-delete case records, findings, statements, or events as an ordinary workflow operation. Corrections should append a correction/superseding event and preserve the prior value according to the approved retention/legal-hold policy. The exact retention and deletion schedule remains a school/legal decision and must not be guessed in code.
+
+#### 7. Deliberately deferred fields and features
+
+Do not finalize or implement these until the school approves policy:
+- discipline categories, finding codes, sanctions, and escalation thresholds;
+- welfare categories, safeguarding severity, support-plan templates, and referral outcomes;
+- student/guardian access, disclosure fields, consent/authority verification, and notice timing;
+- evidence types, maximum file size, malware scanning vendor, retention, legal hold, and destruction;
+- emergency access and post-event review;
+- analytics, minimum cohort sizes, and leadership reporting;
+- any automated notifications or integrations with attendance, grading, enrollment, finance, or external agencies.
+
+#### 8. Pre-migration design review checklist
+
+Before writing Prisma models or SQL:
+- [ ] Approve separate domain table families and domain ownership.
+- [ ] Approve the minimum necessary student identity fields and case-number format.
+- [ ] Approve role/duty capabilities and appointing authority.
+- [ ] Approve assignment and separation-of-duties rules.
+- [ ] Approve lifecycle states and transition requirements for each domain independently.
+- [ ] Approve evidence classification, storage, access, retention, and legal hold.
+- [ ] Approve student/guardian disclosure and verified-authority process.
+- [ ] Approve audit-log visibility and retention.
+- [ ] Review RLS policies and composite tenant foreign keys against actual query plans.
+- [ ] Define negative tests proving no cross-campus, cross-domain, unassigned, expired-grant, or conflicted access.
+
+**Implementation boundary:** no database schema, migration, object bucket, API, upload route, or case UI is created by this design update. The next implementation step remains blocked on school approval of the checklist items above.
