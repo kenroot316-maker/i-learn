@@ -237,6 +237,70 @@ describe('ReportsService — Report card (SF9)', () => {
   });
 });
 
+describe('ReportsService — Permanent record (SF10)', () => {
+  it('excludes unreviewed grades from the permanent record', async () => {
+    const tx = buildTx({
+      student: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'stu-maria',
+          lrn: null,
+          person: {
+            firstName: 'Maria',
+            lastName: 'Santos',
+            middleName: null,
+            sex: 'F',
+            birthDate: null,
+          },
+        }),
+      },
+      campus: { findUnique: jest.fn().mockResolvedValue({ name: 'HR Main Campus', slug: 'hr-main' }) },
+      enrollment: {
+        findMany: jest.fn().mockResolvedValue([{
+          id: 'enr-maria',
+          status: 'ENROLLED',
+          academicYear: {
+            id: 'ay-2026-2027',
+            code: '2026-2027',
+            startsAt: new Date('2026-06-01T00:00:00.000Z'),
+            endsAt: new Date('2027-03-31T00:00:00.000Z'),
+          },
+          section: {
+            id: 'sec-amethyst',
+            name: 'Amethyst',
+            gradeLevel: 'G7',
+            levelType: AcademicLevelType.JHS,
+            program: null,
+            adviser: null,
+          },
+        }]),
+      },
+      term: {
+        findUnique: jest.fn().mockResolvedValue(term),
+        findMany: jest.fn().mockResolvedValue([{
+          id: TERM_ID,
+          code: 'Q1',
+          type: TermType.QUARTER,
+          startsAt: new Date('2026-06-01T00:00:00.000Z'),
+        }]),
+      },
+      sectionSubject: {
+        findMany: jest.fn().mockResolvedValue(amethystLoads.map((load) => ({ ...load, termId: TERM_ID }))),
+      },
+      classRecordReview: { findMany: jest.fn().mockResolvedValue([]) },
+      grade: {
+        findMany: jest.fn().mockResolvedValue(mariaGrades.slice(0, 8).map((grade) => ({ ...grade, termId: TERM_ID }))),
+      },
+      attendanceRecord: { findMany: jest.fn().mockResolvedValue([]) },
+    });
+    const service = await buildService(tx);
+    const report = await service.sf10(CAMPUS, 'stu-maria');
+    expect(report.years).toHaveLength(1);
+    expect(report.years[0].terms[0].subjects.every((subject) => subject.quarterly === null)).toBe(true);
+    expect(report.years[0].generalAverage).toBeNull();
+    expect(report.years[0].eligibility).toBe('Incomplete');
+  });
+});
+
 describe('ReportsService — Promotion report (SF5)', () => {
   it('decides Promoted / Incomplete / Retained per learner and sums the section', async () => {
     const enrollments = [
