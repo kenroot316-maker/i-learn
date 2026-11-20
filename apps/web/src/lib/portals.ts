@@ -100,7 +100,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       items: [
         { label: 'Overview', href: '/admin', icon: 'grid' },
         { label: 'Campuses & features', href: '/admin/campuses', icon: 'mapPin' },
-        { label: 'School Controls', href: '/admin/school-controls', icon: 'sliders' },
+        { label: 'School Controls', href: '/admin/school-controls', icon: 'gear' },
         { label: 'Users', href: '/admin/users', icon: 'users' },
         {
           label: 'Network',
