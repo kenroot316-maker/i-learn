@@ -229,8 +229,8 @@ export function computeCampusReceivablesFromItems(
   const initialCoverage = effectiveCoverageByItem(allocationRows);
   const reconciled = applyLegacyPaymentsToStatementItems(items, initialCoverage, legacyPayments);
   const outstanding = outstandingByAssessment(items, reconciled.coverage);
-  const studentByAssessment = new Map(
-    assessments.map((assessment) => [assessment.id, assessment.studentId]),
+  const studentByAssessment = new Map<string, string>(
+    assessments.map((assessment): [string, string] => [assessment.id, assessment.studentId]),
   );
   const receivableByStudent = new Map<string, number>();
   for (const [assessmentId, balance] of outstanding) {
