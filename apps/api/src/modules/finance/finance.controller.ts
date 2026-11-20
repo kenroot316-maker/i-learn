@@ -138,6 +138,7 @@ export class PaymentHistoryQueryDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(120)
   search?: string;
 
   @IsOptional()
