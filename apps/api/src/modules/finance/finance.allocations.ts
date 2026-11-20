@@ -68,6 +68,29 @@ export function includeLegacyPaidByAssessment(
   return result;
 }
 
+/** Campus receivables are summed per assessment; one learner's credit can
+ * never offset another learner's debt, and excess coverage cannot go negative. */
+export function computeCampusReceivables(
+  assessments: Array<{ id: string; total: number; studentId: string }>,
+  allocatedRows: AssessmentCoverageRow[],
+  legacyRows: Array<{
+    assessmentId: string;
+    assessmentStudentId: string;
+    paymentStudentId: string;
+    amount: number;
+  }>,
+): number {
+  const paid = includeLegacyPaidByAssessment(
+    effectivePaidByAssessment(allocatedRows),
+    legacyRows,
+  );
+  return round2(assessments.reduce(
+    (sum, assessment) =>
+      sum + Math.max(0, round2(assessment.total - (paid.get(assessment.id) ?? 0))),
+    0,
+  ));
+}
+
 /**
  * Outstanding balance from fee-item allocations. Legacy confirmed payments
  * that predate allocation rows retain their old assessment link; legacy
