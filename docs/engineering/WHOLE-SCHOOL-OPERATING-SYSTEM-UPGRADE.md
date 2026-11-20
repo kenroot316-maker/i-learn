@@ -452,3 +452,9 @@ Exact-head execution remains pending.
 - Finance payment register now offers Export all matching and downloads the server-generated CSV using the current search/status/method filters.
 - Daily collections CSV was audited: its underlying query has no row cap and the client exports every returned row for the selected Manila day and OR range. Aging CSV uses the complete shared aging builder.
 - Exact-head test/build verification remains outstanding; no production deployment or data changes were made.
+
+### Finance date-range and export consistency (2026-11-20)
+- Payment register now exposes inclusive Manila-calendar start/end date filters. The paginated history API and complete CSV export share the same half-open timestamp range (Manila midnight through, but excluding, midnight after the selected end date), with strict calendar-date validation and rejection of reversed ranges.
+- Collections report defaults its selected day using Asia/Manila rather than the browser/device timezone, matching the cashier's business-day definition.
+- Collections and aging CSV text cells now neutralize spreadsheet formula prefixes in addition to CSV quote/newline escaping. The payment-history export already applies the same protection.
+- Exact-head automated test/build verification remains outstanding; no production deployment or database changes were made.
