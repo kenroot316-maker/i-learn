@@ -534,16 +534,28 @@ export class UsersController {
 
     const password = explicit ?? generatePassword();
     const passwordHash = await bcrypt.hash(password, 10);
-    await this.prisma.user.update({
-      where: { id },
-      // A password reset must invalidate sessions issued with the old
-      // credential. The auth guard compares this generation on each request.
+    // Re-check the exact credential and authorization scope that were read
+    // above. A competing reset, self-service password change, role change, or
+    // campus/organization move must not be overwritten using stale authority.
+    const changed = await this.prisma.user.updateMany({
+      where: {
+        id,
+        passwordHash: target.passwordHash,
+        sessionGeneration: target.sessionGeneration,
+        role: target.role,
+        campusId: target.campusId,
+        organizationId: target.organizationId,
+      },
       data: {
         passwordHash,
         sessionGeneration: { increment: 1 },
       },
-      select: { id: true },
     });
+    if (changed.count !== 1) {
+      throw new ConflictException(
+        'The account changed during this reset. Refresh the account and try again.',
+      );
+    }
 
     await this.audit.write({
       campusId: target.campusId,
