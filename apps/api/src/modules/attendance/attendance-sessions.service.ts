@@ -197,10 +197,35 @@ export class AttendanceSessionsService {
           section: { select: { id: true, name: true, gradeLevel: true, levelType: true } },
           load: { include: { subject: { select: { code: true, name: true } } } },
           openedBy: { select: { id: true, name: true } },
-          _count: { select: { records: true } },
         },
         orderBy: [{ openedAt: 'desc' }],
       });
+
+      // The saved mark belongs to the learner's daily class/load, not
+      // necessarily to this particular scan session. Count those records so
+      // the session list agrees with the live board and manual attendance sheet.
+      const recordCounts = sessions.length
+        ? await tx.attendanceRecord.findMany({
+            where: {
+              OR: sessions.map((session) => ({
+                date: session.date,
+                loadId: session.loadId,
+                subjectId: session.load?.subjectId ?? null,
+                enrollment: { sectionId: session.sectionId },
+              })),
+            },
+            select: {
+              date: true,
+              loadId: true,
+              enrollment: { select: { sectionId: true } },
+            },
+          })
+        : [];
+      const markedByScope = new Map<string, number>();
+      for (const record of recordCounts) {
+        const key = `${record.enrollment.sectionId}:${record.loadId ?? 'homeroom'}:${isoDay(record.date)}`;
+        markedByScope.set(key, (markedByScope.get(key) ?? 0) + 1);
+      }
 
       return {
         date: isoDay(date),
@@ -222,7 +247,10 @@ export class AttendanceSessionsService {
           openedAt: session.openedAt,
           openedByName: session.openedBy?.name ?? null,
           closedAt: session.closedAt,
-          marked: session._count.records,
+          marked:
+            markedByScope.get(
+              `${session.sectionId}:${session.loadId ?? 'homeroom'}:${isoDay(session.date)}`,
+            ) ?? 0,
         })),
       };
     });
