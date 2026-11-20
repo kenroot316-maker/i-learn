@@ -191,8 +191,11 @@ export interface AuditCsvRow {
  * have. Applied per-field by `auditToCsv`, never to a whole line.
  */
 export function escapeCsvField(value: unknown): string {
-  const text = value === null || value === undefined ? '' : String(value);
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  let text = value === null || value === undefined ? '' : String(value);
+  // CSV quoting protects row structure; this prefix keeps user-controlled
+  // formula-like values inert when the export is opened in spreadsheet software.
+  if (/^[\\t\\r ]*[=+\\-@]/.test(text)) text = `'${text}`;
+  return /[",\\n\\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 /**
