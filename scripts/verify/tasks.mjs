@@ -632,6 +632,14 @@ async function main() {
      JOIN "Subject" s ON s.id = g."subjectId"
      WHERE e."studentId" = '${ctx.students.Maria.id}' AND s.code = 'MAT-G7' AND g.component = 'PT'`);
   checkEq('the existing PT row now holds the pushed aggregate', stored, '17/20');
+  const pushAudit = sql(hrMain,
+    `SELECT meta::text FROM "AuditLog"
+     WHERE action = 'grade.component_pushed'
+       AND "entityId" = '${push.body.loadId}'
+       AND meta @> '{"sourceTaskId":"${flow.id}","changes":[{"component":"PT","after":{"rawScore":17,"baseScore":20}}]}'::jsonb
+     ORDER BY "createdAt" DESC LIMIT 1`);
+  check('task-to-gradebook push audit captures the source task and replacement score',
+    Boolean(pushAudit) && pushAudit.includes('"sourceTaskId"') && pushAudit.includes('"rawScore":17'));
 
   /* ------------------------- 7. lock + archive --------------------------- */
 
