@@ -98,6 +98,71 @@ async function buildService(tx: Prisma.TransactionClient) {
 }
 
 describe('ReportsService — Report card (SF9)', () => {
+  it('prints one reviewed MAPEH parent learning area using its aggregated FINAL', async () => {
+    const components = [
+      { id: 'sub-music', code: 'MUSIC', name: 'Music' },
+      { id: 'sub-arts', code: 'ARTS', name: 'Arts' },
+      { id: 'sub-pe', code: 'PE', name: 'Physical Education' },
+      { id: 'sub-health', code: 'HEALTH', name: 'Health' },
+    ];
+    const parent = { id: 'sub-mapeh', code: 'MAPEH', name: 'MAPEH', units: 1, components };
+    const loads = components.map((component, index) => ({
+      id: `load-${component.id}`,
+      termId: TERM_ID,
+      subject: { ...component, units: 0.25, parentSubject: parent, components: [] },
+      faculty: { name: 'Teacher' },
+    }));
+    const tx = buildTx({
+      sectionSubject: { findMany: jest.fn().mockResolvedValue(loads) },
+      classRecordReview: {
+        findMany: jest.fn().mockResolvedValue(loads.map((load) => ({
+          sectionSubjectId: load.id,
+          termId: TERM_ID,
+        }))),
+      },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([{
+          sectionSubjectId: loads[0].id,
+          subjectId: parent.id,
+          component: GradeComponent.FINAL,
+          rawScore: 88,
+          baseScore: 100,
+          transmuted: 88,
+          remarks: 'Passed',
+        }]),
+      },
+      enrollment: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'enr-maria',
+          status: 'ENROLLED',
+          student: {
+            id: 'stu-maria',
+            lrn: null,
+            person: { firstName: 'Maria', lastName: 'Santos', middleName: null, sex: 'F', birthDate: null },
+          },
+          section: {
+            id: 'sec-amethyst',
+            name: 'Amethyst',
+            gradeLevel: 'G7',
+            levelType: AcademicLevelType.JHS,
+            program: null,
+            adviser: null,
+          },
+        }),
+      },
+    });
+    const service = await buildService(tx);
+    const report = await service.sf9(CAMPUS, 'enr-maria', TERM_ID);
+    expect(report.subjects).toEqual([expect.objectContaining({
+      subjectId: 'sub-mapeh',
+      code: 'MAPEH',
+      name: 'MAPEH',
+      units: 1,
+      quarterly: 88,
+      source: 'FINAL',
+    })]);
+  });
+
   it('renders the stored transmuted quarterly grades, GWA, attendance and adviser', async () => {
     const tx = buildTx({
       grade: { findMany: jest.fn().mockResolvedValue(mariaGrades.slice(0, 8)) },
