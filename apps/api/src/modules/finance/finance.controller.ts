@@ -972,7 +972,6 @@ export class FinanceController {
   async paymentHistory(@Query() query: PaymentHistoryQueryDto) {
     const campusId = requireTenantCampusId();
     const limit = query.limit ?? 50;
-    const search = query.search?.trim();
     if ((query.cursorPaidAt && !query.cursorId) || (!query.cursorPaidAt && query.cursorId)) {
       throw new BadRequestException('Both cursorPaidAt and cursorId are required together.');
     }
