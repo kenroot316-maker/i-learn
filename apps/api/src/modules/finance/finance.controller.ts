@@ -1611,9 +1611,15 @@ export class FinanceController {
                 { assessmentId: { in: assessments.map((assessment) => assessment.id) } },
                 { assessmentId: null },
               ],
-              allocations: { none: {} },
             },
-            select: { id: true, assessmentId: true, studentId: true, amount: true, paidAt: true },
+            select: {
+              id: true,
+              assessmentId: true,
+              studentId: true,
+              amount: true,
+              paidAt: true,
+              allocations: { select: { amount: true } },
+            },
           })
         : [];
 
@@ -1644,9 +1650,9 @@ export class FinanceController {
             .map((payment) => ({
               id: payment.id,
               assessmentId: payment.assessmentId,
-              amount: payment.amount,
+              amount: remainingPaymentCredit(payment.amount, payment.allocations.map((row) => row.amount)),
               paidAt: payment.paidAt,
-            })),
+            })).filter((payment) => payment.amount > 0.005),
         ).coverage;
         const studentOutstanding = outstandingByAssessment(
           studentItems,
