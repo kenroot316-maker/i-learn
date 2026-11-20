@@ -426,3 +426,8 @@ Exact-head execution remains pending.
 - The ownership rule is isolated as a pure finance rule and covered by tests for both allowed same-student reissues and rejected cross-student attempts.
 - Refund and void workflows were reviewed: both lock the receipt, re-read its current status, serialize against the student's ledger, retain historical allocations for audit, and rely on CONFIRMED-only coverage to remove refunded/voided money from balances. Collections reporting likewise includes only CONFIRMED receipts.
 - The new ownership guard and regression tests are committed but still require exact-head CI execution.
+
+### Finance receipt-history ordering (2026-11-20)
+- Finance payment register, daily collections report, student statement history, and receivables aging now use explicit secondary sort keys after their primary date/time fields. Equal timestamps therefore produce deterministic ordering rather than database-dependent row order, making capped receipt-history views and report exports stable across refreshes.
+- This is an ordering consistency safeguard only; the existing 500-row finance register and 200-row statement-history limits remain in place and are not represented as complete-history pagination.
+- Exact-head tests/builds remain a release gate; no production data or deployment was changed.
