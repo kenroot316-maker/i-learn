@@ -144,6 +144,11 @@ jobs:
       - name: Prepare schema in disposable CI database
         run: npm run db:push --workspace apps/api
 
+      - name: Apply immutable refund ledger and full-refund database guards
+        run: |
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120-payment-refund-ledger.sql
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120z-payment-refund-full-amount.sql
+
       - name: Seed demo tenants in disposable CI database
         run: npm run db:seed --workspace apps/api
 
