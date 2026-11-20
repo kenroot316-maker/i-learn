@@ -38,6 +38,19 @@ interface SchoolControlAuditRow {
   createdAt: string;
 }
 
+interface GradingQueueResponse {
+  items: Array<unknown>;
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+interface GradingDecisionSnapshot {
+  awaitingReview: number;
+  reviewed: number;
+  pendingUnlock: number;
+}
+
 export default function SchoolControlsPage() {
   const { user } = useSession();
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
@@ -56,6 +69,10 @@ export default function SchoolControlsPage() {
   const [snapshot, setSnapshot] = useState<AcademicDecisionSnapshot | null>(null);
   const [snapshotLoading, setSnapshotLoading] = useState(true);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
+  const [grading, setGrading] = useState<GradingDecisionSnapshot | null>(null);
+  const [gradingLoading, setGradingLoading] = useState(true);
+  const [gradingError, setGradingError] = useState<string | null>(null);
+  const [gradingReload, setGradingReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -92,6 +109,33 @@ export default function SchoolControlsPage() {
     })();
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setGradingLoading(true);
+      setGradingError(null);
+      try {
+        const [awaitingReview, reviewed, pendingUnlock] = await Promise.all([
+          api<GradingQueueResponse>('/grading/reviews?status=FINALIZED&page=1&pageSize=1'),
+          api<GradingQueueResponse>('/grading/reviews?status=REVIEWED&page=1&pageSize=1'),
+          api<GradingQueueResponse>('/grading/unlock-requests?status=PENDING&page=1&pageSize=1'),
+        ]);
+        if (!cancelled) {
+          setGrading({
+            awaitingReview: awaitingReview.total,
+            reviewed: reviewed.total,
+            pendingUnlock: pendingUnlock.total,
+          });
+        }
+      } catch (error) {
+        if (!cancelled) setGradingError((error as Error).message);
+      } finally {
+        if (!cancelled) setGradingLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [gradingReload]);
 
   useEffect(() => {
     let cancelled = false;
@@ -215,6 +259,49 @@ export default function SchoolControlsPage() {
               )}
             </>
           )}
+        </div>
+      </Card>
+
+      <Card className="mb-5">
+        <CardHeader title="Grading decisions" sub="Live oversight of class-record reviews and requests to reopen locked grades across recorded terms." />
+        <div className="px-5 pb-5">
+          {gradingLoading ? (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Skeleton className="h-20 rounded-xl" />
+              <Skeleton className="h-20 rounded-xl" />
+              <Skeleton className="h-20 rounded-xl" />
+            </div>
+          ) : gradingError ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <ErrorNote>{gradingError}</ErrorNote>
+              <Button size="sm" variant="secondary" onClick={() => setGradingReload((n) => n + 1)}>
+                <Icon name="refresh" className="h-4 w-4" /> Retry
+              </Button>
+            </div>
+          ) : grading ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-[11px] text-ink-3">Awaiting review</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{grading.awaitingReview.toLocaleString()}</p>
+                  <p className="mt-1 text-[11px] text-ink-3">Finalized class records</p>
+                </div>
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-[11px] text-ink-3">Reviewed</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{grading.reviewed.toLocaleString()}</p>
+                  <p className="mt-1 text-[11px] text-ink-3">Records with leadership sign-off</p>
+                </div>
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-[11px] text-ink-3">Unlock requests pending</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{grading.pendingUnlock.toLocaleString()}</p>
+                  <p className="mt-1 text-[11px] text-ink-3">Teacher requests awaiting a decision</p>
+                </div>
+              </div>
+              <p className="mt-3 text-[11px] text-ink-3">
+                These totals come from the existing grading approval queues. This panel does not change grades, approve reviews, or unlock records.
+              </p>
+            </>
+          ) : null}
         </div>
       </Card>
 
@@ -357,7 +444,7 @@ export default function SchoolControlsPage() {
         </div>
       </Card>
       <p className="mt-5 text-[12px] text-ink-3">
-        Attendance is the first active school-control category. Enrollment, grading, finance, discipline, and academic-calendar decisions will be added only when their settings are connected to real application behavior and permission checks.
+        Attendance rules are editable here. Enrollment and academic calendar data, plus grading approval queues, are currently read-only oversight. Finance and discipline controls will be added only when their settings are connected to real application behavior and permission checks.
       </p>
     </>
   );
