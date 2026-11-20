@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
@@ -69,6 +69,29 @@ interface PersonRow {
 @Injectable()
 export class ProfilesService {
   constructor(private readonly prisma: PrismaService) {}
+
+  private assertAvatarAsset(
+    tx: Prisma.TransactionClient,
+    campusId: string,
+    assetId: string,
+    uploadedById?: string,
+  ): Promise<void> {
+    return tx.mediaAsset.findFirst({
+      where: {
+        id: assetId,
+        campusId,
+        kind: 'AVATAR',
+        ...(uploadedById ? { uploadedById } : {}),
+      },
+      select: { id: true },
+    }).then((asset) => {
+      if (!asset) {
+        throw new BadRequestException(
+          'Profile photos must be valid AVATAR uploads belonging to this campus and, for self-service, uploaded by the account owner.',
+        );
+      }
+    });
+  }
 
   /* --------------------------------- read --------------------------------- */
 
@@ -216,8 +239,11 @@ export class ProfilesService {
 
     if (current.personId) {
       const campusId = this.requireCampus();
-      await withTenant(this.prisma, campusId, (tx) =>
-        tx.person.update({
+      await withTenant(this.prisma, campusId, async (tx) => {
+        if (dto.photoAssetId) {
+          await this.assertAvatarAsset(tx, campusId, dto.photoAssetId, caller.sub);
+        }
+        await tx.person.update({
           where: { id: current.personId! },
           data: {
             ...(dto.email !== undefined ? { email: dto.email } : {}),
@@ -225,9 +251,18 @@ export class ProfilesService {
             ...(dto.address !== undefined ? { address: dto.address } : {}),
             ...(dto.photoAssetId !== undefined ? { photoAssetId: dto.photoAssetId } : {}),
           },
-        }),
-      );
+        });
+      });
     } else if (dto.photoAssetId !== undefined) {
+      if (dto.photoAssetId) {
+        const campusId = current.campusId;
+        if (!campusId) {
+          throw new BadRequestException('A campus-owned avatar is required for this profile.');
+        }
+        await withTenant(this.prisma, campusId, (tx) =>
+          this.assertAvatarAsset(tx, campusId, dto.photoAssetId!, caller.sub),
+        );
+      }
       await this.prisma.user.update({
         where: { id: caller.sub },
         data: { photoAssetId: dto.photoAssetId },
@@ -262,6 +297,9 @@ export class ProfilesService {
       const student = await tx.student.findUnique({ where: { personId } });
       const guardian = student ? null : await tx.guardian.findUnique({ where: { personId } });
       if (!student && !guardian) throw new NotFoundException('Profile not found');
+      if (dto.photoAssetId) {
+        await this.assertAvatarAsset(tx, campusId, dto.photoAssetId);
+      }
 
       await tx.person.update({
         where: { id: personId },
