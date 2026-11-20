@@ -20,6 +20,15 @@ function requiresTimeInFirst(campus: CampusRow): boolean {
  * Network-wide School Controls hub. The campus list API is already tenant-scoped:
  * Superadmins see their managed campuses; campus admins see only their own campus.
  */
+interface AcademicDecisionSnapshot {
+  campus: { id: string; name: string } | null;
+  academicYear: { id: string; code: string; startsAt: string; endsAt: string } | null;
+  activeTerm: { id: string; code: string; type: string; startsAt: string; endsAt: string } | null;
+  terms: Array<{ id: string; code: string; type: string; startsAt: string; endsAt: string; active: boolean; containsToday: boolean }>;
+  counts: { students: number; sections: number; subjects: number; loads: number; capacity: number; enrolled: number };
+  levels: Array<{ levelType: string; gradeLevel: string; sections: number; capacity: number; enrolled: number }>;
+}
+
 interface SchoolControlAuditRow {
   id: string;
   campusId: string | null;
@@ -44,6 +53,9 @@ export default function SchoolControlsPage() {
   const [auditLoading, setAuditLoading] = useState(true);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [auditReload, setAuditReload] = useState(0);
+  const [snapshot, setSnapshot] = useState<AcademicDecisionSnapshot | null>(null);
+  const [snapshotLoading, setSnapshotLoading] = useState(true);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +71,23 @@ export default function SchoolControlsPage() {
         if (!cancelled) setLoadError((error as Error).message);
       } finally {
         if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setSnapshotLoading(true);
+      setSnapshotError(null);
+      try {
+        const data = await api<AcademicDecisionSnapshot>('/academic/overview');
+        if (!cancelled) setSnapshot(data);
+      } catch (error) {
+        if (!cancelled) setSnapshotError((error as Error).message);
+      } finally {
+        if (!cancelled) setSnapshotLoading(false);
       }
     })();
     return () => { cancelled = true; };
@@ -130,6 +159,64 @@ export default function SchoolControlsPage() {
           ? 'Set operating rules for each campus in your network.'
           : 'Manage operating rules for your campus.'}
       />
+
+      <Card className="mb-5">
+        <CardHeader title="Enrollment and academic calendar" sub="Live, read-only view of the selected campus academic year, term dates, and section capacity." />
+        <div className="px-5 pb-5">
+          {snapshotLoading ? (
+            <div className="grid gap-3 sm:grid-cols-3"><Skeleton className="h-20 rounded-xl" /><Skeleton className="h-20 rounded-xl" /><Skeleton className="h-20 rounded-xl" /></div>
+          ) : snapshotError ? (
+            <ErrorNote>{snapshotError}</ErrorNote>
+          ) : !snapshot?.academicYear ? (
+            <EmptyState icon="calendar" title="No academic year configured" body="Create an academic year in the Registrar workspace to see enrollment and term deadlines here." />
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-[11px] text-ink-3">Academic year</p>
+                  <p className="mt-1 text-[15px] font-semibold text-ink">{snapshot.academicYear.code}</p>
+                  <p className="mt-1 text-[11px] text-ink-3">{formatDateTime(snapshot.academicYear.startsAt)} – {formatDateTime(snapshot.academicYear.endsAt)}</p>
+                </div>
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-[11px] text-ink-3">Active term</p>
+                  <p className="mt-1 text-[15px] font-semibold text-ink">{snapshot.activeTerm?.code ?? 'No active term'}</p>
+                  <p className="mt-1 text-[11px] text-ink-3">{snapshot.activeTerm ? formatDateTime(snapshot.activeTerm.startsAt) + ' – ' + formatDateTime(snapshot.activeTerm.endsAt) : 'Check term dates in Registrar setup.'}</p>
+                </div>
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-[11px] text-ink-3">Enrolled learners</p>
+                  <p className="mt-1 text-[15px] font-semibold tabular-nums text-ink">{snapshot.counts.enrolled.toLocaleString()} <span className="text-[12px] font-normal text-ink-3">/ {snapshot.counts.capacity.toLocaleString()} seats</span></p>
+                  <p className="mt-1 text-[11px] text-ink-3">{snapshot.counts.sections} sections · {snapshot.counts.students} learner records</p>
+                </div>
+              </div>
+              {snapshot.terms.length > 0 && (
+                <div className="mt-4">
+                  <p className="mb-2 text-[12px] font-semibold text-ink">Term dates and deadlines</p>
+                  <div className="divide-y divide-hairline rounded-xl border border-hairline px-3">
+                    {snapshot.terms.map((term) => (
+                      <div key={term.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                        <div>
+                          <p className="text-[13px] font-medium text-ink">{term.code} <span className="text-[11px] font-normal text-ink-3">· {term.type}</span></p>
+                          <p className="mt-0.5 text-[11px] text-ink-3">{formatDateTime(term.startsAt)} – {formatDateTime(term.endsAt)}</p>
+                        </div>
+                        {term.active ? <Badge tone="green">Active term</Badge> : term.containsToday ? <Badge tone="amber">Current dates</Badge> : <Badge tone="gray">Scheduled</Badge>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {snapshot.levels.length > 0 && (
+                <div className="mt-4 overflow-x-auto">
+                  <p className="mb-2 text-[12px] font-semibold text-ink">Enrollment by level</p>
+                  <table className="w-full min-w-[420px] text-left text-[12px]">
+                    <thead><tr className="text-ink-3"><th className="py-2 font-medium">Level</th><th className="py-2 text-right font-medium">Sections</th><th className="py-2 text-right font-medium">Enrolled</th><th className="py-2 text-right font-medium">Capacity</th></tr></thead>
+                    <tbody>{snapshot.levels.map((level) => <tr key={level.levelType + level.gradeLevel} className="border-t border-hairline"><td className="py-2 text-ink">{level.levelType} · {level.gradeLevel}</td><td className="py-2 text-right tabular-nums text-ink-2">{level.sections}</td><td className="py-2 text-right tabular-nums text-ink-2">{level.enrolled}</td><td className="py-2 text-right tabular-nums text-ink-2">{level.capacity}</td></tr>)}</tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </Card>
 
       <Card className="mb-5">
         <CardHeader title="Attendance rules" sub="These decisions affect how staff attendance scans are handled." />
