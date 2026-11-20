@@ -377,11 +377,9 @@ export class AdmissionsPublicService {
     incoming: ApplicationDataDto,
   ): Promise<{ reference: string; status: string }> {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const window = await this.openWindow(tx, campusId);
-      if (!window) this.notFound();
-
       const located = await this.draftBy(reference, draftToken, campusId, tx);
       if (!located) this.notFound();
+      await this.assertWindowActive(tx, campusId, located.windowId);
       // Serialize draft edits with submission and registrar decisions.
       const [locked] = await tx.$queryRaw<Array<{ id: string; status: string }>>`
         SELECT "id", "status" FROM "Application" WHERE "id" = ${located.id} AND "campusId" = ${campusId} FOR UPDATE`;
@@ -440,11 +438,9 @@ export class AdmissionsPublicService {
     const campus = await this.resolveCampus(dto.code);
 
     return withTenant(this.prisma, campus.id, async (tx) => {
-      const window = await this.openWindow(tx, campus.id);
-      if (!window) this.notFound();
-
       const application = await this.draftBy(reference, dto.draftToken, campus.id, tx);
       if (!application) this.notFound();
+      await this.assertWindowActive(tx, campus.id, application.windowId);
 
       const items = await this.checklist(tx, campus.id, application);
       return {
@@ -461,11 +457,9 @@ export class AdmissionsPublicService {
     const campus = await this.resolveCampus(dto.code);
 
     return withTenant(this.prisma, campus.id, async (tx) => {
-      const window = await this.openWindow(tx, campus.id);
-      if (!window) this.notFound();
-
       const located = await this.draftBy(reference, dto.draftToken, campus.id, tx);
       if (!located) this.notFound();
+      const window = await this.windowForApplication(tx, campus.id, located.windowId);
 
       return this.submitTx(tx, campus.id, located.id, located.applicationNo, window, dto, ip);
     });
@@ -754,13 +748,11 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
-
       const application = await tx.application.findFirst({
         where: { id: located.applicationId, campusId: located.campusId },
       });
       if (!application) this.notFound();
+      await this.assertWindowActive(tx, located.campusId, application.windowId);
 
       return this.uploadTx(tx, located.campusId, application.id, requirementCode, sniffed, file, ip);
     });
@@ -905,13 +897,11 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
-
       const application = await tx.application.findFirst({
         where: { id: located.applicationId, campusId: located.campusId },
       });
       if (!application) this.notFound();
+      await this.assertWindowActive(tx, located.campusId, application.windowId);
 
       return this.decideTx(
         tx,
@@ -1288,8 +1278,7 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
+      await this.assertWindowActive(tx, located.campusId, located.row.windowId);
 
       const result = await this.uploadTx(
         tx,
@@ -1341,8 +1330,7 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
+      await this.assertWindowActive(tx, located.campusId, located.row.windowId);
 
       const result = await this.decideTx(
         tx,
@@ -1394,8 +1382,7 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
+      await this.assertWindowActive(tx, located.campusId, located.row.windowId);
 
       const result = await this.declareTx(
         tx,
@@ -1447,8 +1434,7 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
+      const window = await this.windowForApplication(tx, located.campusId, located.row.windowId);
 
       const result = await this.submitTx(
         tx,
@@ -1509,6 +1495,28 @@ export class AdmissionsPublicService {
     });
     if (!campus) this.notFound();
     return campus;
+  }
+
+  /** Load the exact intake window attached to an existing application. */
+  private async windowForApplication(tx: Tx, campusId: string, windowId: string) {
+    const window = await tx.admissionWindow.findFirst({
+      where: { id: windowId, campusId },
+    });
+    if (!window) this.notFound();
+    return window;
+  }
+
+  /**
+   * Existing drafts may still be edited and have checklist items completed
+   * while their window is active, even if the aggregate submission cap is full.
+   * The cap is enforced only at final submit under the window row lock.
+   */
+  private async assertWindowActive(tx: Tx, campusId: string, windowId: string): Promise<void> {
+    const window = await this.windowForApplication(tx, campusId, windowId);
+    const now = new Date();
+    if (window.status !== 'OPEN' || now < window.opensAt || now > window.closesAt) {
+      this.notFound();
+    }
   }
 
   /** The one window that is open right now. Effective openness is status AND dates. */
