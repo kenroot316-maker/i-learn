@@ -339,6 +339,7 @@ export class CreatePaymentDto {
 }
 
 export class VoidPaymentDto {
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString()
   @IsNotEmpty()
   @MaxLength(300)
@@ -346,6 +347,7 @@ export class VoidPaymentDto {
 }
 
 export class RefundPaymentDto {
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString()
   @IsNotEmpty()
   @MaxLength(300)
