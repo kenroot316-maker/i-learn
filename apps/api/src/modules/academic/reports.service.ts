@@ -584,10 +584,21 @@ export class ReportsService {
           select: { sectionSubjectId: true },
         })
       : [];
-    const publishedLoadIds = new Set(reviewedLoads.map((review) => review.sectionSubjectId));
-    const publishedLoads = loads.filter((load) => publishedLoadIds.has(load.id));
+    // Approval is scoped to the exact load + term pair. A load ID alone must
+    // never authorize a grade from another term, even if malformed legacy data
+    // contains a mismatched review row.
+    const publishedLoadKeys = new Set(
+      reviewedLoads.map((review) => `${review.sectionSubjectId}:${review.termId}`),
+    );
+    const publishedLoads = loads.filter((load) =>
+      publishedLoadKeys.has(`${load.id}:${load.termId}`),
+    );
     const publishedGrades = grades.filter(
-      (grade) => Boolean(grade.sectionSubjectId && publishedLoadIds.has(grade.sectionSubjectId)),
+      (grade) =>
+        Boolean(
+          grade.sectionSubjectId &&
+            publishedLoadKeys.has(`${grade.sectionSubjectId}:${grade.termId}`),
+        ),
     );
     const attendance = await tx.attendanceRecord.findMany({
       where: { enrollmentId: enrollment.id },
