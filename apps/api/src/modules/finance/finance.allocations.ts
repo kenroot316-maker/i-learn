@@ -103,10 +103,10 @@ export function computeCampusReceivables(
 }
 
 /**
- * Outstanding balance from fee-item allocations. Legacy confirmed payments
- * that predate allocation rows retain their old assessment link; legacy
- * unlinked receipts remain account-level credit and are only netted for an
- * account-wide balance (never guessed against one particular assessment).
+ * Outstanding balance from fee-item allocations. Confirmed receipts contribute
+ * their persisted allocations plus any unallocated remainder. Linked remainder
+ * stays within its assessment; unlinked remainder is account-level credit and
+ * is only netted for an account-wide balance.
  */
 export function computeOutstandingBalance(
   assessments: Array<{
@@ -393,9 +393,9 @@ export async function allocateConfirmedPayment(
     payment.studentId,
     payment.id,
   );
-  // Legacy receipts predate PaymentAllocation. Materialize their linked
-  // assessment coverage before splitting a new payment, but exclude the
-  // current payment because it is already CONFIRMED in its caller's tx.
+  // Reconcile every earlier confirmed receipt's remaining credit before
+  // splitting this payment. Persisted rows are already in confirmedCoverage;
+  // only the amount not represented by those rows is swept here.
   const legacyPayments = assessments.length
     ? await tx.payment.findMany({
         where: {
@@ -482,9 +482,9 @@ export function allocationsForStudentAssessmentItems<T extends { assessmentItemI
 }
 
 /**
- * Materialize legacy confirmed receipts (pre-PaymentAllocation) against their
- * linked assessment's fee lines in stable FIFO order. Existing confirmed
- * allocations are reserved first; legacy receipts only fill remaining room.
+ * Materialize confirmed receipt credit that is not already represented by
+ * persisted allocation rows. Existing coverage is reserved first; linked
+ * credit stays in its assessment and unlinked credit sweeps the account FIFO.
  * The returned per-payment map lets the statement show where each old receipt
  * was applied without writing synthetic rows into the audit ledger.
  */
