@@ -173,11 +173,13 @@ export class MediaController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   async signedUrl(@Param('id') id: string, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
-    const asset = await withTenant(this.prisma, campusId, (tx) =>
-      this.media.findInTenant(tx, id),
-    );
+    const asset = await withTenant(this.prisma, campusId, async (tx) => {
+      const found = await this.media.findInTenant(tx, id);
+      if (!found) return null;
+      await this.assertVisible(found, req.user, tx);
+      return found;
+    });
     if (!asset) throw new NotFoundException('Media not found');
-    this.assertVisible(asset, req.user);
 
     const token = signMediaToken({ assetId: asset.id, campusId: asset.campusId });
     return {
@@ -230,18 +232,40 @@ export class MediaController {
 
   /* ------------------------------- visibility ------------------------------ */
 
-  private assertVisible(
-    asset: { kind: string; uploadedById: string | null },
+  private async assertVisible(
+    asset: { id: string; kind: string; uploadedById: string | null },
     caller: AuthUser,
-  ): void {
+    tx: import('@prisma/client').Prisma.TransactionClient,
+  ): Promise<void> {
     if (asset.kind === 'AVATAR' || asset.kind === 'CANDIDATE_PHOTO' || asset.kind === 'ELECTION_BANNER') {
       // Campus members may see these. RLS has already confined us to the campus.
       return;
     }
-    // Coursework files: the uploader, or staff. Phase 3 narrows student access
-    // to their own submissions once tasks own these assets.
+    // The uploader may always retrieve their own file.
     if (asset.uploadedById && asset.uploadedById === caller.sub) return;
-    if (STAFF_ROLES.includes(caller.role as Role)) return;
+
+    // Task APIs admit only the assigned faculty member and campus/network
+    // oversight. Media retrieval must enforce the same boundary rather than
+    // treating every staff role as a reader of every learner submission.
+    if (caller.role === Role.SUPER_ADMIN || caller.role === Role.CAMPUS_ADMIN) return;
+    if (asset.kind === 'TASK_SUBMISSION' && caller.role === Role.FACULTY) {
+      const [submissionAttachment, answerAttachment] = await Promise.all([
+        tx.taskSubmission.findFirst({
+          where: {
+            task: { load: { facultyId: caller.sub } },
+            attachments: { array_contains: [asset.id] },
+          },
+          select: { id: true },
+        }),
+        tx.taskAnswer.findFirst({
+          where: {
+            fileAssetIds: { has: asset.id },
+            submission: { task: { load: { facultyId: caller.sub } } },
+          },
+          select: { id: true },
+        }),
+      ]);
+      if (submissionAttachment || answerAttachment) return;
+    }
     throw new NotFoundException('Media not found');
-  }
-}
+  }}
