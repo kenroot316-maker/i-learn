@@ -1,4 +1,4 @@
-import { buildGradesPayload, currentEnrollment } from './portal-data';
+import { buildAttendancePayload, buildGradesPayload, currentEnrollment } from './portal-data';
 
 describe('buildGradesPayload MAPEH publication', () => {
   it('keeps parent and component grades private until every component load is reviewed', async () => {
@@ -389,6 +389,50 @@ describe('currentEnrollment', () => {
     await expect(currentEnrollment(tx, 'student-1')).resolves.toBeNull();
     expect(tx.enrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { studentId: 'student-1', status: 'ENROLLED' },
+    }));
+  });
+});
+
+
+describe('buildAttendancePayload monthly summary', () => {
+  it('counts the complete Manila month independently of the recent activity limit', async () => {
+    const monthRows = [
+      ...Array.from({ length: 405 }, () => ({ status: 'PRESENT' })),
+      { status: 'ABSENT' },
+    ];
+    const recentRows = Array.from({ length: 30 }, (_, index) => ({
+      id: `attendance-${index}`,
+      date: new Date(Date.UTC(2026, 10, 20 - index)),
+      createdAt: new Date(Date.UTC(2026, 10, 20 - index)),
+      subject: null,
+      status: 'PRESENT',
+      note: null,
+    }));
+    const findMany = jest.fn()
+      .mockResolvedValueOnce(monthRows)
+      .mockResolvedValueOnce(recentRows);
+    const tx = {
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enr-1' }]) },
+      attendanceRecord: { findMany },
+    } as any;
+
+    const payload = await buildAttendancePayload(tx, 'student-1');
+
+    expect(payload.summary.total).toBe(406);
+    expect(payload.summary.PRESENT).toBe(405);
+    expect(payload.summary.ABSENT).toBe(1);
+    expect(payload.recent).toHaveLength(30);
+    expect(findMany).toHaveBeenCalledTimes(2);
+    expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: expect.objectContaining({
+        enrollmentId: { in: ['enr-1'] },
+        date: expect.objectContaining({ gte: expect.any(Date), lt: expect.any(Date) }),
+      }),
+      select: { status: true },
+    }));
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      take: 30,
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     }));
   });
 });
