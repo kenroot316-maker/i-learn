@@ -1636,3 +1636,11 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - `CreatePaymentDto.reference` is limited to 120 characters, matching the bounded treatment of other operator-entered receipt metadata and preventing arbitrarily large client-supplied reference values from being persisted.
 - `scripts/verify/finance.mjs` includes a negative integration case that submits a 121-character reference and expects HTTP 400 before any receipt is created.
 - The verifier has not been executed in this environment; CI/runtime validation remains outstanding.
+
+
+### Finance assessment creation concurrency
+
+- Single-student and bulk assessment creation now serialize on a transaction-scoped PostgreSQL advisory lock keyed by campus, student, and academic year. The existing database uniqueness constraint remains the final invariant.
+- Bulk runs acquire locks in stable student-ID order and re-check each student/year pair after acquiring the lock. Overlapping runs skip assessments created by the other transaction rather than surfacing a unique-constraint error or double-charging.
+- The finance integration verifier now races two identical bulk requests and checks that each target assessment is created exactly once across both responses.
+- This integration case is committed but has not been executed against the current PR head; exact-head CI and preview verification remain release gates.
