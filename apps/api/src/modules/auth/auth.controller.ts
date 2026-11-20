@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Body,
   Controller,
   Get,
@@ -148,11 +149,21 @@ export class AuthController {
     }
 
     const passwordHash = await bcrypt.hash(dto.newPassword, 10);
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { passwordHash },
-      select: { id: true },
+    // Compare-and-swap against the exact hash we verified. This prevents
+    // overlapping password changes, an administrator reset, or deactivation
+    // from being silently overwritten by a request that started earlier.
+    const changed = await this.prisma.user.updateMany({
+      where: { id: user.id, active: true, passwordHash: user.passwordHash },
+      data: {
+        passwordHash,
+        sessionGeneration: { increment: 1 },
+      },
     });
+    if (changed.count !== 1) {
+      throw new ConflictException(
+        'Your account credentials changed during this request. Sign in again and retry.',
+      );
+    }
 
     await this.audit.write({
       campusId: user.campusId,
