@@ -34,8 +34,8 @@ const NO_COVERAGE = new Map<string, number>();
 
 describe('computeOutstandingBalance — payment validation', () => {
   const assessments = [
-    { id: 'ay_2025', total: 2000, items: [{ id: 'a_old' }] },
-    { id: 'ay_2026', total: 3000, items: [{ id: 'a_new' }] },
+    { id: 'ay_2025', items: [{ id: 'a_old', name: 'Old fee', amount: 2000 }] },
+    { id: 'ay_2026', items: [{ id: 'a_new', name: 'New fee', amount: 3000 }] },
   ];
 
   it('subtracts FIFO allocations from the correct assessment and account total', () => {
@@ -57,11 +57,30 @@ describe('computeOutstandingBalance — payment validation', () => {
 
   it('preserves legacy linked receipts and only nets unlinked legacy credit account-wide', () => {
     const legacy = [
-      { assessmentId: 'ay_2025', amount: 400 },
-      { assessmentId: null, amount: 250 },
+      { id: 'legacy_linked', assessmentId: 'ay_2025', amount: 400, paidAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'legacy_credit', assessmentId: null, amount: 250, paidAt: '2026-01-02T00:00:00.000Z' },
     ];
     expect(computeOutstandingBalance(assessments, [], legacy, 'ay_2025')).toBe(1600);
     expect(computeOutstandingBalance(assessments, [], legacy)).toBe(4350);
+  });
+
+  it('clamps over-covered fee lines independently when validating a payment', () => {
+    expect(computeOutstandingBalance(
+      [{
+        id: 'ay_2025',
+        items: [
+          { id: 'tuition', name: 'Tuition', amount: 100 },
+          { id: 'laboratory', name: 'Laboratory', amount: 100 },
+        ],
+      }],
+      [{
+        assessmentItemId: 'tuition',
+        amount: 150,
+        paymentStatus: PaymentStatus.CONFIRMED,
+      }],
+      [],
+      'ay_2025',
+    )).toBe(100);
   });
 
   it('does not count pending, refunded, or voided allocation rows as settled', () => {
