@@ -141,7 +141,7 @@ export function RosterProgress({
       <ProgressBar value={percent} className="w-28" />
       <span className="text-[12px] text-ink-2 tabular-nums">
         {marked}/{total}
-        {rate !== null && rate !== undefined ? ` · ${rate}% on time` : ''}
+        {rate !== null && rate !== undefined ? ` · ${rate}% present or late` : ''}
       </span>
     </div>
   );
