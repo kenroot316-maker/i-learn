@@ -255,7 +255,7 @@ export class AdmissionsPublicService {
       // "There is a later window to point a family at" — the next thing that
       // opens, whenever that is not the window already on screen.
       const next = windows
-        .filter((w) => w.opensAt > now && w.id !== current?.id)
+        .filter((w) => w.opensAt > now && w.id !== current?.id && hasCapacity(w))
         .sort((a, b) => a.opensAt.getTime() - b.opensAt.getTime())[0];
 
       const requirementRows = current
@@ -1514,7 +1514,7 @@ export class AdmissionsPublicService {
   /** The one window that is open right now. Effective openness is status AND dates. */
   private async openWindow(tx: Tx, campusId: string) {
     const now = new Date();
-    return tx.admissionWindow.findFirst({
+    const windows = await tx.admissionWindow.findMany({
       where: {
         campusId,
         status: 'OPEN',
@@ -1523,6 +1523,12 @@ export class AdmissionsPublicService {
       },
       orderBy: { opensAt: 'desc' },
     });
+    // A date-valid window is not accepting applications once its cap is full.
+    // Submission rechecks under the window row lock; this prevents new drafts
+    // from being created against a window that cannot accept a submission.
+    return windows.find((window) =>
+      window.submissionCap === null || window.submissions < window.submissionCap,
+    ) ?? null;
   }
 
   /** A DRAFT addressed by (applicationNo, draftToken). Both must match. */
