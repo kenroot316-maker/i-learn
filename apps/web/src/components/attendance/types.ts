@@ -114,6 +114,7 @@ export interface BoardRow {
   minutesLate: number | null;
   note: string | null;
   marked: boolean;
+  scanned: boolean;
 }
 
 export interface BoardScan {
