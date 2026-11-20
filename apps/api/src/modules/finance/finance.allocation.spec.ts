@@ -9,6 +9,7 @@ import {
   CoverageRow,
   effectiveCoverageByItem,
   effectiveCoverageFromDb,
+  applyLegacyPaymentsToStatementItems,
 } from './finance.allocations';
 
 /**
@@ -435,5 +436,57 @@ describe('effectiveCoverageFromDb — payment ownership filter', () => {
     const tx = { paymentAllocation: { findMany } } as unknown as import('@prisma/client').Prisma.TransactionClient;
     await expect(effectiveCoverageFromDb(tx, [], 'student_a')).resolves.toEqual(new Map());
     expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('legacy receipt attribution in student statements', () => {
+  const items = [
+    { id: 'tuition', assessmentId: 'ay1', name: 'Tuition', amount: 3000 },
+    { id: 'misc', assessmentId: 'ay1', name: 'Miscellaneous', amount: 2000 },
+    { id: 'next_year', assessmentId: 'ay2', name: 'Tuition', amount: 4000 },
+  ];
+
+  it('attributes legacy confirmed receipts to their linked assessment fee lines in paidAt order', () => {
+    const result = applyLegacyPaymentsToStatementItems(items, new Map(), [
+      { id: 'later', assessmentId: 'ay1', amount: 2500, paidAt: '2026-02-01T00:00:00.000Z' },
+      { id: 'earlier', assessmentId: 'ay1', amount: 3500, paidAt: '2026-01-01T00:00:00.000Z' },
+    ]);
+
+    expect(result.coverage).toEqual(new Map([
+      ['tuition', 3000],
+      ['misc', 3000],
+    ]));
+    expect(result.allocationsByPayment.get('earlier')).toEqual([
+      { assessmentItemId: 'tuition', itemName: 'Tuition', amount: 3000 },
+      { assessmentItemId: 'misc', itemName: 'Miscellaneous', amount: 500 },
+    ]);
+    expect(result.allocationsByPayment.get('later')).toEqual([
+      { assessmentItemId: 'misc', itemName: 'Miscellaneous', amount: 1500 },
+    ]);
+  });
+
+  it('reserves modern confirmed coverage, never crosses assessment years, and leaves excess as credit', () => {
+    const result = applyLegacyPaymentsToStatementItems(
+      items,
+      new Map([['tuition', 2500]]),
+      [{ id: 'legacy', assessmentId: 'ay1', amount: 3000, paidAt: '2025-08-01T00:00:00.000Z' }],
+    );
+
+    expect(result.coverage).toEqual(new Map([
+      ['tuition', 3000],
+      ['misc', 500],
+    ]));
+    expect(result.allocationsByPayment.get('legacy')).toEqual([
+      { assessmentItemId: 'tuition', itemName: 'Tuition', amount: 500 },
+      { assessmentItemId: 'misc', itemName: 'Miscellaneous', amount: 500 },
+    ]);
+    expect(result.coverage.has('next_year')).toBe(false);
+  });
+
+  it('does not invent fee-line allocations for unlinked legacy payments', () => {
+    const result = applyLegacyPaymentsToStatementItems(items, new Map(), []);
+    expect(result.coverage.size).toBe(0);
+    expect(result.allocationsByPayment.size).toBe(0);
   });
 });
