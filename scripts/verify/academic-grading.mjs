@@ -183,6 +183,8 @@ async function main() {
   // registrar review → lock → denied edit → faculty request → approved unlock.
   const gradeLoadId = gradeLoad.id;
   const termId = gradeLoad.term?.id;
+  const subjectId = gradeLoad.subject?.id;
+  if (!subjectId) throw new Error('MAT-G7 load did not include a subject id.');
   if (!termId) throw new Error('MAT-G7 load did not include a term id.');
   const sheetBefore = requireStatus('faculty can open the MAT-G7 gradebook sheet',
     await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
