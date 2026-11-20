@@ -827,8 +827,8 @@ model PaymentRefund {
   reason     String   @db.VarChar(300)
   createdAt  DateTime @default(now())
 
+  @@unique([paymentId], map: "PaymentRefund_paymentId_key")
   @@index([campusId, refundedAt])
-  @@index([paymentId, refundedAt])
   @@index([studentId, refundedAt])
 }
 
