@@ -160,7 +160,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
   // Student and parent portals are publication surfaces, not teacher workspaces.
   // A finalized-but-unreviewed record stays private until leadership signs it
   // off. Locked rows remain visible because lock is only possible after review.
-  const loadIds = [...new Set(grades.map((grade) => grade.sectionSubjectId))];
+  const loadIds = [...new Set(grades.map((grade) => grade.sectionSubjectId).filter((id): id is string => Boolean(id)))];
   const termIds = [...new Set(grades.map((grade) => grade.termId))];
   const reviews = loadIds.length && termIds.length
     ? await tx.classRecordReview.findMany({
