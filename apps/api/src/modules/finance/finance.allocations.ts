@@ -194,13 +194,6 @@ export function outstandingByAssessment(
 }
 
 /**
- * Effective coverage per assessment item: sum of allocation amounts where the
- * owning payment is CONFIRMED. VOIDED / REFUNDED / PENDING rows are kept in
- * the table for audit but never count — the status join IS the recompute after
- * a void or refund; there is no row surgery to forget.
- */
-
-/**
  * Campus receivables using the exact fee-line ledger used by student statements.
  * Legacy receipts (including account-level credits) are attributed FIFO before
  * each fee line is clamped, so dashboard totals cannot drift from statements.
@@ -244,6 +237,12 @@ export function computeCampusReceivablesFromItems(
   return round2([...receivableByStudent.values()].reduce((sum, balance) => sum + balance, 0));
 }
 
+/**
+ * Effective coverage per assessment item: sum of allocation amounts where the
+ * owning payment is CONFIRMED. VOIDED / REFUNDED / PENDING rows are kept in
+ * the table for audit but never count — the status join IS the recompute after
+ * a void or refund; there is no row surgery to forget.
+ */
 export function effectiveCoverageByItem(rows: CoverageRow[]): Map<string, number> {
   const covered = new Map<string, number>();
   for (const row of rows) {
