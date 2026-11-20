@@ -36,7 +36,7 @@ RETURNS trigger LANGUAGE plpgsql AS $body$
 DECLARE
   receipt RECORD;
 BEGIN
-  SELECT "campusId", "studentId", "amount"
+  SELECT "campusId", "studentId", "amount", "status"
     INTO receipt
     FROM "Payment"
     WHERE "id" = NEW."paymentId"
@@ -46,6 +46,9 @@ BEGIN
   END IF;
   IF receipt."campusId" <> NEW."campusId" OR receipt."studentId" <> NEW."studentId" THEN
     RAISE EXCEPTION 'Refund tenant/student scope must match its receipt';
+  END IF;
+  IF receipt."status" <> 'REFUNDED' THEN
+    RAISE EXCEPTION 'Receipt must be marked REFUNDED before recording the refund event';
   END IF;
   IF NEW."amount" <= 0 OR NEW."amount" > receipt."amount" + 0.000001 THEN
     RAISE EXCEPTION 'Refund amount must be positive and cannot exceed the receipt amount';
