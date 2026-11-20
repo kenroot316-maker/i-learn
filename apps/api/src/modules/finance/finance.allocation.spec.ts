@@ -4,6 +4,7 @@ import {
   computeFifoAllocations,
   computeOutstandingBalance,
   effectivePaidByAssessment,
+  computeCampusReceivables,
   includeLegacyPaidByAssessment,
   CoverageRow,
   effectiveCoverageByItem,
@@ -124,6 +125,36 @@ describe('effectivePaidByAssessment — FIFO receivables attribution', () => {
       },
     ]);
     expect(paid.size).toBe(0);
+  });
+});
+
+describe('computeCampusReceivables — campus overview balance', () => {
+  it('does not net one student credit against another student debt', () => {
+    expect(computeCampusReceivables(
+      [
+        { id: 'assessment_a', total: 1000, studentId: 'student_a' },
+        { id: 'assessment_b', total: 800, studentId: 'student_b' },
+      ],
+      [{
+        assessmentId: 'assessment_a',
+        assessmentStudentId: 'student_a',
+        paymentStudentId: 'student_a',
+        amount: 1500,
+        paymentStatus: PaymentStatus.CONFIRMED,
+      }],
+      [],
+    )).toBe(800);
+  });
+
+  it('includes same-student legacy payments and ignores foreign legacy receipts', () => {
+    expect(computeCampusReceivables(
+      [{ id: 'assessment_a', total: 1000, studentId: 'student_a' }],
+      [],
+      [
+        { assessmentId: 'assessment_a', assessmentStudentId: 'student_a', paymentStudentId: 'student_a', amount: 300 },
+        { assessmentId: 'assessment_a', assessmentStudentId: 'student_a', paymentStudentId: 'student_b', amount: 900 },
+      ],
+    )).toBe(700);
   });
 });
 
