@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -359,6 +360,11 @@ export class AttendanceSessionsService {
    * badge not work at 07:42" is answerable only if the refusals were kept.
    */
   async scanLog(campusId: string, query: ScanLogQueryDto) {
+    // YYYY-MM-DD values sort lexicographically; reject inverted ranges before querying.
+    if (query.from && query.to && query.from > query.to) {
+      throw new BadRequestException('\"from\" must be on or before \"to\".');
+    }
+
     await assertFeatureEnabled(this.prisma, campusId, 'attendance.idScan');
     const to = query.to ? dayOf(query.to) : today();
     const from = query.from ? dayOf(query.from) : new Date(to.getTime() - 6 * 86_400_000);
