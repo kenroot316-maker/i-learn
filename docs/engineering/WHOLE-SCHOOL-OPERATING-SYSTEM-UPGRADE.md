@@ -417,3 +417,6 @@ Exact-head execution remains pending.
 
 - Account-level legacy receipts with no assessment link are now reconciled FIFO across the student's oldest outstanding assessment items in both the statement and new-payment allocator. This matches the existing account-wide outstanding-balance guard, prevents an unlinked legacy credit from being netted during validation but ignored during allocation, and keeps any remainder visible as credit. Explicitly assessment-scoped payments do not consume unlinked account credit.
 - Added regression coverage for an unlinked legacy credit spanning assessment years in oldest-first order.
+- Campus finance overview now nets unlinked legacy account credits only against the same student's combined receivables; excess credit cannot make campus receivables negative or offset another student's debt.
+- Aging JSON and CSV now rebuild fee-item coverage per student, then reconcile linked legacy receipts within their assessment and unlinked legacy receipts FIFO across that student's oldest assessments. Both formats share the same builder, and the report cannot transfer credits between learners.
+- Added pure regression coverage for same-student account credit netting, cross-student isolation, and excess-credit clamping. These latest changes still require exact-head test execution.
