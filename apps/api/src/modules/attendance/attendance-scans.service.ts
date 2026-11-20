@@ -639,6 +639,17 @@ export class AttendanceScansService {
     };
 
     const date = input.attendanceDate;
+
+    // IN and OUT have different dedup keys, but both mutate the same daily
+    // StaffAttendance row. Serialize every scan for this staff member/day
+    // before the dedup lookup and attendance-row read, otherwise concurrent
+    // first-time IN and OUT scans can both observe no row and race to create it.
+    // The lock is transaction-scoped and campus-qualified; hash collisions
+    // only cause harmless extra serialization.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(
+      hashtext(${`staff-attendance:${campusId}:${input.person.userId}:${isoDay(date)}`})
+    )`;
+
     const dedupKey = dedupKeyFor(
       input.sessionId,
       input.person.userId,
