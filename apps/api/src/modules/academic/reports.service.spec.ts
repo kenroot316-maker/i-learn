@@ -503,6 +503,28 @@ describe('ReportsService — Permanent record (SF10)', () => {
 });
 
 describe('ReportsService — Promotion report (SF5)', () => {
+  it('rejects a section from a different academic year than the selected term', async () => {
+    const tx = buildTx({
+      section: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'sec-amethyst',
+          name: 'Amethyst',
+          gradeLevel: 'G7',
+          levelType: AcademicLevelType.JHS,
+          program: null,
+          adviser: null,
+          academicYear: { id: 'ay-2025-2026', code: '2025-2026' },
+        }),
+      },
+    });
+    const service = await buildService(tx);
+
+    await expect(service.sf5(CAMPUS, 'sec-amethyst', TERM_ID)).rejects.toThrow(
+      new NotFoundException('Section not found for this academic year'),
+    );
+    expect(tx.sectionSubject.findMany).not.toHaveBeenCalled();
+  });
+
   it('decides Promoted / Incomplete / Retained per learner and sums the section', async () => {
     const enrollments = [
       {
