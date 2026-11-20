@@ -1562,3 +1562,6 @@ A second gap existed at media URL minting: the media controller treated all staf
 **Fix committed:** Audit CSV cells now prefix formula-like values beginning with optional whitespace followed by =, +, - or @, matching the shared CSV safety helper. RFC 4180 quoting remains applied after neutralization.
 
 **Regression tests added:** Formula prefixes, whitespace-prefixed formulas, quote/comma escaping, ordinary-value preservation, and a full export containing a formula-like actor name. These Jest tests are committed but have not been executed because CI runner provisioning is failing before job steps begin.
+
+
+**Read-time defense added:** Profile reads now independently confirm the stored photo reference still resolves to a same-campus AVATAR before generating a signed URL. This also blocks legacy or previously corrupted references left in the database before the write-side validation was deployed. Network-scoped accounts without a campus do not receive a campus avatar reference or URL.
