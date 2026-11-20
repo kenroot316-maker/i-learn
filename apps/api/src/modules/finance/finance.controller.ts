@@ -78,6 +78,7 @@ import {
   computeCampusReceivables,
   applyLegacyPaymentsToStatementItems,
   effectiveCoverageByItem,
+  outstandingByAssessment,
 } from './finance.allocations';
 
 const FINANCE_ROLES = [Role.ACCOUNTING, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN] as const;
@@ -1631,7 +1632,7 @@ export class FinanceController {
           studentId: assessment.studentId,
         })),
       );
-      const paidByAssessment = new Map<string, number>();
+      const outstandingByAssessmentId = new Map<string, number>();
       const studentIds = [...new Set(assessments.map((assessment) => assessment.studentId))];
       for (const studentId of studentIds) {
         const studentItems = statementItems
@@ -1653,13 +1654,16 @@ export class FinanceController {
               paidAt: payment.paidAt,
             })),
         ).coverage;
+        const studentOutstanding = outstandingByAssessment(
+          studentItems,
+          reconciled,
+        );
         for (const assessment of assessments) {
           if (assessment.studentId !== studentId) continue;
-          const paid = assessment.items.reduce(
-            (sum, item) => sum + (reconciled.get(item.id) ?? 0),
-            0,
+          outstandingByAssessmentId.set(
+            assessment.id,
+            studentOutstanding.get(assessment.id) ?? 0,
           );
-          paidByAssessment.set(assessment.id, round2(paid));
         }
       }
 
@@ -1699,8 +1703,11 @@ export class FinanceController {
       for (const assessment of assessments) {
         // Only allocations from this student's CONFIRMED receipts count.
         // VOIDED / REFUNDED / PENDING rows do not cover fee items.
-        const paid = paidByAssessment.get(assessment.id) ?? 0;
-        const balance = round2(assessment.total - paid);
+        const assessed = round2(
+          assessment.items.reduce((sum, item) => sum + item.amount, 0),
+        );
+        const balance = outstandingByAssessmentId.get(assessment.id) ?? 0;
+        const paid = round2(assessed - balance);
         // Only what is actually owed ages — settled and overpaid assessments
         // are not follow-up work, and a refund case shows as <= 0 here too.
         if (balance <= MONEY_EPSILON) continue;
@@ -1718,8 +1725,8 @@ export class FinanceController {
           issuedOn: isoDay(manilaDayOf(assessment.createdAt)),
           daysOutstanding,
           bucket,
-          assessed: assessment.total,
-          paid: round2(paid),
+          assessed,
+          paid,
           balance,
         });
         const bucketTotal = totalsByBucket.get(bucket)!;
