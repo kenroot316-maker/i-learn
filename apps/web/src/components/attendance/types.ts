@@ -110,6 +110,7 @@ export interface BoardRow {
   sex: string | null;
   status: 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED' | null;
   timeIn: string | null;
+  scannedAt: string | null;
   timeOut: string | null;
   minutesLate: number | null;
   note: string | null;
