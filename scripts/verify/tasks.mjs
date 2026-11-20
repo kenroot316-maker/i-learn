@@ -933,6 +933,22 @@ async function main() {
     maxScore: 10,
   });
   await call(maria.token, `/student/tasks/${fileTask.id}/start`, { method: 'POST' });
+
+  const wrongKindSubmission = await call(maria.token, `/student/tasks/${fileTask.id}/submit`, {
+    method: 'POST',
+    body: { attachmentIds: [avatar.body.id] },
+  });
+  checkEq('a profile AVATAR cannot be attached as coursework', wrongKindSubmission.status, 400);
+
+  const juanUpload = await upload(juan.token, 'TASK_SUBMISSION', png(22, 88, 144), 'juan-work.png');
+  checkEq('a second learner can upload their own coursework', juanUpload.status, 201);
+  const foreignOwnerSubmission = await call(maria.token, `/student/tasks/${fileTask.id}/submit`, {
+    method: 'POST',
+    body: { attachmentIds: [juanUpload.body.id] },
+  });
+  checkEq('a learner cannot attach another learner\'s upload to their submission',
+    foreignOwnerSubmission.status, 400);
+
   const fileSubmit = await call(maria.token, `/student/tasks/${fileTask.id}/submit`, {
     method: 'POST',
     body: { attachmentIds: [first.body.id, again.body.id] },
