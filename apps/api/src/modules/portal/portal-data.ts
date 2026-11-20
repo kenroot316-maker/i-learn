@@ -165,7 +165,8 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
 
   // Student and parent portals are publication surfaces, not teacher workspaces.
   // A finalized-but-unreviewed record stays private until leadership signs it
-  // off. Locked rows remain visible because lock is only possible after review.
+  // off. Match SF9/SF10 exactly: REVIEWED is the publication authority; a
+  // lock stamp alone must never bypass a missing or stale approval record.
   const loadIds = [...new Set(grades.map((grade) => grade.sectionSubjectId).filter((id): id is string => Boolean(id)))];
   const termIds = [...new Set(grades.map((grade) => grade.termId))];
   const reviews = loadIds.length && termIds.length
@@ -222,7 +223,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
       // publication unit; no component can leak before the family is reviewed.
       return mapehApproval.get(key) === true;
     }
-    return grade.lockedAt !== null || publishedReviews.has(`${grade.sectionSubjectId}:${grade.termId}`);
+    return publishedReviews.has(`${grade.sectionSubjectId}:${grade.termId}`);
   });
 
   interface SubjectRow {
