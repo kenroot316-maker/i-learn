@@ -177,7 +177,7 @@ describe('AuthController self-service password change', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
 
   it('rejects reusing the current password', async () => {
@@ -188,7 +188,7 @@ describe('AuthController self-service password change', () => {
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
 
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
   });
 
@@ -201,7 +201,7 @@ describe('AuthController self-service password change', () => {
       controller.changePassword({ currentPassword, newPassword }, request),
     ).rejects.toBeInstanceOf(HttpException);
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
   });
 
@@ -216,7 +216,7 @@ describe('AuthController self-service password change', () => {
       controller.changePassword({ currentPassword, newPassword }, request),
     ).rejects.toBeInstanceOf(UnauthorizedException);
 
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
   });
 });
