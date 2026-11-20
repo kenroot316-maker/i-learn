@@ -274,7 +274,7 @@ export default function FinanceReportsPage() {
             <StatCard
               label="Refunded"
               value={collections.loading || collections.error ? '—' : formatPeso(data?.totals.refundedAmount ?? 0)}
-              icon="undo-2"
+              icon="refresh"
               hint={data ? `${data.totals.refundCount} refund events` : undefined}
             />
             <StatCard
@@ -285,7 +285,7 @@ export default function FinanceReportsPage() {
             <StatCard
               label="Receipts"
               value={collections.loading || collections.error ? '—' : (data?.totals.count ?? 0)}
-              icon="receipt"
+              icon="wallet"
             />
             <StatCard
               label="Methods used"
