@@ -972,6 +972,17 @@ async function main() {
   const reopened = await call(maria.token, `/student/tasks/${fileTask.id}`);
   checkEq('a submitted task has no open attempt to resume', reopened.body.submission, null);
 
+  const ownerMediaUrl = await call(maria.token, `/media/${first.body.id}/url`);
+  checkEq('the learner who uploaded coursework can retrieve its signed URL', ownerMediaUrl.status, 200);
+  const assignedFacultyMediaUrl = await call(faculty.token, `/media/${first.body.id}/url`);
+  checkEq('the faculty member assigned to the task can retrieve its coursework file', assignedFacultyMediaUrl.status, 200);
+  const colleagueMediaUrl = await call(faculty2.token, `/media/${first.body.id}/url`);
+  checkEq('another teacher in the same campus cannot retrieve an unassigned coursework file', colleagueMediaUrl.status, 404);
+  const registrarMediaUrl = await call(session.registrar.token, `/media/${first.body.id}/url`);
+  checkEq('a staff role without task-review authority cannot retrieve coursework files', registrarMediaUrl.status, 404);
+  const campusOversightMediaUrl = await call(session.campusadmin.token, `/media/${first.body.id}/url`);
+  checkEq('campus oversight retains read access to coursework files', campusOversightMediaUrl.status, 200);
+
   const crossCampusAsset = await call(
     admin.token, `/tasks/${fileTask.id}/board`, { campusId: hrNorth },
   );
