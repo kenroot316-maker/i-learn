@@ -237,14 +237,16 @@ export class AdmissionsPublicService {
       // the next one still to open, then the most recent one that ran. The
       // state is evaluated SERVER-SIDE (§4.6) — a phone with a wrong clock
       // must not see a form the server will refuse.
+      const hasCapacity = (w: (typeof windows)[number]) =>
+        w.submissionCap === null || w.submissions < w.submissionCap;
       const openNow = windows.find(
-        (w) => w.status === 'OPEN' && w.opensAt <= now && w.closesAt >= now,
+        (w) => w.status === 'OPEN' && w.opensAt <= now && w.closesAt >= now && hasCapacity(w),
       );
       const opensLater = windows
-        .filter((w) => w.status === 'OPEN' && w.opensAt > now)
+        .filter((w) => w.status === 'OPEN' && w.opensAt > now && hasCapacity(w))
         .sort((a, b) => a.opensAt.getTime() - b.opensAt.getTime())[0];
       const ran = windows
-        .filter((w) => w.status !== 'OPEN' || w.closesAt < now)
+        .filter((w) => w.status !== 'OPEN' || w.closesAt < now || !hasCapacity(w))
         .sort((a, b) => b.closesAt.getTime() - a.closesAt.getTime())[0];
 
       const current = openNow ?? opensLater ?? ran ?? null;
