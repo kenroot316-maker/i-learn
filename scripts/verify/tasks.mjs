@@ -976,6 +976,11 @@ async function main() {
 
   const ownerMediaUrl = await call(maria.token, `/media/${first.body.id}/url`);
   checkEq('the learner who uploaded coursework can retrieve its signed URL', ownerMediaUrl.status, 200);
+  const mediaToken = new URL(ownerMediaUrl.body.url, 'http://localhost').searchParams.get('token');
+  const crossDomainMediaToken = await call(null,
+    `/admissions/public/documents/${first.body.id}?token=${encodeURIComponent(mediaToken ?? '')}`);
+  checkEq('a coursework media token cannot be replayed on the admissions document route',
+    crossDomainMediaToken.status, 404);
   const assignedFacultyMediaUrl = await call(faculty.token, `/media/${first.body.id}/url`);
   checkEq('the faculty member assigned to the task can retrieve its coursework file', assignedFacultyMediaUrl.status, 200);
   const colleagueMediaUrl = await call(faculty2.token, `/media/${first.body.id}/url`);
