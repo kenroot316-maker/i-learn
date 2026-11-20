@@ -764,7 +764,7 @@ export class FinanceController {
             },
           },
         },
-        orderBy: { paidAt: 'desc' },
+        orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
         take: 500,
       }),
     ).then((rows) =>
@@ -1105,7 +1105,7 @@ export class FinanceController {
           student: { select: { person: { select: { firstName: true, lastName: true } } } },
           receivedBy: { select: { name: true } },
         },
-        orderBy: { paidAt: 'asc' },
+        orderBy: [{ paidAt: 'asc' }, { orNumber: 'asc' }],
       });
       const methodTotals: Record<string, number> = {};
       for (const row of rows) {
@@ -1214,7 +1214,7 @@ export class FinanceController {
           student: { select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } } },
           items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
         },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
 
       // Rebuild item-level coverage so legacy account credits can be
