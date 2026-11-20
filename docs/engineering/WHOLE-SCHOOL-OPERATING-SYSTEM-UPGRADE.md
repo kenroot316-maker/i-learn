@@ -387,6 +387,8 @@ Exact-head execution remains pending.
 
 ### MAPEH report publication and family serialization
 
+- SF5 now explicitly selects each teaching load's `termId` because the report's review-key filter is term-scoped. Without that projection, a valid REVIEWED row could be treated as unpublished; a regression assertion guards the Prisma selection.
+
 - SF9, SF10, and SF5 now collapse reviewed Music, Arts, Physical Education, and Health component loads into one MAPEH parent learning-area row. The report reads the stored aggregated parent FINAL; it does not average component sub-scores again or count MAPEH as four separate promotion subjects.
 - Parent MAPEH publication remains gated on every required component load being REVIEWED for the same section and term. The parent FINAL must be attached to a published component load to enter the report.
 - Gradebook mutations and review transitions now lock all MAPEH component teaching-load rows in stable sorted-ID order before reading or changing family state. This extends the per-load lock to the complete family and prevents sibling operations from racing the parent aggregate or invalidation.
