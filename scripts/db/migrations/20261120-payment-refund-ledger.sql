@@ -62,12 +62,13 @@ CREATE TRIGGER "PaymentRefund_validate_insert"
   BEFORE INSERT ON "PaymentRefund"
   FOR EACH ROW EXECUTE FUNCTION validate_payment_refund_insert();
 
--- Refund events are append-only. Correct mistakes with a compensating event,
--- never by editing or deleting the historical record.
+-- Refund events are append-only and unique per receipt under the current
+-- full-refund workflow. Corrections require a separately designed, audited
+-- adjustment workflow; this table cannot hold a second event for the receipt.
 CREATE OR REPLACE FUNCTION prevent_payment_refund_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  RAISE EXCEPTION 'PaymentRefund rows are immutable; append a compensating event instead';
+  RAISE EXCEPTION 'PaymentRefund rows are immutable; use the audited refund-adjustment workflow';
 END;
 $$;
 
