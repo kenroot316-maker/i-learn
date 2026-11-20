@@ -1015,8 +1015,19 @@ export class AdmissionsPublicService {
     requirementCode: string,
     ip: string | null,
   ) {
+    // A tracking code remains valid for read-only status access after submit.
+    // Declaration is a draft mutation: lock and re-check the parent so it
+    // serializes with submit and cannot change checklist evidence afterward.
+    const [locked] = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+      SELECT "id", "status" FROM "Application"
+      WHERE "id" = ${applicationId} AND "campusId" = ${campusId}
+      FOR UPDATE`;
+    if (!locked) this.notFound();
+    if (locked.status !== 'DRAFT') {
+      throw new ConflictException('This application has already been submitted.');
+    }
     const application = await tx.application.findFirst({
-      where: { id: applicationId, campusId },
+      where: { id: applicationId, campusId, status: 'DRAFT' },
       select: { id: true, windowId: true },
     });
     if (!application) this.notFound();
