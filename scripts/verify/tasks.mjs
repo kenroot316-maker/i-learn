@@ -379,7 +379,7 @@ async function main() {
     body: { title: 'Unauthorized oversight edit' },
   });
   checkEq('campus oversight cannot edit a faculty task', oversightEdit.status, 403);
-  const oversightGrade = await call(campusAdmin.token, `/tasks/${other}/grade`, {
+  const oversightGrade = await call(campusAdmin.token, `/tasks/${other}/submissions/00000000-0000-4000-8000-000000000000/grade`, {
     method: 'POST',
     body: { submissionId: '00000000-0000-4000-8000-000000000000', score: 0 },
   });
