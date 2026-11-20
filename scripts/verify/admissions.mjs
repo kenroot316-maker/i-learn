@@ -490,6 +490,15 @@ async function main() {
   check('successful claim returns only the matching application reference',
     claim.reference === reference);
 
+  if (declaration) {
+    const postSubmitDeclaration = await call(null,
+      `${publicBase}/applications/${encodeURIComponent(reference)}/documents/${encodeURIComponent(declaration.code)}/declare`,
+      { method: 'POST', trackingCode });
+    check('a submitted application cannot be changed using its read-only tracking code',
+      postSubmitDeclaration.status === 409,
+      `received ${postSubmitDeclaration.status}: ${message(postSubmitDeclaration)}`);
+  }
+
   const invalidClaim = await call(null, `${publicBase}/lookup`, {
     method: 'POST',
     body: { reference, code: 'wrong-tracking-code' },
