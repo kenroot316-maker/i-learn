@@ -181,6 +181,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
       .map((review) => `${review.sectionSubjectId}:${review.termId}`),
   );
   const mapehApproval = new Map<string, boolean>();
+  const mapehLoadBySubject = new Map<string, Map<string, string>>();
   const mapehFamilyRows = grades.filter(
     (grade) => grade.subject.components.length > 0 || Boolean(grade.subject.parentSubject?.components.length),
   );
@@ -197,6 +198,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
       select: { id: true, subjectId: true },
     });
     const componentLoadBySubject = new Map(componentLoads.map((load) => [load.subjectId, load.id]));
+    mapehLoadBySubject.set(key, componentLoadBySubject);
     const allComponentsHaveLoads = componentIds.length > 0 && componentIds.every((id) => componentLoadBySubject.has(id));
     const componentLoadIds = componentLoads.map((load) => load.id);
     const componentReviews = componentLoadIds.length
@@ -249,9 +251,17 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
           : grade.subject.parentSubject?.components ?? []
       ).map((component) => component.id).sort();
       const key = `${grade.enrollment.section.id}:${grade.termId}:${componentIds.join(',')}`;
-      // Keep the MAPEH parent and all four component subjects private as one
-      // publication unit; no component can leak before the family is reviewed.
-      return mapehApproval.get(key) === true;
+      // Keep the MAPEH parent and all component subjects private as one
+      // publication unit. Also verify the grade row points to a load in this
+      // exact family: a reviewed family must not authorize a forged/legacy
+      // grade row attached to an unrelated section load.
+      const loadBySubject = mapehLoadBySubject.get(key);
+      const expectedLoadId = loadBySubject?.get(grade.subjectId);
+      const isParentAggregate = grade.subject.components.length > 0;
+      const belongsToFamily = isParentAggregate
+        ? Boolean(grade.sectionSubjectId && [...(loadBySubject?.values() ?? [])].includes(grade.sectionSubjectId))
+        : Boolean(expectedLoadId && grade.sectionSubjectId === expectedLoadId);
+      return mapehApproval.get(key) === true && belongsToFamily;
     }
     return Boolean(
       grade.sectionSubjectId &&
