@@ -334,7 +334,7 @@ export class ReportsService {
       select: {
         id: true,
         termId: true,
-        subject: { select: { id: true, code: true, name: true, units: true, parentSubject: { select: { components: { select: { id: true } } } }, components: { select: { id: true } } } },
+        subject: { select: { id: true, code: true, name: true, units: true, parentSubject: { select: { id: true, code: true, name: true, units: true, components: { select: { id: true } } } }, components: { select: { id: true } } } },
         faculty: { select: { name: true } },
       },
     });
@@ -372,22 +372,23 @@ export class ReportsService {
     }
 
     const publishedLoads = loads.filter((load) => publishedLoadIds.has(load.id));
-    const subjects = publishedLoads
-      .slice()
-      .sort((a, b) => a.subject.name.localeCompare(b.subject.name))
-      .map((load) => {
-        const quarterly = quarterlyGrade(
-          enrollment.section.levelType,
-          bySubject.get(load.subject.id) ?? [],
-        );
-        return {
-          subjectId: load.subject.id,
-          code: load.subject.code,
-          name: load.subject.name,
-          units: load.subject.units,
-          ...quarterly,
-        };
-      });
+    // A MAPEH component load represents the parent learning area on DepEd
+    // forms. Collapse all four component loads into one parent row; the
+    // parent FINAL grade is already stored under the parent subject ID.
+    const subjectById = new Map<string, (typeof publishedLoads)[number]['subject']>();
+    for (const load of publishedLoads) {
+      const reportSubject = load.subject.parentSubject ?? load.subject;
+      if (!subjectById.has(reportSubject.id)) subjectById.set(reportSubject.id, reportSubject);
+    }
+    const subjects = [...subjectById.values()]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((subject) => ({
+        subjectId: subject.id,
+        code: subject.code,
+        name: subject.name,
+        units: subject.units,
+        ...quarterlyGrade(enrollment.section.levelType, bySubject.get(subject.id) ?? []),
+      }));
 
     // Adviser: the section's named adviser. The model has no separate
     // advisory table, so when the section has none we fall back to a subject
@@ -562,7 +563,7 @@ export class ReportsService {
     const loads = termIds.length
       ? await tx.sectionSubject.findMany({
           where: { sectionId: enrollment.section.id, termId: { in: termIds } },
-          select: { id: true, termId: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { components: { select: { id: true } } } }, components: { select: { id: true } } } } },
+          select: { id: true, termId: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { id: true, code: true, name: true, units: true, components: { select: { id: true } } } }, components: { select: { id: true } } } } },
         })
       : [];
     const grades = termIds.length
@@ -615,11 +616,12 @@ export class ReportsService {
     // dedupe by id exactly like the SF5 matrix does.
     const subjectById = new Map<string, ReportSubject>();
     for (const load of publishedLoads) {
-      if (!subjectById.has(load.subject.id)) {
-        subjectById.set(load.subject.id, {
-          subjectId: load.subject.id,
-          code: load.subject.code,
-          name: load.subject.name,
+      const reportSubject = load.subject.parentSubject ?? load.subject;
+      if (!subjectById.has(reportSubject.id)) {
+        subjectById.set(reportSubject.id, {
+          subjectId: reportSubject.id,
+          code: reportSubject.code,
+          name: reportSubject.name,
         });
       }
     }
@@ -642,7 +644,10 @@ export class ReportsService {
       ...publishedGrades.map((grade) => grade.termId),
     ]);
     const publishedSubjectTermKeys = new Set(
-      publishedLoads.map((load) => `${load.termId}:${load.subject.id}`),
+      publishedLoads.map((load) => {
+        const reportSubject = load.subject.parentSubject ?? load.subject;
+        return `${load.termId}:${reportSubject.id}`;
+      }),
     );
     const termEntries: Sf10TermEntry[] = terms
       .filter((term) => termsWithData.has(term.id))
@@ -897,7 +902,7 @@ export class ReportsService {
   ): Promise<{ subjects: ReportSubject[]; rows: Sf5Row[]; summary: Sf5Report['summary'] }> {
     const loads = await tx.sectionSubject.findMany({
       where: { sectionId: section.id, termId },
-      select: { id: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { components: { select: { id: true } } } }, components: { select: { id: true } } } } },
+      select: { id: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { id: true, code: true, name: true, units: true, components: { select: { id: true } } } }, components: { select: { id: true } } } } },
     });
     const reviewedLoads = await tx.classRecordReview.findMany({
       where: { sectionSubjectId: { in: loads.map((load) => load.id) }, termId, status: 'REVIEWED' },
@@ -910,11 +915,12 @@ export class ReportsService {
     // report card grades the SUBJECT once, so columns are deduplicated by id.
     const subjectById = new Map<string, ReportSubject>();
     for (const load of publishedLoads) {
-      if (!subjectById.has(load.subject.id)) {
-        subjectById.set(load.subject.id, {
-          subjectId: load.subject.id,
-          code: load.subject.code,
-          name: load.subject.name,
+      const reportSubject = load.subject.parentSubject ?? load.subject;
+      if (!subjectById.has(reportSubject.id)) {
+        subjectById.set(reportSubject.id, {
+          subjectId: reportSubject.id,
+          code: reportSubject.code,
+          name: reportSubject.name,
         });
       }
     }
