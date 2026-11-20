@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import {
   AcademicLevelType,
+  AttendanceMode,
   AttendanceStatus,
   EnrollmentStatus,
   Prisma,
