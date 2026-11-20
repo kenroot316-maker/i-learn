@@ -109,20 +109,34 @@ export default function FinanceReportsPage() {
 
   const csv = useMemo(() => {
     if (!data) return '';
-    const header = ['OR Number', 'Date', 'Student', 'Method', 'Reference', 'Amount', 'Received By', 'Note'];
-    const lines = data.rows.map((r) =>
+    const header = ['Event', 'OR Number', 'Date', 'Student', 'Method', 'Reference / Reason', 'Amount', 'Status', 'Actor'];
+    const receiptLines = data.rows.map((r) =>
       [
+        csvCell('RECEIPT'),
         csvCell(r.orNumber),
         csvCell(formatDate(r.paidAt)),
         csvCell(r.studentName),
         csvCell(methodLabel(r.method)),
         csvCell(r.reference),
         csvCell(r.amount.toFixed(2)),
+        csvCell(r.status),
         csvCell(r.receivedByName),
-        csvCell(r.note),
       ].join(','),
     );
-    return [header.join(','), ...lines].join('\r\n');
+    const refundLines = data.refundRows.map((r) =>
+      [
+        csvCell('REFUND'),
+        csvCell(r.orNumber),
+        csvCell(formatDate(r.refundedAt)),
+        csvCell(r.studentName),
+        csvCell(methodLabel(r.method)),
+        csvCell(r.reason),
+        csvCell((-r.amount).toFixed(2)),
+        csvCell('REFUNDED'),
+        csvCell(r.actorName),
+      ].join(','),
+    );
+    return [header.join(','), ...receiptLines, ...refundLines].join('\\r\\n');
   }, [data]);
 
   function exportCsv() {
@@ -205,7 +219,7 @@ export default function FinanceReportsPage() {
                     Clear OR range
                   </Button>
                 )}
-                <Button variant="secondary" onClick={exportCsv} disabled={!data || !data.rows.length}>
+                <Button variant="secondary" onClick={exportCsv} disabled={!data || (!data.rows.length && !data.refundRows.length)}>
                   Export CSV
                 </Button>
                 <Button variant="secondary" onClick={() => window.print()} disabled={!data}>
@@ -245,7 +259,7 @@ export default function FinanceReportsPage() {
             </div>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
               label="Collected"
               value={collections.loading || collections.error ? '—' : formatPeso(data?.totals.amount ?? 0)}
@@ -253,9 +267,20 @@ export default function FinanceReportsPage() {
               hint={data ? formatDate(data.date) : undefined}
             />
             <StatCard
-              label="Transactions"
-              value={collections.loading || collections.error ? '—' : (data?.totals.count ?? 0)}
+              label="Refunded"
+              value={collections.loading || collections.error ? '—' : formatPeso(data?.totals.refundedAmount ?? 0)}
+              icon="undo-2"
+              hint={data ? `${data.totals.refundCount} refund events` : undefined}
+            />
+            <StatCard
+              label="Net cash"
+              value={collections.loading || collections.error ? '—' : formatPeso(data?.totals.netAmount ?? 0)}
               icon="wallet"
+            />
+            <StatCard
+              label="Receipts"
+              value={collections.loading || collections.error ? '—' : (data?.totals.count ?? 0)}
+              icon="receipt"
             />
             <StatCard
               label="Methods used"
@@ -289,7 +314,7 @@ export default function FinanceReportsPage() {
           <div className="mt-8">
             {collections.loading ? (
               <Skeleton className="h-64 rounded-2xl" />
-            ) : collections.error ? null : data && data.rows.length ? (
+            ) : collections.error ? null : data && (data.rows.length > 0 || data.refundRows.length > 0) ? (
               <TableWrap>
                 <Table>
                   <THead>
@@ -331,6 +356,47 @@ export default function FinanceReportsPage() {
                   </TBody>
                 </Table>
               </TableWrap>
+              {data.refundRows.length > 0 && (
+                <div className="mt-6">
+                  <Card>
+                    <CardHeader title="Refunds issued" sub={data ? formatDate(data.date) : undefined} />
+                    <div className="px-5 pb-5">
+                      <TableWrap className="rounded-none border-x-0 border-b-0">
+                        <Table>
+                          <THead>
+                            <TR>
+                              <TH>OR number</TH>
+                              <TH>Time</TH>
+                              <TH>Student</TH>
+                              <TH>Reason</TH>
+                              <TH align="right">Refunded</TH>
+                              <TH>Processed by</TH>
+                            </TR>
+                          </THead>
+                          <TBody>
+                            {data.refundRows.map((refund) => (
+                              <TR key={refund.id}>
+                                <TD className="font-medium tabular-nums">{refund.orNumber}</TD>
+                                <TD className="whitespace-nowrap tabular-nums text-ink-2">{timeManila(refund.refundedAt)}</TD>
+                                <TD>{refund.studentName}</TD>
+                                <TD>{refund.reason}</TD>
+                                <TD align="right">{formatPeso(refund.amount)}</TD>
+                                <TD className="text-ink-2">{refund.actorName}</TD>
+                              </TR>
+                            ))}
+                            <TR>
+                              <TD className="font-medium">Total refunded</TD>
+                              <TD /><TD /><TD />
+                              <TD align="right" className="font-medium">{formatPeso(data.totals.refundedAmount)}</TD>
+                              <TD />
+                            </TR>
+                          </TBody>
+                        </Table>
+                      </TableWrap>
+                    </div>
+                  </Card>
+                </div>
+              )}
             ) : (
               <Card>
                 <EmptyState
