@@ -241,7 +241,7 @@ export default function SchoolControlsPage() {
           {auditLoading ? (
             <Skeleton className="h-24 rounded-xl" />
           ) : auditError ? null : auditRows.length === 0 ? (
-            <EmptyState icon="history" title="No decisions recorded yet" body="Saved school-control changes will appear here." />
+            <EmptyState icon="clock" title="No decisions recorded yet" body="Saved school-control changes will appear here." />
           ) : (
             <div className="divide-y divide-hairline">
               {auditRows.map((row) => {
