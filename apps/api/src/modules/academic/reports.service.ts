@@ -859,7 +859,7 @@ export class ReportsService {
   private fullyReviewedLoadIds(
     loads: Array<{
       id: string;
-      termId?: string;
+      termId: string;
       subject: {
         id: string;
         parentSubject?: { components: Array<{ id: string }> } | null;
@@ -869,18 +869,18 @@ export class ReportsService {
     reviewedKeys: Set<string>,
   ): Set<string> {
     const byTermSubject = new Map<string, string>();
-    for (const load of loads) byTermSubject.set(`${load.termId ?? ''}:${load.subject.id}`, load.id);
+    for (const load of loads) byTermSubject.set(`${load.termId}:${load.subject.id}`, load.id);
     const result = new Set<string>();
     for (const load of loads) {
       const required = load.subject.parentSubject?.components ?? load.subject.components ?? [];
-      const termKey = load.termId ?? '';
+      const termKey = load.termId;
       if (!required.length) {
-        if (reviewedKeys.has(`${load.id}:${termKey}`) || reviewedKeys.has(load.id)) result.add(load.id);
+        if (reviewedKeys.has(`${load.id}:${termKey}`)) result.add(load.id);
         continue;
       }
       const componentLoadIds = required.map((component) => byTermSubject.get(`${termKey}:${component.id}`));
       if (componentLoadIds.every((id): id is string =>
-        Boolean(id && (reviewedKeys.has(`${id}:${termKey}`) || reviewedKeys.has(id))),
+        Boolean(id && reviewedKeys.has(`${id}:${termKey}`)),
       )) {
         componentLoadIds.forEach((id) => result.add(id));
       }
