@@ -85,6 +85,7 @@ export function FeeStatement({
   const [paymentsLoading, setPaymentsLoading] = useState(true);
   const [paymentsLoadingMore, setPaymentsLoadingMore] = useState(false);
   const [paymentsError, setPaymentsError] = useState<string | null>(null);
+  const [paymentsReload, setPaymentsReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,7 +105,7 @@ export function FeeStatement({
         if (!cancelled) setPaymentsLoading(false);
       });
     return () => { cancelled = true; };
-  }, [studentId, statement]);
+  }, [studentId, statement, paymentsReload]);
 
   async function loadMorePayments() {
     if (!paymentCursor || paymentsLoadingMore) return;
@@ -238,7 +239,7 @@ export function FeeStatement({
           {paymentsLoading ? (
             <div className="py-6 text-center text-[13px] text-ink-3">Loading payment history…</div>
           ) : paymentsError && !payments.length ? (
-            <div className="space-y-3"><ErrorNote>{paymentsError}</ErrorNote><Button variant="secondary" onClick={() => setPaymentsLoading(true)}>Retry by refreshing the page</Button></div>
+            <div className="space-y-3"><ErrorNote>{paymentsError}</ErrorNote><Button variant="secondary" onClick={() => setPaymentsReload((value) => value + 1)}>Retry</Button></div>
           ) : payments.length ? (
             <div className="overflow-hidden rounded-xl border border-hairline">
               <Table>
