@@ -148,6 +148,37 @@ jobs:
         run: |
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120-payment-refund-ledger.sql
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120z-payment-refund-full-amount.sql
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          DO \$\$
+          DECLARE
+            refund_table RECORD;
+            guard_definition TEXT;
+          BEGIN
+            SELECT c.relrowsecurity, c.relforcerowsecurity
+              INTO refund_table
+              FROM pg_class c
+              WHERE c.oid = '"PaymentRefund"'::regclass;
+            IF NOT refund_table.relrowsecurity OR NOT refund_table.relforcerowsecurity THEN
+              RAISE EXCEPTION 'PaymentRefund RLS is not enabled and forced';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_trigger t
+              WHERE t.tgrelid = '"PaymentRefund"'::regclass
+                AND t.tgname = 'PaymentRefund_validate_insert'
+                AND NOT t.tgisinternal
+            ) THEN
+              RAISE EXCEPTION 'PaymentRefund validation trigger is missing';
+            END IF;
+            SELECT pg_get_functiondef(p.oid) INTO guard_definition
+              FROM pg_proc p
+              WHERE p.proname = 'validate_payment_refund_insert';
+            IF guard_definition IS NULL
+              OR position('Refund amount must equal the full receipt amount' IN guard_definition) = 0 THEN
+              RAISE EXCEPTION 'Full-refund amount guard is missing';
+            END IF;
+          END
+          \$\$;
+          SQL
 
       - name: Seed demo tenants in disposable CI database
         run: npm run db:seed --workspace apps/api
