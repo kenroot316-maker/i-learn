@@ -71,6 +71,11 @@ export function explicitPasswordError(value: string): string | null {
   if (value.length < 10) {
     return 'Password must be at least 10 characters.';
   }
+  // bcrypt only incorporates the first 72 UTF-8 bytes. Reject longer values
+  // rather than silently treating distinct passwords as the same credential.
+  if (Buffer.byteLength(value, 'utf8') > 72) {
+    return 'Password must not exceed 72 UTF-8 bytes.';
+  }
   if (value === KNOWN_DEFAULT_PASSWORD) {
     return 'That password is the well-known default — pick a different one.';
   }
