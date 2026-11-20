@@ -426,6 +426,7 @@ describe('buildAttendancePayload monthly summary', () => {
     expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
       where: expect.objectContaining({
         enrollmentId: { in: ['enr-1'] },
+        loadId: null,
         date: expect.objectContaining({ gte: expect.any(Date), lt: expect.any(Date) }),
       }),
       select: { status: true },
