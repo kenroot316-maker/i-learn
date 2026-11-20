@@ -733,7 +733,7 @@ export class AttendanceScansService {
                   minutesLate: judgement.minutesLate,
                 }
               : {
-                  timeOut: input.scannedAt,
+                  timeOut: existing.timeOut ?? input.scannedAt,
                   ...(existing.timeIn
                     ? {}
                     : { status: judgement.status, minutesLate: judgement.minutesLate }),
