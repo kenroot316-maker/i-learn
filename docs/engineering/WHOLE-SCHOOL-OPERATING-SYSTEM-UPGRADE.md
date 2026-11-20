@@ -1591,3 +1591,17 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - Existing short-lived signed-token behavior is retained, but each route now enforces its own record type.
 
 **Regression coverage added:** The Tasks integration verifier obtains a valid signed coursework-media URL and confirms its token cannot be replayed against the public admissions-document route. This test is committed but remains unexecuted pending a functioning CI runner.
+
+
+### Security audit finding and remediation — deletion of linked coursework evidence (2026-11-20)
+
+**Finding:** A media uploader (or a campus administrator) could delete a TASK_SUBMISSION asset after the task service had stored its ID in TaskSubmission.attachments or TaskAnswer.fileAssetIds. Those references are JSON/scalar arrays rather than foreign keys, so deleting the MediaAsset row and bytes could silently break a submitted learner's evidence.
+
+**Fix committed:**
+- Generic media deletion refuses APPLICANT_DOCUMENT assets; those are managed only through the admissions record-bound flow.
+- TASK_SUBMISSION assets cannot be deleted while referenced by any task submission or answer, including by campus administrators.
+- Media deletion locks the asset row before checking references and deleting it.
+- Task submission/autosave locks all referenced media rows in deterministic ID order, validates kind/uploader/campus, then records the references in the same transaction. This serializes deletion against attachment creation and avoids check-then-delete races.
+- Unreferenced uploads remain deletable by their owner.
+
+**Regression coverage added:** The Tasks verifier checks that an unused upload can be deleted, but both the uploader and campus administrator receive 409 when attempting to delete a file already attached to submitted coursework. These tests are committed but have not run because CI runner provisioning is failing before job steps begin.
