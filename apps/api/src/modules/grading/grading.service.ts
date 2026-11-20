@@ -885,7 +885,7 @@ export class GradingService {
       if (blocked) throw new ConflictException(blocked);
 
       const ids = await this.enrollmentIds(tx, scope.sectionId);
-      const where = this.gradeWhere(scope, ids);
+      const where = this.gradeFamilyWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
         throw new BadRequestException('There are no grades to lock for this term yet.');
@@ -933,7 +933,7 @@ export class GradingService {
       const scope = await this.resolveScope(tx, caller, loadId);
       await this.lockGradebookScope(tx, scope);
       const ids = await this.enrollmentIds(tx, scope.sectionId);
-      const where = this.gradeWhere(scope, ids);
+      const where = this.gradeFamilyWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
         throw new BadRequestException('There are no grades recorded for this term yet.');
@@ -1121,7 +1121,7 @@ export class GradingService {
 
       const ids = await this.enrollmentIds(tx, scope.sectionId);
       const lockedRows = await tx.grade.count({
-        where: { ...this.gradeWhere(scope, ids), lockedAt: { not: null } },
+        where: { ...this.gradeFamilyWhere(scope, ids), lockedAt: { not: null } },
       });
       if (!lockedRows) {
         throw new BadRequestException(
@@ -1273,7 +1273,7 @@ export class GradingService {
       let unlocked = 0;
       if (dto.decision === 'APPROVED') {
         const updated = await tx.grade.updateMany({
-          where: { ...this.gradeWhere(scope, ids), lockedAt: { not: null } },
+          where: { ...this.gradeFamilyWhere(scope, ids), lockedAt: { not: null } },
           data: { lockedAt: null, lockedById: null },
         });
         unlocked = updated.count;
@@ -1722,10 +1722,19 @@ export class GradingService {
     };
   }
 
+  private gradeFamilyWhere(scope: GradeScope, enrollmentIds: string[]): Prisma.GradeWhereInput {
+    if (!scope.mapehFamily) return this.gradeWhere(scope, enrollmentIds);
+    return {
+      subjectId: { in: [...scope.mapehFamily.components.map((component) => component.subjectId), scope.mapehFamily.parentSubjectId] },
+      termId: scope.termId,
+      enrollmentId: { in: enrollmentIds },
+    };
+  }
+
   private async assertUnlocked(tx: Tx, scope: GradeScope, enrollmentIds: string[]): Promise<void> {
     if (!enrollmentIds.length) return;
     const locked = await tx.grade.findFirst({
-      where: { ...this.gradeWhere(scope, enrollmentIds), lockedAt: { not: null } },
+      where: { ...this.gradeFamilyWhere(scope, enrollmentIds), lockedAt: { not: null } },
       select: { id: true },
     });
     if (locked) {
