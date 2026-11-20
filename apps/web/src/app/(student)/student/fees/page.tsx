@@ -81,7 +81,7 @@ export default function StudentFeesPage() {
         {statement.loading || profile.loading ? (
           <Skeleton className="h-64 rounded-2xl" />
         ) : statement.data && studentName ? (
-          <FeeStatement statement={statement.data} studentId={student.id} studentName={studentName} onPaid={statement.reload} />
+          <FeeStatement statement={statement.data} studentId={statement.data.student.id} studentName={studentName} onPaid={statement.reload} />
         ) : null}
       </div>
     </div>
