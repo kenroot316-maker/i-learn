@@ -79,6 +79,7 @@ import {
   applyLegacyPaymentsToStatementItems,
   effectiveCoverageByItem,
   outstandingByAssessment,
+  remainingPaymentCredit,
 } from './finance.allocations';
 
 const FINANCE_ROLES = [Role.ACCOUNTING, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN] as const;
@@ -519,9 +520,8 @@ export class FinanceController {
                   { assessmentId: { in: assessmentIds } },
                   { assessmentId: null },
                 ],
-                allocations: { none: {} },
               },
-              select: { id: true, assessmentId: true, studentId: true, amount: true, paidAt: true },
+              select: { id: true, assessmentId: true, studentId: true, amount: true, paidAt: true, allocations: { select: { amount: true } } },
             }),
           ])
         : [[], []];
@@ -541,7 +541,7 @@ export class FinanceController {
           id: payment.id,
           studentId: payment.studentId,
           assessmentId: payment.assessmentId,
-          amount: payment.amount,
+          amount: remainingPaymentCredit(payment.amount, payment.allocations.map((row) => row.amount)),
           paidAt: payment.paidAt,
         })),
       );
