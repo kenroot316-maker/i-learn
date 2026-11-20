@@ -7,6 +7,7 @@ import {
   assertVoidable,
   BULK_ASSESSMENT_CAP,
   pickBulkTargets,
+  round2,
   settledTotal,
   summarizeCollectionsCash,
 } from './finance.rules';
@@ -194,6 +195,19 @@ describe('assertBulkScopeFields — scope-conditional payload validation', () =>
   });
 });
 
+
+describe('round2 — centavo-safe monetary rounding', () => {
+  it('rounds common binary floating-point half-cent values upward', () => {
+    expect(round2(1.005)).toBe(1.01);
+    expect(round2(2.675)).toBe(2.68);
+    expect(round2(10.105)).toBe(10.11);
+  });
+
+  it('does not round a value below the half-cent boundary upward', () => {
+    expect(round2(1.004)).toBe(1);
+    expect(round2(2.674)).toBe(2.67);
+  });
+});
 
 describe('summarizeCollectionsCash — dated gross receipts and refunds', () => {
   it('keeps original receipts gross and subtracts refunds as separate cash outflows', () => {
