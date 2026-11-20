@@ -1599,9 +1599,9 @@ export class FinanceController {
           })),
       );
 
-      // Pre-FIFO receipts have no allocation rows. Linked receipts retain
-      // assessment scope; unlinked receipts are account-level credit and are
-      // applied FIFO across this student's assessment years.
+      // Reconcile every confirmed receipt's remaining amount after persisted
+      // allocations. Linked credit stays in its assessment; unlinked credit is
+      // student-scoped account credit applied FIFO across assessment years.
       const legacyPayments = assessments.length
         ? await tx.payment.findMany({
             where: {
