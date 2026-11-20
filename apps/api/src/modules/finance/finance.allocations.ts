@@ -320,7 +320,7 @@ export async function buildStudentStatement(
     tx.paymentAllocation.findMany({
       where: {
         assessmentItemId: { in: assessmentItemIds },
-        payment: { status: PaymentStatus.CONFIRMED },
+        payment: { studentId, status: PaymentStatus.CONFIRMED },
       },
       select: {
         assessmentItemId: true,
