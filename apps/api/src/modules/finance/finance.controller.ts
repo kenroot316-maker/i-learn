@@ -67,13 +67,12 @@ import {
   assertVoidable,
   pickBulkTargets,
   round2,
-  settledTotal,
 } from './finance.rules';
 import {
   allocateConfirmedPayment,
   assertStatementAccess,
   buildStudentStatement,
-  effectiveCoverageByItem,
+  effectivePaidByAssessment,
 } from './finance.allocations';
 
 const FINANCE_ROLES = [Role.ACCOUNTING, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN] as const;
@@ -1154,12 +1153,9 @@ export class FinanceController {
       // payment.assessmentId is therefore not a reliable source for per-
       // assessment paid totals. Rebuild them from confirmed fee-item
       // allocations, rejecting cross-student legacy/corrupt references.
-      const assessmentByItemId = new Map(
-        assessments.flatMap((assessment) =>
-          assessment.items.map((item) => [item.id, assessment] as const),
-        ),
+      const assessmentItemIds = assessments.flatMap((assessment) =>
+        assessment.items.map((item) => item.id),
       );
-      const assessmentItemIds = [...assessmentByItemId.keys()];
       const allocationRows = assessmentItemIds.length
         ? await tx.paymentAllocation.findMany({
             where: {
@@ -1168,31 +1164,26 @@ export class FinanceController {
               payment: { campusId, status: PaymentStatus.CONFIRMED },
             },
             select: {
-              assessmentItemId: true,
               amount: true,
+              assessmentItem: {
+                select: {
+                  assessmentId: true,
+                  assessment: { select: { studentId: true } },
+                },
+              },
               payment: { select: { studentId: true, status: true } },
             },
           })
         : [];
-      const validAllocationRows = allocationRows.filter((allocation) => {
-        const assessment = assessmentByItemId.get(allocation.assessmentItemId);
-        return assessment?.studentId === allocation.payment.studentId;
-      });
-      const coverageByItem = effectiveCoverageByItem(
-        validAllocationRows.map((allocation) => ({
-          assessmentItemId: allocation.assessmentItemId,
+      const paidByAssessment = effectivePaidByAssessment(
+        allocationRows.map((allocation) => ({
+          assessmentId: allocation.assessmentItem.assessmentId,
+          assessmentStudentId: allocation.assessmentItem.assessment.studentId,
+          paymentStudentId: allocation.payment.studentId,
           amount: allocation.amount,
           paymentStatus: allocation.payment.status,
         })),
       );
-      const paidByAssessment = new Map<string, number>();
-      for (const [itemId, assessment] of assessmentByItemId) {
-        const paid = coverageByItem.get(itemId) ?? 0;
-        paidByAssessment.set(
-          assessment.id,
-          round2((paidByAssessment.get(assessment.id) ?? 0) + paid),
-        );
-      }
 
       // Assessment carries only academicYearId (no relation in the schema) —
       // join the codes in code, exactly as the portal finance payload does.
