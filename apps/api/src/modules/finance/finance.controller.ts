@@ -521,10 +521,10 @@ export class FinanceController {
           .map((payment) => ({ studentId: payment.studentId, amount: payment.amount })),
       );
       const sum = (rows: Array<{ amount: number }>) =>
-        Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+        round2(rows.reduce((s, r) => s + r.amount, 0));
       const byMethod: Record<string, number> = {};
       for (const row of monthRows) {
-        byMethod[row.method] = Math.round(((byMethod[row.method] ?? 0) + row.amount) * 100) / 100;
+        byMethod[row.method] = round2((byMethod[row.method] ?? 0) + row.amount);
       }
       return {
         day: {
@@ -1645,7 +1645,7 @@ export class FinanceController {
             (sum, item) => sum + (reconciled.get(item.id) ?? 0),
             0,
           );
-          paidByAssessment.set(assessment.id, Math.round(paid * 100) / 100);
+          paidByAssessment.set(assessment.id, round2(paid));
         }
       }
 
@@ -1686,7 +1686,7 @@ export class FinanceController {
         // Only allocations from this student's CONFIRMED receipts count.
         // VOIDED / REFUNDED / PENDING rows do not cover fee items.
         const paid = paidByAssessment.get(assessment.id) ?? 0;
-        const balance = Math.round((assessment.total - paid) * 100) / 100;
+        const balance = round2(assessment.total - paid);
         // Only what is actually owed ages — settled and overpaid assessments
         // are not follow-up work, and a refund case shows as <= 0 here too.
         if (balance <= MONEY_EPSILON) continue;
@@ -1705,13 +1705,13 @@ export class FinanceController {
           daysOutstanding,
           bucket,
           assessed: assessment.total,
-          paid: Math.round(paid * 100) / 100,
+          paid: round2(paid),
           balance,
         });
         const bucketTotal = totalsByBucket.get(bucket)!;
-        bucketTotal.amount = Math.round((bucketTotal.amount + balance) * 100) / 100;
+        bucketTotal.amount = round2(bucketTotal.amount + balance);
         bucketTotal.rows += 1;
-        receivables = Math.round((receivables + balance) * 100) / 100;
+        receivables = round2(receivables + balance);
       }
 
       return {
@@ -1744,7 +1744,7 @@ export class FinanceController {
     academicYearId: string,
     items: Array<{ id: string; name: string; amount: number }>,
   ) {
-    const total = Math.round(items.reduce((s, i) => s + i.amount, 0) * 100) / 100;
+    const total = round2(items.reduce((s, i) => s + i.amount, 0));
     return tx.assessment.create({
       data: {
         campusId,
