@@ -65,7 +65,7 @@ const OR_RE = /^\d{4}-\d{4,6}$/;
 
 function csvCell(value: string | number | null | undefined): string {
   let s = value === null || value === undefined ? '' : String(value);
-  if (/^[\\t\\r ]*[=+\\-@]/.test(s)) s = `'${s}`;
+  if (/^[\t\r ]*[=+\-@]/.test(s)) s = `'${s}`;
   return `"${s.replace(/"/g, '""')}"`;
 }
 
