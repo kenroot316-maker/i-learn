@@ -4,7 +4,8 @@ import { TenancyController } from './tenancy.controller';
 
 describe('TenancyController campus directory', () => {
   const prisma = {
-    campus: { findMany: jest.fn() },
+    $transaction: jest.fn(),
+    campus: { findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     user: { findUnique: jest.fn() },
   };
   const audit = { write: jest.fn() };
@@ -23,8 +24,43 @@ describe('TenancyController campus directory', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.campus.findMany.mockResolvedValue([]);
+    prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        $queryRaw: jest.fn().mockResolvedValue([{ id: 'campus-a' }]),
+        campus: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'campus-a', featureFlags: {} }),
+          update: jest.fn().mockResolvedValue({ id: 'campus-a', featureFlags: { attendance: { outWithoutIn: 'BLOCK' } } }),
+        },
+      }),
+    );
     prisma.user.findUnique.mockResolvedValue({ organizationId: 'org-a' });
     controller = new TenancyController(prisma as never, audit as never);
+  });
+
+  it('locks and merges campus feature flags in one transaction for School Controls', async () => {
+    const result = await controller.updateSchoolControls(
+      'campus-a',
+      { outWithoutIn: 'BLOCK' },
+      {
+        user: {
+          sub: 'network-admin',
+          email: 'admin@example.test',
+          role: Role.SUPER_ADMIN,
+          campusId: null,
+          name: 'Network Admin',
+        },
+      } as never,
+    );
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      id: 'campus-a',
+      featureFlags: { attendance: { outWithoutIn: 'BLOCK' } },
+    });
+    expect(audit.write).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'campus.school_controls.updated',
+      campusId: 'campus-a',
+    }));
   });
 
   it('limits a campus-bound account to its own campus and returns only session fields', async () => {
