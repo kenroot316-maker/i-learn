@@ -1415,21 +1415,22 @@ export class GradingService {
 
       const existing = await tx.grade.findMany({
         where: this.gradeWhere(scope, ids),
-        select: { id: true, enrollmentId: true, component: true },
+        select: { id: true, enrollmentId: true, component: true, rawScore: true, baseScore: true },
       });
-      const byKey = new Map(existing.map((row) => [`${row.enrollmentId}:${row.component}`, row.id]));
+      const byKey = new Map(existing.map((row) => [`${row.enrollmentId}:${row.component}`, row]));
 
       let updated = 0;
       let created = 0;
       const pushed: Array<{ enrollmentId: string; rawScore: number; baseScore: number; percent: number }> = [];
+      const changes: Array<Record<string, unknown>> = [];
 
       for (const entry of input.entries) {
         const key = `${entry.enrollmentId}:${input.component}`;
-        const gradeId = byKey.get(key);
+        const previous = byKey.get(key);
         // `upsert` is safe here and only here: this unique key is entirely
         // non-nullable, so it constrains exactly as written. The nullable-key
         // rule that governs the rest of this codebase does not bite.
-        await tx.grade.upsert({
+        const written = await tx.grade.upsert({
           where: {
             enrollmentId_subjectId_termId_component: {
               enrollmentId: entry.enrollmentId,
@@ -1450,9 +1451,17 @@ export class GradingService {
             rawScore: entry.rawScore,
             baseScore: entry.baseScore,
           },
+          select: { id: true },
         });
-        if (gradeId) updated += 1;
+        if (previous) updated += 1;
         else created += 1;
+        changes.push({
+          gradeId: written.id,
+          enrollmentId: entry.enrollmentId,
+          component: input.component,
+          before: previous ? { rawScore: previous.rawScore, baseScore: previous.baseScore } : null,
+          after: { rawScore: entry.rawScore, baseScore: entry.baseScore },
+        });
         pushed.push({
           enrollmentId: entry.enrollmentId,
           rawScore: entry.rawScore,
@@ -1461,7 +1470,7 @@ export class GradingService {
         });
       }
 
-      return { scope, updated, created, pushed };
+      return { scope, updated, created, pushed, changes };
     });
 
     await this.record(campusId, caller, 'grade.component_pushed', 'Grade', result.scope.loadId, {
@@ -1472,6 +1481,7 @@ export class GradingService {
       sourceTaskId: input.sourceTaskId ?? null,
       updated: result.updated,
       created: result.created,
+      changes: result.changes,
     });
 
     return {
