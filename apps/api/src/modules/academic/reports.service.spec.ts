@@ -34,7 +34,16 @@ const gradeRow = (
   baseScore: number | null,
   transmuted: number | null = null,
   remarks: string | null = null,
-) => ({ enrollmentId, subjectId, component, rawScore, baseScore, transmuted, remarks });
+) => ({
+  enrollmentId,
+  sectionSubjectId: subjectId === 'sub-mat' ? 'load-mat' : subjectId === 'sub-sci' ? 'load-sci' : 'load-eng',
+  subjectId,
+  component,
+  rawScore,
+  baseScore,
+  transmuted,
+  remarks,
+});
 
 const mariaGrades = [
   gradeRow('enr-maria', 'sub-mat', GradeComponent.WW, 85, 100),
