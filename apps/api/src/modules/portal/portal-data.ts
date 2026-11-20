@@ -211,6 +211,26 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
       return Boolean(loadId && reviewedLoadIds.has(loadId));
     }));
   }
+  // A review is meaningful only for the load that belongs to this
+  // enrollment's section and the grade's term. Do not let a malformed or
+  // legacy cross-section sectionSubjectId make another class's approval
+  // publish this learner's grade.
+  const ordinaryGradeScopes = new Map<string, { sectionId: string; termId: string }>();
+  for (const grade of grades) {
+    if (grade.subject.components.length > 0 || grade.subject.parentSubject?.components.length) continue;
+    const sectionId = grade.enrollment.section.id;
+    ordinaryGradeScopes.set(`${sectionId}:${grade.termId}`, { sectionId, termId: grade.termId });
+  }
+  const ordinaryLoads = ordinaryGradeScopes.size
+    ? await tx.sectionSubject.findMany({
+        where: {
+          OR: [...ordinaryGradeScopes.values()].map(({ sectionId, termId }) => ({ sectionId, termId })),
+        },
+        select: { id: true, sectionId: true, termId: true },
+      })
+    : [];
+  const validOrdinaryLoadKeys = new Set(ordinaryLoads.map((load) => `${load.sectionId}:${load.termId}:${load.id}`));
+
   const publishedGrades = grades.filter((grade) => {
     if (grade.subject.components.length > 0 || grade.subject.parentSubject?.components.length) {
       const componentIds = (
@@ -223,7 +243,11 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
       // publication unit; no component can leak before the family is reviewed.
       return mapehApproval.get(key) === true;
     }
-    return publishedReviews.has(`${grade.sectionSubjectId}:${grade.termId}`);
+    return Boolean(
+      grade.sectionSubjectId &&
+      validOrdinaryLoadKeys.has(`${grade.enrollment.section.id}:${grade.termId}:${grade.sectionSubjectId}`) &&
+      publishedReviews.has(`${grade.sectionSubjectId}:${grade.termId}`),
+    );
   });
 
   interface SubjectRow {
