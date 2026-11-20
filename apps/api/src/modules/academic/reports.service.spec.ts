@@ -595,6 +595,9 @@ describe('ReportsService — Promotion report (SF5)', () => {
       termId: TERM_ID,
       subject: { ...subject, parentSubject: parent, components: [] },
     }));
+    const reviewQuery = jest.fn().mockResolvedValue(loads.map((load) => ({
+      sectionSubjectId: load.id, termId: TERM_ID,
+    })));
     const tx = buildTx({
       section: {
         findUnique: jest.fn().mockResolvedValue({
@@ -604,11 +607,7 @@ describe('ReportsService — Promotion report (SF5)', () => {
         }),
       },
       sectionSubject: { findMany: jest.fn().mockResolvedValue(loads) },
-      classRecordReview: {
-        findMany: jest.fn().mockResolvedValue(loads.map((load) => ({
-          sectionSubjectId: load.id, termId: TERM_ID,
-        }))),
-      },
+      classRecordReview: { findMany: reviewQuery },
       enrollment: {
         findUnique: jest.fn(),
         findMany: jest.fn().mockResolvedValue([{
@@ -645,6 +644,15 @@ describe('ReportsService — Promotion report (SF5)', () => {
         select: expect.objectContaining({ termId: true }),
       }),
     );
+
+    // A review for the same load in a different term must never publish this
+    // term's MAPEH family, even if a legacy/unscoped load-ID key is available.
+    reviewQuery.mockResolvedValue(loads.map((load) => ({
+      sectionSubjectId: load.id, termId: 'term-q2',
+    })));
+    const staleApprovalReport = await service.sf5(CAMPUS, 'sec-amethyst', TERM_ID);
+    expect(staleApprovalReport.subjects).toEqual([]);
+    expect(staleApprovalReport.rows[0].decision).toBe('Incomplete');
   });
 
   it('does not calculate promotion decisions from unreviewed class records', async () => {
