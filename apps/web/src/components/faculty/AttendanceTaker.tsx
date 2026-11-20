@@ -169,6 +169,9 @@ export function AttendanceTaker() {
       ...counts,
       marked,
       unmarked: (roster?.rows.length ?? 0) - marked,
+      coverageRate: roster?.rows.length
+        ? Math.round((marked / roster.rows.length) * 1000) / 10
+        : null,
       rate: marked ? Math.round(((counts.PRESENT + counts.LATE) / marked) * 1000) / 10 : null,
     };
   }, [marks, roster]);
@@ -300,7 +303,7 @@ export function AttendanceTaker() {
 
       {roster && (
         <>
-          <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <StatCard
               label="Marked"
               value={`${tally.marked}/${roster.rows.length}`}
@@ -310,6 +313,11 @@ export function AttendanceTaker() {
             <StatCard label="Present" value={tally.PRESENT} />
             <StatCard label="Late" value={tally.LATE} />
             <StatCard label="Absent" value={tally.ABSENT} />
+            <StatCard
+              label="Coverage"
+              value={tally.coverageRate === null ? '—' : `${tally.coverageRate.toFixed(1)}%`}
+              hint="Marked, over the enrolled"
+            />
             <StatCard
               label="Attendance rate"
               value={tally.rate === null ? '—' : `${tally.rate.toFixed(1)}%`}
