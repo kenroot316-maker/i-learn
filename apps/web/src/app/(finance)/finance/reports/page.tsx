@@ -89,7 +89,7 @@ export default function FinanceReportsPage() {
   const [orTo, setOrTo] = useState('');
 
   const collectionsPath = useMemo(() => {
-    if (tab !== 'collections') return null;
+    if (tab !== 'collections' || orRangeInvalid) return null;
     const params = new URLSearchParams({ day });
     // Half-typed ranges stay out of the query; the API re-validates the shape.
     if (OR_RE.test(orFrom.trim())) params.set('orFrom', orFrom.trim());
@@ -102,7 +102,9 @@ export default function FinanceReportsPage() {
 
   const orRangeActive = OR_RE.test(orFrom.trim()) || OR_RE.test(orTo.trim());
   const orRangeInvalid =
-    (!!orFrom.trim() && !OR_RE.test(orFrom.trim())) || (!!orTo.trim() && !OR_RE.test(orTo.trim()));
+    (!!orFrom.trim() && !OR_RE.test(orFrom.trim())) ||
+    (!!orTo.trim() && !OR_RE.test(orTo.trim())) ||
+    (OR_RE.test(orFrom.trim()) && OR_RE.test(orTo.trim()) && orFrom.trim() > orTo.trim());
 
   const data = collections.data;
   const methods = data ? Object.entries(data.totals.byMethod).sort((a, b) => b[1] - a[1]) : [];
@@ -249,8 +251,8 @@ export default function FinanceReportsPage() {
           {orRangeInvalid && (
             <div className="mb-6">
               <ErrorNote>
-                The OR range must look like 2026-0001 — it filters the day&apos;s rows to receipts
-                between the two numbers (inclusive).
+                Enter valid OR numbers in ascending order (for example, 2026-0001 to 2026-0500).
+                The range filters the day&apos;s receipts inclusively.
               </ErrorNote>
             </div>
           )}
