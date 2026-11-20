@@ -77,10 +77,11 @@ function query(params) {
 async function main() {
   console.log('\nI-LEARN academic, enrollment and gradebook integration verification');
 
-  const [registrar, faculty, campusAdmin] = await Promise.all([
+  const [registrar, faculty, campusAdmin, maria] = await Promise.all([
     login('registrar'),
     login('faculty'),
     login('campusadmin'),
+    login('maria'),
   ]);
 
   const campusId = faculty.user.campusId;
@@ -273,6 +274,12 @@ async function main() {
     finalization.finalized?.some((row) => row.enrollmentId === mariaRow.enrollmentId) &&
     finalization.summary?.reviewStatus === 'FINALIZED');
 
+  const privateGradesBeforeReview = requireStatus('student grade portal remains available before approval',
+    await call(maria.token, '/portal/me/grades'), [200]);
+  const privateTargetTerm = privateGradesBeforeReview.terms?.find((term) => term.id === termId);
+  check('finalized but unreviewed grades are not published to the student portal',
+    !privateTargetTerm?.subjects?.some((subject) => subject.subjectId === subjectId));
+
   const sheetAfterFinalize = requireStatus('gradebook shows the computed final grade',
     await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
   const mariaFinal = sheetAfterFinalize.rows?.find((row) => row.enrollmentId === mariaRow.enrollmentId);
@@ -297,6 +304,12 @@ async function main() {
     }), [201]);
   check('review state transitions from FINALIZED to REVIEWED',
     review.status === 'REVIEWED');
+
+  const publishedGradesAfterReview = requireStatus('student grade portal reloads after leadership review',
+    await call(maria.token, '/portal/me/grades'), [200]);
+  const publishedTargetTerm = publishedGradesAfterReview.terms?.find((term) => term.id === termId);
+  check('leadership-reviewed class record becomes visible to the student portal',
+    Boolean(publishedTargetTerm?.subjects?.some((subject) => subject.subjectId === subjectId)));
 
   const reviewQueue = requireStatus('registrar approvals queue lists reviewed records',
     await call(registrar.token, '/grading/reviews?status=REVIEWED'), [200]);
