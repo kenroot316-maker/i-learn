@@ -412,32 +412,38 @@ export class UsersController {
       nextOrganizationId = null;
     }
 
-    const data: Prisma.UserUpdateInput = {};
+    // Use scalar compare-and-swap rather than a blind update by id. The
+    // authorization decision above is valid only while the target remains in
+    // the same role, campus, organization, and active/session state.
+    const scopeChanged =
+      nextRole !== target.role ||
+      nextCampusId !== target.campusId ||
+      nextOrganizationId !== target.organizationId ||
+      (dto.active !== undefined && dto.active !== target.active);
+    const data: Prisma.UserUpdateManyMutationInput = {};
     if (dto.name !== undefined) data.name = dto.name;
-    if (nextOrganizationId !== target.organizationId) {
-      data.organization = nextOrganizationId
-        ? { connect: { id: nextOrganizationId } }
-        : { disconnect: true };
-    }
     if (dto.role !== undefined) data.role = dto.role;
-    if (dto.active !== undefined) {
-      data.active = dto.active;
-      if (dto.active !== target.active) {
-        data.sessionGeneration = { increment: 1 };
-      }
-    }
-    if (nextCampusId === null) {
-      if (target.campusId !== null) data.campus = { disconnect: true };
-    } else if (nextCampusId !== target.campusId) {
-      const campus = await this.prisma.campus.findUnique({
-        where: { id: nextCampusId },
-        select: { id: true },
-      });
-      if (!campus) throw new NotFoundException('Campus not found');
-      data.campus = { connect: { id: nextCampusId } };
-    }
+    if (dto.active !== undefined) data.active = dto.active;
+    data.campusId = nextCampusId;
+    data.organizationId = nextOrganizationId;
+    if (scopeChanged) data.sessionGeneration = { increment: 1 };
 
-    await this.prisma.user.update({ where: { id }, data });
+    const changed = await this.prisma.user.updateMany({
+      where: {
+        id,
+        role: target.role,
+        campusId: target.campusId,
+        organizationId: target.organizationId,
+        active: target.active,
+        sessionGeneration: target.sessionGeneration,
+      },
+      data,
+    });
+    if (changed.count !== 1) {
+      throw new ConflictException(
+        'The account changed while this update was being processed. Refresh and try again.',
+      );
+    }
     await this.audit.write({
       campusId: nextCampusId,
       userId: caller.sub,
