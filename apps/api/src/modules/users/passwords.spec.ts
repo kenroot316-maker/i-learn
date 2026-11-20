@@ -7,7 +7,7 @@ import {
   explicitPasswordError,
   generatePassword,
 } from './passwords';
-import { ResetPasswordDto } from './users.controller';
+import { CreateUserDto, ResetPasswordDto } from './users.controller';
 
 /**
  * The generator is the only credential-minting code in the users module, and
@@ -89,6 +89,27 @@ describe('explicitPasswordError', () => {
     // A different string that merely starts the same way is still allowed.
     expect(explicitPasswordError(`${KNOWN_DEFAULT_PASSWORD}!`)).toBeNull();
     expect(explicitPasswordError('changeme_123')).toBeNull();
+  });
+});
+
+describe('CreateUserDto', () => {
+  it('enforces the same 10-character minimum as password resets', () => {
+    const dto = plainToInstance(CreateUserDto, {
+      email: 'new.user@example.test',
+      name: 'New User',
+      role: 'FACULTY',
+      password: 'aB3!cdefg',
+    });
+    expect(validateSync(dto).map((e) => e.property)).toContain('password');
+  });
+
+  it('allows an omitted password so the server can generate one', () => {
+    const dto = plainToInstance(CreateUserDto, {
+      email: 'new.user@example.test',
+      name: 'New User',
+      role: 'FACULTY',
+    });
+    expect(validateSync(dto)).toEqual([]);
   });
 });
 
