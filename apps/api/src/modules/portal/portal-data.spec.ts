@@ -1,0 +1,80 @@
+import { buildGradesPayload } from './portal-data';
+
+describe('buildGradesPayload MAPEH publication', () => {
+  it('keeps parent and component grades private until every component load is reviewed', async () => {
+    const components = [{ id: 'sub-music' }, { id: 'sub-arts' }];
+    const parent = {
+      id: 'sub-mapeh',
+      code: 'MAPEH',
+      name: 'MAPEH',
+      units: null,
+      parentSubjectId: null,
+      components,
+      parentSubject: null,
+    };
+    const componentSubject = (id: string, name: string) => ({
+      id,
+      code: id.toUpperCase(),
+      name,
+      units: null,
+      parentSubjectId: parent.id,
+      components: [],
+      parentSubject: { id: parent.id, components },
+    });
+    const grade = (subject: any, subjectId: string, loadId: string) => ({
+      enrollmentId: 'enr-1',
+      sectionSubjectId: loadId,
+      subjectId,
+      component: 'FINAL',
+      rawScore: 90,
+      baseScore: 100,
+      transmuted: 92,
+      remarks: 'Passed',
+      lockedAt: null,
+      subject,
+      termId: 'term-q1',
+      term: {
+        id: 'term-q1',
+        code: 'Q1',
+        type: 'QUARTER',
+        startsAt: new Date('2026-06-01T00:00:00.000Z'),
+        endsAt: new Date('2026-08-31T00:00:00.000Z'),
+        academicYear: { code: '2026-2027' },
+      },
+      enrollment: { section: { id: 'sec-1', levelType: 'JHS' } },
+    });
+
+    const tx = {
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enr-1' }]) },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([
+          grade(parent, parent.id, 'load-music'),
+          grade(componentSubject('sub-music', 'Music'), 'sub-music', 'load-music'),
+          grade(componentSubject('sub-arts', 'Arts'), 'sub-arts', 'load-arts'),
+        ]),
+      },
+      classRecordReview: {
+        findMany: jest.fn(async (args: any) =>
+          args.where.status === 'REVIEWED' ? [{ sectionSubjectId: 'load-music' }] : [],
+        ),
+      },
+      sectionSubject: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'load-music', subjectId: 'sub-music' },
+          { id: 'load-arts', subjectId: 'sub-arts' },
+        ]),
+      },
+    } as any;
+
+    const payload = await buildGradesPayload(tx, 'student-1');
+
+    expect(payload.terms).toEqual([]);
+    expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        sectionId: 'sec-1',
+        termId: 'term-q1',
+        subjectId: { in: ['sub-arts', 'sub-music'] },
+      }),
+    }));
+  });
+});
