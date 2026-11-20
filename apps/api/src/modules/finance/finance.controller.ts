@@ -308,6 +308,7 @@ export class CreatePaymentDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(120)
   reference?: string;
 
   @IsOptional()
