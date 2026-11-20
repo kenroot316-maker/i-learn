@@ -364,6 +364,14 @@ async function main() {
     submitted.trackingCode.length >= 32 &&
     submitted.status === 'SUBMITTED');
 
+  // Keep one second application in DRAFT before exhausting the window.
+  // It must remain editable even when another applicant fills the final slot.
+  const inProgressCapacityDraft = expectStatus('a second family can start a draft before the intake cap is reached',
+    await call(null, `${publicBase}/applications`, {
+      method: 'POST',
+      body: { campusCode },
+    }), [201]);
+
   // Exhaust the seeded window's remaining capacity after the concurrent
   // same-draft test. The public landing must stop advertising a full window
   // as OPEN even though its date range and lifecycle status remain OPEN.
@@ -379,6 +387,24 @@ async function main() {
     fullWindowLanding.window?.id === mainWindow.id &&
     fullWindowLanding.window?.state === 'CLOSED',
     JSON.stringify(fullWindowLanding.window));
+
+  const editableAtCapacity = await call(null,
+    `${publicBase}/applications/${encodeURIComponent(inProgressCapacityDraft.reference)}`, {
+      method: 'PATCH',
+      draftToken: inProgressCapacityDraft.draftToken,
+      body: { values: { firstName: 'Capacity-safe draft edit' } },
+    });
+  check('an existing draft remains editable after the window reaches its submission cap',
+    editableAtCapacity.status === 200 &&
+    editableAtCapacity.body?.values?.firstName === 'Capacity-safe draft edit',
+    `received ${editableAtCapacity.status}: ${message(editableAtCapacity)}`);
+
+  const checklistAtCapacity = await call(null,
+    `${publicBase}/applications/${encodeURIComponent(inProgressCapacityDraft.reference)}/requirements`,
+    { draftToken: inProgressCapacityDraft.draftToken });
+  check('an existing draft can still retrieve its checklist when the window is full',
+    checklistAtCapacity.status === 200 && Array.isArray(checklistAtCapacity.body?.items),
+    `received ${checklistAtCapacity.status}: ${message(checklistAtCapacity)}`);
 
   const fullWindowDraft = await call(null, `${publicBase}/applications`, {
     method: 'POST',
