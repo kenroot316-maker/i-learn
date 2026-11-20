@@ -26,9 +26,10 @@ function message(response) {
   return Array.isArray(value) ? value.join('; ') : value ?? response.raw ?? '';
 }
 
-async function call(token, path, { method = 'GET', body } = {}) {
+async function call(token, path, { method = 'GET', body, tenantId } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (tenantId) headers['x-tenant-id'] = tenantId;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(API + path, {
     method,
@@ -390,6 +391,16 @@ async function main() {
   check('self profile accepts an owned AVATAR asset and returns a photo URL',
     acceptedOwnAvatar.photoAssetId === mariaAvatar.id &&
     typeof acceptedOwnAvatar.photoUrl === 'string');
+
+  const forgedTenantSelfEdit = expectStatus('self profile edit stays bound to the account campus despite a foreign tenant header',
+    await call(maria.token, '/profiles/me', {
+      method: 'PATCH',
+      tenantId: northIdentity.campusId,
+      body: { photoAssetId: mariaAvatar.id },
+    }), [200]);
+  check('foreign tenant header cannot redirect self-profile asset validation away from the account campus',
+    forgedTenantSelfEdit.campusId === mainIdentity.campusId &&
+    forgedTenantSelfEdit.photoAssetId === mariaAvatar.id);
 
   const taskAttachment = await uploadAsset(registrar.token, 'TASK_ATTACHMENT');
   const rejectedTaskAsAvatar = await call(maria.token, '/profiles/me', {
