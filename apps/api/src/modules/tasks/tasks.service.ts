@@ -1975,8 +1975,8 @@ export class TasksService {
       }
       this.assertNotExpired(submission.expiresAt);
 
-      await this.writeAnswers(tx, campusId, task, submission.id, dto.answers);
-      await this.assertAssetsExist(tx, dto.attachmentIds ?? []);
+      await this.writeAnswers(tx, campusId, task, submission.id, caller.sub, dto.answers);
+      await this.assertAssetsExist(tx, dto.attachmentIds ?? [], caller.sub);
       await tx.taskSubmission.update({
         where: { id: submission.id },
         data: {
@@ -2046,7 +2046,7 @@ export class TasksService {
       });
 
       // Fold in any answers sent with the submit, then grade from stored state.
-      if (dto.answers?.length) await this.writeAnswers(tx, campusId, task, submission.id, dto.answers);
+      if (dto.answers?.length) await this.writeAnswers(tx, campusId, task, submission.id, caller.sub, dto.answers);
       await this.assertAssetsExist(tx, dto.attachmentIds ?? []);
       const answers = await tx.taskAnswer.findMany({ where: { submissionId: submission.id } });
 
@@ -2607,12 +2607,24 @@ export class TasksService {
    * a file the campus cannot serve would leave a submission permanently showing
    * a broken attachment, which is worse than refusing the answer up front.
    */
-  private async assertAssetsExist(tx: Tx, assetIds: string[]): Promise<void> {
+  private async assertAssetsExist(
+    tx: Tx,
+    assetIds: string[],
+    uploaderId: string,
+  ): Promise<void> {
     const unique = [...new Set(assetIds)].filter(Boolean);
     if (!unique.length) return;
-    const found = await tx.mediaAsset.count({ where: { id: { in: unique } } });
+    const found = await tx.mediaAsset.count({
+      where: {
+        id: { in: unique },
+        kind: 'TASK_SUBMISSION',
+        uploadedById: uploaderId,
+      },
+    });
     if (found !== unique.length) {
-      throw new BadRequestException('An attached file could not be found on this campus.');
+      throw new BadRequestException(
+        'Each attached file must be a TASK_SUBMISSION upload created by your own account.',
+      );
     }
   }
 
@@ -2621,12 +2633,14 @@ export class TasksService {
     campusId: string,
     task: Awaited<ReturnType<TasksService['loadTask']>>,
     submissionId: string,
+    uploaderId: string,
     answers: TaskAnswersPayload[],
   ): Promise<void> {
     const questionById = new Map(task.questions.map((question) => [question.id, question]));
     await this.assertAssetsExist(
       tx,
       answers.flatMap((entry) => entry.fileAssetIds ?? []),
+      uploaderId,
     );
     for (const entry of answers) {
       const question = questionById.get(entry.questionId);
