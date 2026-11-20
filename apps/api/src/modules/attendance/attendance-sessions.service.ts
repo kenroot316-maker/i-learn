@@ -332,6 +332,21 @@ export class AttendanceSessionsService {
         take: 50,
       });
 
+      // Keep actual accepted IN scans separate from the daily attendance
+      // mark: a teacher may mark a learner manually without an ID scan.
+      const acceptedIns = await tx.attendanceScan.findMany({
+        where: {
+          sessionId: session.id,
+          result: ScanResult.ACCEPTED,
+          kind: ScanKind.IN,
+          studentId: { not: null },
+        },
+        select: { studentId: true },
+      });
+      const scannedStudentIds = new Set(
+        acceptedIns.flatMap((scan) => (scan.studentId ? [scan.studentId] : [])),
+      );
+
       const rows = enrollments.map((enrollment) => {
         const record = byEnrollment.get(enrollment.id) ?? null;
         return {
@@ -348,6 +363,7 @@ export class AttendanceSessionsService {
           minutesLate: record?.minutesLate ?? null,
           note: record?.note ?? null,
           marked: record !== null,
+          scanned: scannedStudentIds.has(enrollment.studentId),
         };
       });
 
