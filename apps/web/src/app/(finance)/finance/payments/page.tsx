@@ -67,9 +67,12 @@ export default function FinancePaymentsPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
   const reloadHistory = useCallback(() => setHistoryReload((n) => n + 1), []);
+  const historyGenerationRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    const generation = ++historyGenerationRef.current;
+    setHistoryLoading(true);
     const params = new URLSearchParams();
     params.set('limit', '50');
     if (query.trim()) params.set('search', query.trim());
@@ -93,6 +96,7 @@ export default function FinancePaymentsPage() {
 
   async function loadMore() {
     if (!nextCursor || loadingMore) return;
+    const generation = historyGenerationRef.current;
     setLoadingMore(true);
     setHistoryError(null);
     const params = new URLSearchParams({ limit: '50', cursorPaidAt: nextCursor.paidAt, cursorId: nextCursor.id });
@@ -101,6 +105,7 @@ export default function FinancePaymentsPage() {
     if (methodFilter) params.set('method', methodFilter);
     try {
       const result = await api<PaymentHistoryPage>(`/finance/payments/history?${params.toString()}`);
+      if (generation !== historyGenerationRef.current) return;
       setHistory((current) => [...current, ...result.items]);
       setNextCursor(result.page.nextCursor);
       setHasMore(result.page.hasMore);
