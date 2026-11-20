@@ -300,6 +300,70 @@ describe('ReportsService — Permanent record (SF10)', () => {
     expect(report.years[0].generalAverage).toBeNull();
     expect(report.years[0].eligibility).toBe('Incomplete');
   });
+
+  it('does not count an unreviewed subject in a term as an incomplete SF10 cell', async () => {
+    const tx = buildTx({
+      student: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'stu-maria',
+          lrn: null,
+          person: { firstName: 'Maria', lastName: 'Santos', middleName: null, sex: 'F', birthDate: null },
+        }),
+      },
+      campus: { findUnique: jest.fn().mockResolvedValue({ name: 'HR Main Campus', slug: 'hr-main' }) },
+      enrollment: {
+        findMany: jest.fn().mockResolvedValue([{
+          id: 'enr-maria',
+          status: 'ENROLLED',
+          academicYear: {
+            id: 'ay-2026-2027',
+            code: '2026-2027',
+            startsAt: new Date('2026-06-01T00:00:00.000Z'),
+            endsAt: new Date('2027-03-31T00:00:00.000Z'),
+          },
+          section: {
+            id: 'sec-amethyst',
+            name: 'Amethyst',
+            gradeLevel: 'G7',
+            levelType: AcademicLevelType.JHS,
+            program: null,
+            adviser: null,
+          },
+        }]),
+      },
+      term: {
+        findUnique: jest.fn().mockResolvedValue(term),
+        findMany: jest.fn().mockResolvedValue([{
+          id: TERM_ID,
+          code: 'Q1',
+          type: TermType.QUARTER,
+          startsAt: new Date('2026-06-01T00:00:00.000Z'),
+        }]),
+      },
+      sectionSubject: {
+        findMany: jest.fn().mockResolvedValue(
+          amethystLoads
+            .filter((load) => load.id !== 'load-eng')
+            .map((load) => ({ ...load, termId: TERM_ID })),
+        ),
+      },
+      classRecordReview: {
+        findMany: jest.fn().mockResolvedValue([{ sectionSubjectId: 'load-mat', termId: TERM_ID }]),
+      },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([
+          { ...gradeRow('enr-maria', 'sub-mat', GradeComponent.FINAL, 92, 100, 92, 'Passed'), termId: TERM_ID },
+          { ...gradeRow('enr-maria', 'sub-sci', GradeComponent.FINAL, 95, 100, 95, 'Passed'), termId: TERM_ID },
+        ]),
+      },
+      attendanceRecord: { findMany: jest.fn().mockResolvedValue([]) },
+    });
+    const service = await buildService(tx);
+    const report = await service.sf10(CAMPUS, 'stu-maria');
+    expect(report.years[0].subjects.map((subject) => subject.code)).toEqual(['MAT-G7']);
+    expect(report.years[0].terms[0].subjects).toEqual([{ subjectId: 'sub-mat', quarterly: 92 }]);
+    expect(report.years[0].eligibility).toBe('Promoted');
+  });
 });
 
 describe('ReportsService — Promotion report (SF5)', () => {
