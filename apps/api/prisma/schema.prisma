@@ -811,6 +811,8 @@ model Payment {
 /// Immutable record of money returned against a previously settled receipt.
 /// Payment.status remains REFUNDED for balance calculations; this event keeps
 /// the actual refund business date available for cash-flow reporting.
+/// The full-refund workflow permits one event per receipt; corrections require
+/// a separate audited adjustment workflow, not a second PaymentRefund row.
 model PaymentRefund {
   id         String   @id @default(cuid())
   campusId   String
