@@ -631,6 +631,14 @@ describe('ReportsService — Promotion report (SF5)', () => {
       expect.objectContaining({ subjectId: 'sub-mapeh', quarterly: 88 }),
     ]);
     expect(report.rows[0].decision).toBe('Promoted');
+    // The review-key builder pairs load IDs with term IDs; ensure the Prisma
+    // projection includes that term identity rather than silently publishing
+    // an empty SF5 matrix in production.
+    expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ termId: true }),
+      }),
+    );
   });
 
   it('does not calculate promotion decisions from unreviewed class records', async () => {
