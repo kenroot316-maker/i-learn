@@ -73,6 +73,7 @@ import {
   allocateConfirmedPayment,
   assertStatementAccess,
   buildStudentStatement,
+  effectiveCoverageByItem,
 } from './finance.allocations';
 
 const FINANCE_ROLES = [Role.ACCOUNTING, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN] as const;
@@ -1144,10 +1145,54 @@ export class FinanceController {
         where: { campusId },
         include: {
           student: { select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } } },
-          payments: { select: { amount: true, status: true } },
+          items: { select: { id: true } },
         },
         orderBy: { createdAt: 'asc' },
       });
+
+      // FIFO can spread one unlinked receipt across multiple academic years.
+      // payment.assessmentId is therefore not a reliable source for per-
+      // assessment paid totals. Rebuild them from confirmed fee-item
+      // allocations, rejecting cross-student legacy/corrupt references.
+      const assessmentByItemId = new Map(
+        assessments.flatMap((assessment) =>
+          assessment.items.map((item) => [item.id, assessment] as const),
+        ),
+      );
+      const assessmentItemIds = [...assessmentByItemId.keys()];
+      const allocationRows = assessmentItemIds.length
+        ? await tx.paymentAllocation.findMany({
+            where: {
+              campusId,
+              assessmentItemId: { in: assessmentItemIds },
+              payment: { campusId, status: PaymentStatus.CONFIRMED },
+            },
+            select: {
+              assessmentItemId: true,
+              amount: true,
+              payment: { select: { studentId: true, status: true } },
+            },
+          })
+        : [];
+      const validAllocationRows = allocationRows.filter((allocation) => {
+        const assessment = assessmentByItemId.get(allocation.assessmentItemId);
+        return assessment?.studentId === allocation.payment.studentId;
+      });
+      const coverageByItem = effectiveCoverageByItem(
+        validAllocationRows.map((allocation) => ({
+          assessmentItemId: allocation.assessmentItemId,
+          amount: allocation.amount,
+          paymentStatus: allocation.payment.status,
+        })),
+      );
+      const paidByAssessment = new Map<string, number>();
+      for (const [itemId, assessment] of assessmentByItemId) {
+        const paid = coverageByItem.get(itemId) ?? 0;
+        paidByAssessment.set(
+          assessment.id,
+          round2((paidByAssessment.get(assessment.id) ?? 0) + paid),
+        );
+      }
 
       // Assessment carries only academicYearId (no relation in the schema) —
       // join the codes in code, exactly as the portal finance payload does.
@@ -1183,10 +1228,9 @@ export class FinanceController {
       let receivables = 0;
 
       for (const assessment of assessments) {
-        // settledTotal() sums CONFIRMED only — PENDING is not money yet, and
-        // REFUNDED / VOIDED receipts are excluded exactly like outstandingBalance()
-        // excludes them, so a voided OR re-ages the balance it used to cover.
-        const paid = settledTotal(assessment.payments);
+        // Only allocations from this student's CONFIRMED receipts count.
+        // VOIDED / REFUNDED / PENDING rows do not cover fee items.
+        const paid = paidByAssessment.get(assessment.id) ?? 0;
         const balance = Math.round((assessment.total - paid) * 100) / 100;
         // Only what is actually owed ages — settled and overpaid assessments
         // are not follow-up work, and a refund case shows as <= 0 here too.
