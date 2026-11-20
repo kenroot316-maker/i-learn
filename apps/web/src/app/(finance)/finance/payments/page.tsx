@@ -132,6 +132,10 @@ export default function FinancePaymentsPage() {
   }
   async function exportAllMatchingPayments() {
     if (exportLoading) return;
+    if (fromDate && toDate && fromDate > toDate) {
+      setError('The start date must be on or before the end date.');
+      return;
+    }
     setExportLoading(true);
     setError(null);
     const params = new URLSearchParams();
