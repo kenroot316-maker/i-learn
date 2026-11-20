@@ -576,6 +576,63 @@ describe('ReportsService — Promotion report (SF5)', () => {
     expect(report.summary).toEqual({ enrolled: 3, promoted: 0, retained: 1, incomplete: 2 });
   });
 
+  it('uses one approved MAPEH learning area in the SF5 promotion matrix', async () => {
+    const components = [
+      { id: 'sub-music', code: 'MUSIC', name: 'Music' },
+      { id: 'sub-arts', code: 'ARTS', name: 'Arts' },
+      { id: 'sub-pe', code: 'PE', name: 'Physical Education' },
+      { id: 'sub-health', code: 'HEALTH', name: 'Health' },
+    ];
+    const parent = { id: 'sub-mapeh', code: 'MAPEH', name: 'MAPEH', components };
+    const loads = components.map((subject) => ({
+      id: `load-${subject.id}`,
+      termId: TERM_ID,
+      subject: { ...subject, parentSubject: parent, components: [] },
+    }));
+    const tx = buildTx({
+      section: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'sec-amethyst', name: 'Amethyst', gradeLevel: 'G7',
+          levelType: AcademicLevelType.JHS, program: null, adviser: null,
+          academicYear: { id: 'ay-2026-2027', code: '2026-2027' },
+        }),
+      },
+      sectionSubject: { findMany: jest.fn().mockResolvedValue(loads) },
+      classRecordReview: {
+        findMany: jest.fn().mockResolvedValue(loads.map((load) => ({
+          sectionSubjectId: load.id, termId: TERM_ID,
+        }))),
+      },
+      enrollment: {
+        findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([{
+          id: 'enr-maria', studentId: 'stu-maria',
+          student: {
+            id: 'stu-maria', lrn: null,
+            person: { firstName: 'Maria', lastName: 'Santos', middleName: null, sex: 'F' },
+          },
+        }]),
+      },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([{
+          enrollmentId: 'enr-maria', sectionSubjectId: loads[0].id,
+          subjectId: parent.id, termId: TERM_ID,
+          component: GradeComponent.FINAL, rawScore: 88, baseScore: 100,
+          transmuted: 88, remarks: 'Passed',
+        }]),
+      },
+    });
+    const service = await buildService(tx);
+    const report = await service.sf5(CAMPUS, 'sec-amethyst', TERM_ID);
+    expect(report.subjects).toEqual([
+      { subjectId: 'sub-mapeh', code: 'MAPEH', name: 'MAPEH' },
+    ]);
+    expect(report.rows[0].grades).toEqual([
+      expect.objectContaining({ subjectId: 'sub-mapeh', quarterly: 88 }),
+    ]);
+    expect(report.rows[0].decision).toBe('Promoted');
+  });
+
   it('does not calculate promotion decisions from unreviewed class records', async () => {
     const enrollments = [{
       id: 'enr-maria',
