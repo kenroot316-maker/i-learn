@@ -42,6 +42,26 @@ export function summarizeCollectionsCash(
   };
 }
 
+/** Net cash by tender method: refunds reduce the method used by the original receipt. */
+export function summarizeCollectionsByMethod(
+  receipts: Array<{ amount: number; method: string }>,
+  refunds: Array<{ amount: number; method: string }>,
+): { grossByMethod: Record<string, number>; refundedByMethod: Record<string, number>; netByMethod: Record<string, number> } {
+  const grossByMethod: Record<string, number> = {};
+  const refundedByMethod: Record<string, number> = {};
+  for (const receipt of receipts) {
+    grossByMethod[receipt.method] = round2((grossByMethod[receipt.method] ?? 0) + receipt.amount);
+  }
+  for (const refund of refunds) {
+    refundedByMethod[refund.method] = round2((refundedByMethod[refund.method] ?? 0) + refund.amount);
+  }
+  const netByMethod: Record<string, number> = { ...grossByMethod };
+  for (const [method, amount] of Object.entries(refundedByMethod)) {
+    netByMethod[method] = round2((netByMethod[method] ?? 0) - amount);
+  }
+  return { grossByMethod, refundedByMethod, netByMethod };
+}
+
 /**
  * Only CONFIRMED payments can be voided: PENDING money never settled (cancel
  * by refusing it), REFUNDED already handed back, VOIDED already voided.
