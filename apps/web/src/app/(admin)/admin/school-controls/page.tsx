@@ -51,6 +51,31 @@ interface GradingDecisionSnapshot {
   pendingUnlock: number;
 }
 
+interface FinanceDecisionSnapshot {
+  day: {
+    date: string;
+    collected: number;
+    refunded: number;
+    netCollected: number;
+    count: number;
+    refundCount: number;
+  };
+  month: {
+    label: string;
+    collected: number;
+    refunded: number;
+    netCollected: number;
+  };
+  receivables: number;
+  pendingConfirmations: number;
+}
+
+const peso = (amount: number) => new Intl.NumberFormat('en-PH', {
+  style: 'currency',
+  currency: 'PHP',
+  maximumFractionDigits: 2,
+}).format(amount);
+
 export default function SchoolControlsPage() {
   const { user } = useSession();
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
@@ -73,6 +98,10 @@ export default function SchoolControlsPage() {
   const [gradingLoading, setGradingLoading] = useState(true);
   const [gradingError, setGradingError] = useState<string | null>(null);
   const [gradingReload, setGradingReload] = useState(0);
+  const [finance, setFinance] = useState<FinanceDecisionSnapshot | null>(null);
+  const [financeLoading, setFinanceLoading] = useState(true);
+  const [financeError, setFinanceError] = useState<string | null>(null);
+  const [financeReload, setFinanceReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -109,6 +138,23 @@ export default function SchoolControlsPage() {
     })();
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setFinanceLoading(true);
+      setFinanceError(null);
+      try {
+        const data = await api<FinanceDecisionSnapshot>('/finance/overview');
+        if (!cancelled) setFinance(data);
+      } catch (error) {
+        if (!cancelled) setFinanceError((error as Error).message);
+      } finally {
+        if (!cancelled) setFinanceLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [financeReload]);
 
   useEffect(() => {
     let cancelled = false;
@@ -259,6 +305,61 @@ export default function SchoolControlsPage() {
               )}
             </>
           )}
+        </div>
+      </Card>
+
+      <Card className="mb-5">
+        <CardHeader title="Finance oversight" sub="Read-only campus cash collection, refunds, outstanding receivables, and payment confirmation queue." />
+        <div className="px-5 pb-5">
+          {financeLoading ? (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Skeleton className="h-20 rounded-xl" />
+              <Skeleton className="h-20 rounded-xl" />
+              <Skeleton className="h-20 rounded-xl" />
+            </div>
+          ) : financeError ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <ErrorNote>{financeError}</ErrorNote>
+              <Button size="sm" variant="secondary" onClick={() => setFinanceReload((n) => n + 1)}>
+                <Icon name="refresh" className="h-4 w-4" /> Retry
+              </Button>
+            </div>
+          ) : finance ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-[11px] text-ink-3">Collected this month</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums text-ink">{peso(finance.month.collected)}</p>
+                  <p className="mt-1 text-[11px] text-ink-3">{finance.month.label} · gross receipts</p>
+                </div>
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-[11px] text-ink-3">Net collected this month</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums text-ink">{peso(finance.month.netCollected)}</p>
+                  <p className="mt-1 text-[11px] text-ink-3">{peso(finance.month.refunded)} refunded</p>
+                </div>
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-[11px] text-ink-3">Outstanding receivables</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums text-ink">{peso(finance.receivables)}</p>
+                  <p className="mt-1 text-[11px] text-ink-3">Remaining assessed fees</p>
+                </div>
+              </div>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-hairline p-3">
+                  <p className="text-[12px] font-semibold text-ink">Today's cash activity</p>
+                  <p className="mt-1 text-[13px] text-ink-2">{peso(finance.day.collected)} collected · {peso(finance.day.refunded)} refunded</p>
+                  <p className="mt-1 text-[11px] text-ink-3">{finance.day.count} receipts · {finance.day.refundCount} refunds · net {peso(finance.day.netCollected)}</p>
+                </div>
+                <div className="rounded-xl border border-hairline p-3">
+                  <p className="text-[12px] font-semibold text-ink">Pending confirmations</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{finance.pendingConfirmations.toLocaleString()}</p>
+                  <p className="mt-1 text-[11px] text-ink-3">Payments awaiting confirmation</p>
+                </div>
+              </div>
+              <p className="mt-3 text-[11px] text-ink-3">
+                Figures use the existing finance ledger and Manila calendar reporting. This panel cannot record payments, issue refunds, or change fee assessments.
+              </p>
+            </>
+          ) : null}
         </div>
       </Card>
 
@@ -444,7 +545,7 @@ export default function SchoolControlsPage() {
         </div>
       </Card>
       <p className="mt-5 text-[12px] text-ink-3">
-        Attendance rules are editable here. Enrollment and academic calendar data, plus grading approval queues, are currently read-only oversight. Finance and discipline controls will be added only when their settings are connected to real application behavior and permission checks.
+        Attendance rules are editable here. Enrollment, academic calendar, grading approval queues, and finance figures are read-only oversight. Finance figures use existing finance-role permissions. Discipline controls will be added only when their settings are connected to real application behavior and permission checks.
       </p>
     </>
   );
