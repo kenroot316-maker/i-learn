@@ -414,3 +414,6 @@ Exact-head execution remains pending.
 - Legacy attribution is read-only: it does not create synthetic PaymentAllocation rows or alter historical receipts. Only CONFIRMED legacy payments are considered; VOIDED, REFUNDED, and PENDING records remain excluded.
 - Regression tests cover ordered legacy attribution, modern confirmed coverage reservation, assessment-year boundaries, overpayment credit, and ensuring subsequent FIFO payments move to the next outstanding fee line.
 - Tests are committed but have not yet run on the current PR head.
+
+- Account-level legacy receipts with no assessment link are now reconciled FIFO across the student's oldest outstanding assessment items in both the statement and new-payment allocator. This matches the existing account-wide outstanding-balance guard, prevents an unlinked legacy credit from being netted during validation but ignored during allocation, and keeps any remainder visible as credit. Explicitly assessment-scoped payments do not consume unlinked account credit.
+- Added regression coverage for an unlinked legacy credit spanning assessment years in oldest-first order.
