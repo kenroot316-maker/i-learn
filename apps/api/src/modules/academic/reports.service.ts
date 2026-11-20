@@ -844,6 +844,7 @@ export class ReportsService {
       select: { sectionSubjectId: true },
     });
     const publishedLoadIds = new Set(reviewedLoads.map((review) => review.sectionSubjectId));
+    const publishedLoads = loads.filter((load) => publishedLoadIds.has(load.id));
     // A subject may appear twice on a section's schedule set (two loads) — the
     // report card grades the SUBJECT once, so columns are deduplicated by id.
     const subjectById = new Map<string, ReportSubject>();
