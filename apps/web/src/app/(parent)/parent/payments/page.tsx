@@ -30,6 +30,7 @@ function ChildStatementSection({ childId, childName }: { childId: string; childN
       ) : statement.data ? (
         <FeeStatement
           statement={statement.data}
+          studentId={childId}
           studentName={childName}
           onPaid={statement.reload}
         />
