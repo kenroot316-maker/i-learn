@@ -194,6 +194,19 @@ export class AttendanceService {
         );
       }
 
+      // Manual roster saves and ID scans must coordinate on the same daily
+      // attendance-record lock. The section/day lock above serializes manual
+      // batches with each other, but scans lock per learner and do not take
+      // that batch lock. Acquire the shared per-record lock in stable order so
+      // a manual save cannot race a scan into duplicate homeroom rows or lose
+      // one writer's status update.
+      const recordScope = scope.loadId ?? 'homeroom';
+      for (const enrollmentId of [...wanted.keys()].sort()) {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(
+          hashtext(${`student-attendance:${campusId}:${enrollmentId}:${recordScope}:${isoDay(date)}`})
+        )`;
+      }
+
       const existing = await this.findMarks(tx, [...studentByEnrollment.keys()], date, scope);
       const byEnrollment = new Map(existing.map((row) => [row.enrollmentId, row]));
       const tally = { PRESENT: 0, LATE: 0, ABSENT: 0, EXCUSED: 0 };
