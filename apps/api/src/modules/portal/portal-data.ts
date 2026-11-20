@@ -436,7 +436,7 @@ export async function buildAttendancePayload(tx: Tx, studentId: string): Promise
     summary.total += 1;
   }
   if (summary.total > 0) {
-    summary.rate = Math.round((summary.PRESENT / summary.total) * 1000) / 10;
+    summary.rate = Math.round(((summary.PRESENT + summary.LATE) / summary.total) * 1000) / 10;
   }
 
   return {
