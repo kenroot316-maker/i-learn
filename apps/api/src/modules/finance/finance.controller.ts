@@ -478,13 +478,13 @@ export class FinanceController {
     return withTenant(this.prisma, campusId, async (tx) => {
       const [dayRows, monthRows, dayRefunds, monthRefunds, assessments, pending] = await Promise.all([
         tx.payment.findMany({
-          where: { campusId, status: PaymentStatus.CONFIRMED, paidAt: { gte: dayStart, lt: dayEnd } },
+          where: { campusId, status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] }, paidAt: { gte: dayStart, lt: dayEnd } },
           select: { amount: true },
         }),
         tx.payment.findMany({
           where: {
             campusId,
-            status: PaymentStatus.CONFIRMED,
+            status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] },
             paidAt: { gte: monthStart, lt: monthEnd },
           },
           select: { amount: true, method: true },
