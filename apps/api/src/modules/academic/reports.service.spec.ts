@@ -298,6 +298,9 @@ describe('ReportsService — Report card (SF9)', () => {
     // (92 + 95) / 2 — the seeded GWA.
     expect(report.gwa).toBe(93.5);
     expect(report.attendance).toEqual({ present: 2, late: 1, absent: 1, excused: 1, marked: 5 });
+    expect(tx.attendanceRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ enrollmentId: 'enr-maria', loadId: null }),
+    }));
     expect(report.adviser).toBe('Liwayway Cruz');
   });
 
@@ -433,6 +436,9 @@ describe('ReportsService — Permanent record (SF10)', () => {
     });
     const service = await buildService(tx);
     const report = await service.sf10(CAMPUS, 'stu-maria');
+    expect(tx.attendanceRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { enrollmentId: 'enr-maria', loadId: null },
+    }));
     expect(report.years).toHaveLength(1);
     expect(report.years[0].terms).toEqual([]);
     expect(report.years[0].subjects).toEqual([]);
