@@ -1,4 +1,4 @@
-import { buildGradesPayload } from './portal-data';
+import { buildGradesPayload, currentEnrollment } from './portal-data';
 
 describe('buildGradesPayload MAPEH publication', () => {
   it('keeps parent and component grades private until every component load is reviewed', async () => {
@@ -363,4 +363,32 @@ describe('buildGradesPayload ordinary grade publication', () => {
     expect(payload.terms).toEqual([]);
   });
 
+});
+
+
+describe('currentEnrollment', () => {
+  it('queries only ENROLLED records before selecting the latest academic year', async () => {
+    const active = {
+      id: 'enr-active', status: 'ENROLLED',
+      section: { id: 'sec-active', name: 'Grade 8', gradeLevel: '8', levelType: 'JHS', program: null },
+      academicYear: { id: 'ay-current', code: '2026-2027', startsAt: new Date('2026-06-01T00:00:00.000Z'), endsAt: new Date('2027-03-31T00:00:00.000Z') },
+    };
+    const tx = {
+      enrollment: { findMany: jest.fn().mockResolvedValue([active]) },
+    } as any;
+
+    await expect(currentEnrollment(tx, 'student-1')).resolves.toEqual(active);
+    expect(tx.enrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { studentId: 'student-1', status: 'ENROLLED' },
+    }));
+  });
+
+  it('returns null when the learner has no active enrollment', async () => {
+    const tx = { enrollment: { findMany: jest.fn().mockResolvedValue([]) } } as any;
+
+    await expect(currentEnrollment(tx, 'student-1')).resolves.toBeNull();
+    expect(tx.enrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { studentId: 'student-1', status: 'ENROLLED' },
+    }));
+  });
 });
