@@ -70,6 +70,7 @@ import {
   pickBulkTargets,
   round2,
   summarizeCollectionsCash,
+  summarizeCollectionsByMethod,
 } from './finance.rules';
 import {
   allocateConfirmedPayment,
@@ -555,19 +556,10 @@ export class FinanceController {
       );
       const sum = (rows: Array<{ amount: number }>) =>
         round2(rows.reduce((s, r) => s + r.amount, 0));
-      const byMethod: Record<string, number> = {};
-      const refundedByMethod: Record<string, number> = {};
-      for (const row of monthRows) {
-        byMethod[row.method] = round2((byMethod[row.method] ?? 0) + row.amount);
-      }
-      for (const refund of monthRefunds) {
-        const method = refund.payment.method;
-        refundedByMethod[method] = round2((refundedByMethod[method] ?? 0) + refund.amount);
-      }
-      const netByMethod: Record<string, number> = { ...byMethod };
-      for (const [method, amount] of Object.entries(refundedByMethod)) {
-        netByMethod[method] = round2((netByMethod[method] ?? 0) - amount);
-      }
+      const methodTotals = summarizeCollectionsByMethod(
+        monthRows,
+        monthRefunds.map((refund) => ({ amount: refund.amount, method: refund.payment.method })),
+      );
       const dayGross = sum(dayRows);
       const dayRefunded = sum(dayRefunds);
       const monthGross = sum(monthRows);
@@ -586,9 +578,9 @@ export class FinanceController {
           collected: monthGross,
           refunded: monthRefunded,
           netCollected: round2(monthGross - monthRefunded),
-          byMethod,
-          refundedByMethod,
-          netByMethod,
+          byMethod: methodTotals.grossByMethod,
+          refundedByMethod: methodTotals.refundedByMethod,
+          netByMethod: methodTotals.netByMethod,
         },
         receivables,
         pendingConfirmations: pending,
