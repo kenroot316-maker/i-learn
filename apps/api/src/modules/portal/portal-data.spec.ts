@@ -271,4 +271,53 @@ describe('buildGradesPayload ordinary grade publication', () => {
     }));
   });
 
+
+  it('does not publish an approved grade when its term belongs to another academic year', async () => {
+    const tx = {
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enr-1' }]) },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([{
+          enrollmentId: 'enr-1',
+          sectionSubjectId: 'load-math',
+          subjectId: 'sub-math',
+          component: 'FINAL',
+          rawScore: 90,
+          baseScore: 100,
+          transmuted: 90,
+          remarks: 'Passed',
+          lockedAt: null,
+          subject: {
+            id: 'sub-math', code: 'MATH', name: 'Mathematics', units: null,
+            parentSubjectId: null, components: [], parentSubject: null,
+          },
+          termId: 'term-next-year',
+          term: {
+            id: 'term-next-year', code: 'Q1', type: 'QUARTER',
+            startsAt: new Date('2027-06-01T00:00:00.000Z'),
+            endsAt: new Date('2027-08-31T00:00:00.000Z'),
+            academicYear: { id: 'ay-2027', code: '2027-2028' },
+          },
+          enrollment: {
+            academicYearId: 'ay-2026',
+            section: { id: 'sec-1', levelType: 'JHS', academicYearId: 'ay-2026' },
+          },
+        }]),
+      },
+      classRecordReview: {
+        findMany: jest.fn().mockResolvedValue([
+          { sectionSubjectId: 'load-math', termId: 'term-next-year', status: 'REVIEWED' },
+        ]),
+      },
+      sectionSubject: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'load-math', sectionId: 'sec-1', termId: 'term-next-year' },
+        ]),
+      },
+    } as any;
+
+    const payload = await buildGradesPayload(tx, 'student-1');
+
+    expect(payload.terms).toEqual([]);
+  });
+
 });
