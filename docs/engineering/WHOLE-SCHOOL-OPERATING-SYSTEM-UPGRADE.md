@@ -1390,3 +1390,70 @@ Use deterministic synthetic identifiers where practical. If random suffixes are 
 #### 5. Immediate next implementation gate
 
 No confidential feature policy has yet been approved. Therefore the safe next work is still documentation/review only. Before writing executable fixtures, obtain decisions on appointment authority, grant capabilities and expiry, assignment rules, separation of duties, emergency access, evidence handling, audit retention, and guardian/student disclosure. Then implement the test harness and security tests alongside—not after—the corresponding service/API work, so no confidential endpoint ships without its negative tests.
+
+
+### Confidential Discipline and Student Welfare — school policy decision specification (2026-11-20)
+
+**Purpose:** collect explicit institutional decisions before implementation. This is a review worksheet, not a policy adoption, legal opinion, or authorization to expose confidential records. No default below is active until approved by the school's authorized governing officer.
+
+#### Decision register
+
+| ID | Decision requiring approval | Options to resolve | Minimum evidence of approval |
+|---|---|---|---|
+| POL-01 | Appointing authority for confidential duty grants | Campus principal; campus admin under delegated authority; central/network authority; dual approval | Named office/role, delegation source, scope and effective date |
+| POL-02 | Who may hold each duty | Separate eligibility lists for discipline intake/review/decision/appeal and welfare intake/triage/support/closure | Approved eligibility criteria and prohibited combinations |
+| POL-03 | Grant approval and duration | Single approver or dual control; fixed term; annual review; event-based expiry | Approver matrix, maximum duration, review cadence and renewal process |
+| POL-04 | Case assignment | Central queue; campus queue; named assignment; acceptance required; reassignment authority | Assignment rules, workload/coverage rules, and reassignment reasons |
+| POL-05 | Separation of duties | Separate intake, investigation/support, decision, appeal; narrowly defined exception process | Mandatory separation matrix and documented exception authority |
+| POL-06 | Conflict of interest | Self/relative/close relationship/complainant/witness/subject; declaration and recusal process | Conflict definitions, declaration timing, alternate assignment path |
+| POL-07 | Emergency access | No break-glass; limited emergency access; dual authorization; post-event review | Qualifying emergency, permitted fields/actions, expiry, approvers, review deadline |
+| POL-08 | Evidence handling | Allowed file types/sizes; upload roles; malware scanning; retention; legal hold; export | Approved evidence schedule, storage owner, access and destruction authority |
+| POL-09 | Audit governance | Who can view access logs; retention period; export approval; immutable storage | Named audit custodian, access matrix, retention and review cadence |
+| POL-10 | Student disclosure | Whether a student can view a case, statement, outcome, support plan, or appeal | Age/capacity rules, disclosure fields, exceptions and review process |
+| POL-11 | Guardian disclosure | Which verified guardians may receive which fields and when | Legal authority verification, consent/notice rules, dispute and expiry handling |
+| POL-12 | Notifications and escalation | Which events may notify whom; approved channels; urgent escalation | Recipient matrix, message templates, delivery controls, quiet/confidential exceptions |
+| POL-13 | Retention and closure | Retention by domain/record class; archive; deletion; legal hold; correction | Approved schedule, trigger dates, legal-hold process and accountable owner |
+| POL-14 | Appeals and corrections | Eligible appellant, time window, independent reviewer, correction vs appeal | Standing, deadlines, review authority and allowed remedies |
+| POL-15 | Reporting and analytics | Aggregate-only reporting; minimum cohort sizes; exclusions | Approved metrics, de-identification thresholds, export controls |
+
+#### Non-negotiable safeguards regardless of selected options
+
+1. Discipline and Student Welfare remain separate confidential domains. A permission in one domain never grants access to the other.
+2. Allegations are not findings. Discipline outcomes require an authorized decision and an auditable reason.
+3. Welfare notes and plans must not inherit discipline labels, sanctions, or conduct conclusions.
+4. Campus scope is derived from the authenticated account and database tenant context, never from a client-supplied campus identifier.
+5. Access is checked against current database grants and assignments at request time; role labels or stale JWT claims alone are insufficient.
+6. No self-approval, self-assignment, or conflicted review unless a formally approved exception explicitly allows it and records the reason.
+7. Emergency access, if approved, is time-limited, purpose-bound, field-limited, logged, and subject to prompt independent review.
+8. Guardian-child linkage alone is not proof of legal authority to receive confidential case information. Disputed, expired, or restricted relationships fail closed.
+9. No case narratives, evidence keys, student names, or guardian details in general audit metadata, analytics, notification previews, or ordinary application logs.
+10. No automatic effect on grades, attendance, enrollment, finance, discipline sanctions, or student status.
+11. Evidence is private by default; every upload and download is authorized independently, logged, and revocable.
+12. Corrections append a new event; ordinary users cannot erase case history or access logs.
+
+#### Required approval record
+
+For each POL-ID, record:
+- decision and selected option(s);
+- approving office and named approver;
+- authority/delegation reference;
+- campuses and domains covered;
+- effective date, review date, and expiry if applicable;
+- consultation/review evidence;
+- version identifier and superseded decision, if any.
+
+A verbal instruction or an undocumented chat response is not sufficient for a high-impact access or disclosure policy. The school should retain its signed or otherwise formally approved policy record in its designated governance repository. The engineering document may record a reference and summary, not serve as the legal source of truth.
+
+#### Implementation gates mapped to decisions
+
+- **Before schema/API:** POL-01 through POL-07, POL-13 and POL-14 must be resolved sufficiently to define identities, grants, assignments, lifecycle, and audit.
+- **Before evidence upload/download:** POL-08 and POL-09 must define file handling, retention, legal hold, access logging, and audit oversight.
+- **Before student/guardian portal or disclosure:** POL-10 and POL-11 must be approved; POL-12 must be approved before any case-related notification.
+- **Before analytics/export:** POL-09 and POL-15 must be approved.
+- **Before production migration or rollout:** all applicable decisions must have formal approval, test evidence on the exact release commit, security review, rollback plan, and separate explicit release authorization.
+
+#### Current disposition
+
+All POL-01 through POL-15 are **PENDING SCHOOL APPROVAL**. The previously selected combined scope (Discipline plus Student Welfare) authorizes planning these as two separate workflows only. It does not approve any reviewer role, grant, assignment, emergency access, evidence policy, notification, retention period, guardian disclosure, student disclosure, appeal deadline, or analytics access.
+
+Until the applicable decisions are approved, the expected implementation is no confidential case schema, endpoint, upload route, notification, portal disclosure, or case action. Continue with read-only repository inspection and policy documentation only.
