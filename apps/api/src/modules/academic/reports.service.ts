@@ -229,13 +229,19 @@ export class ReportsService {
    */
   async sf9Batch(campusId: string, sectionId: string, termId: string): Promise<Sf9Report[]> {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const term = await tx.term.findUnique({ where: { id: termId }, select: { id: true } });
+      const term = await tx.term.findUnique({
+        where: { id: termId },
+        select: { id: true, academicYearId: true },
+      });
       if (!term) throw new NotFoundException('Term not found');
       const section = await tx.section.findUnique({
         where: { id: sectionId },
-        select: { id: true },
+        select: { id: true, academicYearId: true },
       });
       if (!section) throw new NotFoundException('Section not found');
+      if (section.academicYearId !== term.academicYearId) {
+        throw new NotFoundException('Section not found for this academic year');
+      }
 
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId, status: EnrollmentStatus.ENROLLED },
