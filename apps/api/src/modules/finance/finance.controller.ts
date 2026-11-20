@@ -75,7 +75,7 @@ import {
   allocateConfirmedPayment,
   assertStatementAccess,
   buildStudentStatement,
-  computeCampusReceivables,
+  computeCampusReceivablesFromItems,
   applyLegacyPaymentsToStatementItems,
   effectiveCoverageByItem,
   outstandingByAssessment,
@@ -489,7 +489,7 @@ export class FinanceController {
         }),
         tx.assessment.findMany({
           where: { campusId },
-          select: { id: true, total: true, studentId: true },
+          select: { id: true, studentId: true, items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } } },
         }),
         tx.payment.count({ where: { campusId, status: PaymentStatus.PENDING } }),
       ]);
@@ -505,7 +505,7 @@ export class FinanceController {
               select: {
                 amount: true,
                 assessmentItem: {
-                  select: { assessmentId: true, assessment: { select: { studentId: true } } },
+                  select: { id: true, assessmentId: true, assessment: { select: { studentId: true } } },
                 },
                 payment: { select: { studentId: true, status: true } },
               },
@@ -520,36 +520,28 @@ export class FinanceController {
                 ],
                 allocations: { none: {} },
               },
-              select: { assessmentId: true, studentId: true, amount: true },
+              select: { id: true, assessmentId: true, studentId: true, amount: true, paidAt: true },
             }),
           ])
         : [[], []];
 
-      const studentByAssessment = new Map<string, string>(
-        assessments.map((assessment): [string, string] => [assessment.id, assessment.studentId]),
-      );
-      const receivables = computeCampusReceivables(
+      const receivables = computeCampusReceivablesFromItems(
         assessments,
-        allocationRows.map((allocation) => ({
-          assessmentId: allocation.assessmentItem.assessmentId,
-          assessmentStudentId: allocation.assessmentItem.assessment.studentId,
-          paymentStudentId: allocation.payment.studentId,
-          amount: allocation.amount,
-          paymentStatus: allocation.payment.status,
+        allocationRows
+          .filter((allocation) =>
+            allocation.assessmentItem.assessment.studentId === allocation.payment.studentId,
+          )
+          .map((allocation) => ({
+            assessmentItemId: allocation.assessmentItem.id,
+            amount: allocation.amount,
+            paymentStatus: allocation.payment.status,
+          })),
+        legacyPayments.map((payment) => ({
+          id: payment.id,
+          assessmentId: payment.assessmentId,
+          amount: payment.amount,
+          paidAt: payment.paidAt,
         })),
-        legacyPayments.flatMap((payment) =>
-          payment.assessmentId
-            ? [{
-                assessmentId: payment.assessmentId,
-                assessmentStudentId: studentByAssessment.get(payment.assessmentId) ?? '',
-                paymentStudentId: payment.studentId,
-                amount: payment.amount,
-              }]
-            : [],
-        ),
-        legacyPayments
-          .filter((payment) => payment.assessmentId === null)
-          .map((payment) => ({ studentId: payment.studentId, amount: payment.amount })),
       );
       const sum = (rows: Array<{ amount: number }>) =>
         round2(rows.reduce((s, r) => s + r.amount, 0));
