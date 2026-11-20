@@ -298,14 +298,40 @@ export async function buildStudentStatement(
       : [],
   );
 
+  // The visible payment list is intentionally capped at 200 rows, but it
+  // must never cap ledger arithmetic. Build fee coverage from ALL confirmed
+  // allocations attached to this student's assessment items, and aggregate
+  // confirmed receipts across the complete payment history.
+  const studentAssessmentItemIds = new Set(
+    assessments.flatMap((assessment) => assessment.items.map((item) => item.id)),
+  );
+  const assessmentItemIds = [...studentAssessmentItemIds];
+  const [coverageRows, confirmedPaymentTotals] = await Promise.all([
+    assessmentItemIds.length
+      ? tx.paymentAllocation.findMany({
+          where: {
+            assessmentItemId: { in: assessmentItemIds },
+            payment: { status: PaymentStatus.CONFIRMED },
+          },
+          select: {
+            assessmentItemId: true,
+            amount: true,
+            payment: { select: { status: true } },
+          },
+        })
+      : Promise.resolve([]),
+    tx.payment.aggregate({
+      where: { studentId, status: PaymentStatus.CONFIRMED },
+      _sum: { amount: true },
+    }),
+  ]);
+
   const covered = effectiveCoverageByItem(
-    payments.flatMap((p) =>
-      p.allocations.map((a) => ({
-        assessmentItemId: a.assessmentItemId,
-        amount: a.amount,
-        paymentStatus: p.status,
-      })),
-    ),
+    coverageRows.map((allocation) => ({
+      assessmentItemId: allocation.assessmentItemId,
+      amount: allocation.amount,
+      paymentStatus: allocation.payment.status,
+    })),
   );
 
   const items: StatementItem[] = assessments.flatMap((a) =>
@@ -326,7 +352,12 @@ export async function buildStudentStatement(
   );
 
   const statementPayments: StatementPayment[] = payments.map((p) => {
-    const applied = round2(p.allocations.reduce((s, a) => s + a.amount, 0));
+    // A malformed/legacy allocation must not leak another student's fee item
+    // into this statement or reduce this student's credit/outstanding totals.
+    const studentAllocations = p.allocations.filter((allocation) =>
+      studentAssessmentItemIds.has(allocation.assessmentItemId),
+    );
+    const applied = round2(studentAllocations.reduce((s, a) => s + a.amount, 0));
     return {
       id: p.id,
       orNumber: p.orNumber,
@@ -336,7 +367,7 @@ export async function buildStudentStatement(
       reference: p.reference,
       note: p.note,
       paidAt: p.paidAt.toISOString(),
-      allocations: p.allocations.map((a) => ({
+      allocations: studentAllocations.map((a) => ({
         assessmentItemId: a.assessmentItemId,
         itemName: a.assessmentItem.name,
         amount: a.amount,
@@ -347,11 +378,9 @@ export async function buildStudentStatement(
 
   const totalAssessed = round2(items.reduce((s, i) => s + i.amount, 0));
   const totalAllocated = round2(items.reduce((s, i) => s + i.allocatedConfirmed, 0));
-  const totalPaidConfirmed = round2(
-    statementPayments
-      .filter((p) => p.status === PaymentStatus.CONFIRMED)
-      .reduce((s, p) => s + p.amount, 0),
-  );
+  // This aggregate covers the entire ledger, not only the latest 200
+  // payment rows returned for display.
+  const totalPaidConfirmed = round2(confirmedPaymentTotals._sum.amount ?? 0);
   const totalOutstanding = round2(items.reduce((s, i) => s + i.outstanding, 0));
 
   return {
