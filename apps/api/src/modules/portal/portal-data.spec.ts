@@ -176,6 +176,49 @@ describe('buildGradesPayload MAPEH publication', () => {
     expect(payload.terms[0].subjects).toHaveLength(3);
     expect(payload.terms[0].gwa).toBe(90);
   });
+
+  it('does not let a reviewed MAPEH family publish a component grade attached to a sibling load', async () => {
+    const components = [{ id: 'sub-music' }, { id: 'sub-arts' }];
+    const grade = {
+      enrollmentId: 'enr-1', sectionSubjectId: 'load-arts', subjectId: 'sub-music',
+      component: 'FINAL', rawScore: 90, baseScore: 100, transmuted: 90, remarks: 'Passed',
+      subject: {
+        id: 'sub-music', code: 'MUSIC', name: 'Music', units: null,
+        parentSubjectId: 'sub-mapeh', components: [],
+        parentSubject: { id: 'sub-mapeh', components },
+      },
+      termId: 'term-q1',
+      term: {
+        id: 'term-q1', code: 'Q1', type: 'QUARTER',
+        startsAt: new Date('2026-06-01T00:00:00.000Z'),
+        endsAt: new Date('2026-08-31T00:00:00.000Z'),
+        academicYear: { code: '2026-2027' },
+      },
+      enrollment: { section: { id: 'sec-1', levelType: 'JHS' } },
+    };
+    const tx = {
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enr-1' }]) },
+      grade: { findMany: jest.fn().mockResolvedValue([grade]) },
+      classRecordReview: {
+        findMany: jest.fn(async (args: any) =>
+          args.where.status === 'REVIEWED'
+            ? [{ sectionSubjectId: 'load-music' }, { sectionSubjectId: 'load-arts' }]
+            : [],
+        ),
+      },
+      sectionSubject: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'load-music', subjectId: 'sub-music' },
+          { id: 'load-arts', subjectId: 'sub-arts' },
+        ]),
+      },
+    } as any;
+
+    const payload = await buildGradesPayload(tx, 'student-1');
+
+    expect(payload.terms).toEqual([]);
+  });
+
 });
 
 
