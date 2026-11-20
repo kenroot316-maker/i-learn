@@ -358,6 +358,22 @@ async function main() {
     submitted.trackingCode.length >= 32 &&
     submitted.status === 'SUBMITTED');
 
+  // Exhaust the seeded window's remaining capacity after the concurrent
+  // same-draft test. The public landing must stop advertising a full window
+  // as OPEN even though its date range and lifecycle status remain OPEN.
+  const capacityAfterSubmit = mainWindow.submissions + 1;
+  expectStatus('registrar can set the CI window cap to its submitted count',
+    await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(mainWindow.id)}`, {
+      method: 'PATCH',
+      body: { submissionCap: capacityAfterSubmit },
+    }), [200]);
+  const fullWindowLanding = expectStatus('public campus landing remains available when intake is full',
+    await call(null, `${publicBase}/campuses/${encodeURIComponent(campusCode)}`), [200]);
+  check('public landing marks a capacity-exhausted OPEN window as CLOSED',
+    fullWindowLanding.window?.id === mainWindow.id &&
+    fullWindowLanding.window?.state === 'CLOSED',
+    JSON.stringify(fullWindowLanding.window));
+
   const trackingCode = submitted.trackingCode;
   const noTracking = await call(null, `${publicBase}/applications/${encodeURIComponent(reference)}/status`);
   check('submitted status cannot be read without the tracking-code header',
