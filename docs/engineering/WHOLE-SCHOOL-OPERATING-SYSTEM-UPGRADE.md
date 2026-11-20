@@ -458,3 +458,9 @@ Exact-head execution remains pending.
 - Collections report defaults its selected day using Asia/Manila rather than the browser/device timezone, matching the cashier's business-day definition.
 - Collections and aging CSV text cells now neutralize spreadsheet formula prefixes in addition to CSV quote/newline escaping. The payment-history export already applies the same protection.
 - Exact-head automated test/build verification remains outstanding; no production deployment or database changes were made.
+
+### Finance FIFO reconciliation tie-break (2026-11-20)
+- Student statement assessment reads now order by creation time and assessment ID, matching the aging report's order. Fee items remain ordered by ID in both builders. This makes account-level legacy-credit FIFO attribution deterministic when multiple assessments share a creation timestamp.
+- Added a pure allocation regression covering an unlinked legacy credit against tied assessments in the canonical timestamp/ID order.
+- The finance audit confirms statement totals use the complete confirmed-payment aggregate (not the displayed page), while aging and campus receivables rebuild confirmed allocation coverage and legacy receipt attribution. Collections remains a cash-received report of confirmed receipts for the selected Manila day, rather than an outstanding-balance report.
+- Automated tests/builds have not been run on the latest head; no production deployment or database changes were made.
