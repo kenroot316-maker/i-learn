@@ -83,10 +83,29 @@ export interface CollectionsReport {
     method: string;
     reference: string | null;
     amount: number;
+    status: string;
     receivedByName: string | null;
     note: string | null;
   }>;
-  totals: { amount: number; count: number; byMethod: Record<string, number> };
+  refundRows: Array<{
+    id: string;
+    paymentId: string;
+    orNumber: string;
+    refundedAt: string;
+    studentName: string;
+    method: string;
+    amount: number;
+    actorName: string;
+    reason: string;
+  }>;
+  totals: {
+    amount: number;
+    count: number;
+    byMethod: Record<string, number>;
+    refundedAmount: number;
+    refundCount: number;
+    netAmount: number;
+  };
 }
 
 /** Raw Payment row returned by POST /finance/payments (record). */
