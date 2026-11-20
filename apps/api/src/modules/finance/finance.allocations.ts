@@ -448,6 +448,7 @@ export interface StudentStatement {
   student: { id: string; lrn: string | null; firstName: string; lastName: string };
   items: StatementItem[];
   payments: StatementPayment[];
+  paymentPage?: { limit: number; hasMore: boolean; nextCursor: { paidAt: string; id: string } | null };
   totals: {
     totalAssessed: number;
     totalPaidConfirmed: number;
@@ -470,6 +471,7 @@ export interface StudentStatement {
 export async function buildStudentStatement(
   tx: Prisma.TransactionClient,
   studentId: string,
+  paymentPage?: { limit: number; cursorPaidAt?: string; cursorId?: string },
 ): Promise<StudentStatement> {
   const student = await tx.student.findFirst({
     where: { id: studentId },
@@ -488,10 +490,22 @@ export async function buildStudentStatement(
       },
     }),
     tx.payment.findMany({
-      where: { studentId },
+      where: {
+        studentId,
+        ...(paymentPage?.cursorPaidAt && paymentPage.cursorId
+          ? {
+              AND: [{
+                OR: [
+                  { paidAt: { lt: new Date(paymentPage.cursorPaidAt) } },
+                  { paidAt: new Date(paymentPage.cursorPaidAt), id: { lt: paymentPage.cursorId } },
+                ],
+              }],
+            }
+          : {}),
+      },
       // Payment carries no createdAt — paidAt is the ledger's clock.
       orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
-      take: 200,
+      take: paymentPage ? paymentPage.limit + 1 : 200,
       select: {
         id: true,
         orNumber: true,
@@ -513,6 +527,11 @@ export async function buildStudentStatement(
       },
     }),
   ]);
+
+  const hasMorePayments = paymentPage ? payments.length > paymentPage.limit : false;
+  const visiblePayments = paymentPage && hasMorePayments
+    ? payments.slice(0, paymentPage.limit)
+    : payments;
 
   // Assessment carries only academicYearId (no relation) — join codes in code,
   // the same way the finance list/aging/portal builders do.
@@ -611,7 +630,7 @@ export async function buildStudentStatement(
     }),
   );
 
-  const statementPayments: StatementPayment[] = payments.map((p) => {
+  const statementPayments: StatementPayment[] = visiblePayments.map((p) => {
     // A malformed/legacy allocation must not leak another student's fee item
     // into this statement or reduce this student's credit/outstanding totals.
     const studentAllocations = allocationsForStudentAssessmentItems(
@@ -656,6 +675,20 @@ export async function buildStudentStatement(
     },
     items,
     payments: statementPayments,
+    ...(paymentPage
+      ? {
+          paymentPage: {
+            limit: paymentPage.limit,
+            hasMore: hasMorePayments,
+            nextCursor: hasMorePayments && visiblePayments.length
+              ? {
+                  paidAt: visiblePayments[visiblePayments.length - 1].paidAt.toISOString(),
+                  id: visiblePayments[visiblePayments.length - 1].id,
+                }
+              : null,
+          },
+        }
+      : {}),
     totals: {
       totalAssessed,
       totalPaidConfirmed,
