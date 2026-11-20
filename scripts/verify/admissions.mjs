@@ -364,23 +364,77 @@ async function main() {
     submitted.trackingCode.length >= 32 &&
     submitted.status === 'SUBMITTED');
 
-  // Keep one second application in DRAFT before exhausting the window.
-  // It must remain editable even when another applicant fills the final slot.
-  const inProgressCapacityDraft = expectStatus('a second family can start a draft before the intake cap is reached',
+  // Prepare two separate applicants before the final slot is available.
+  // This exercises the shared-window lock, not merely the per-application lock.
+  const capacityApplicants = [];
+  for (const suffix of ['capacity-a', 'capacity-b']) {
+    const created = expectStatus(`family ${suffix} can start a draft before the intake cap is reached`,
+      await call(null, `${publicBase}/applications`, {
+        method: 'POST',
+        body: { campusCode },
+      }), [201]);
+    const applicantValues = {
+      ...values,
+      firstName: `CI ${suffix}`,
+      lastName: `Applicant-${applicantSuffix}-${suffix}`,
+      guardianEmail: `ci-${suffix}-${applicantSuffix}@example.test`,
+    };
+    expectStatus(`family ${suffix} can save its applicant details`,
+      await call(null, `${publicBase}/applications/${encodeURIComponent(created.reference)}`, {
+        method: 'PATCH', draftToken: created.draftToken, body: { values: applicantValues },
+      }), [200]);
+    const view = expectStatus(`family ${suffix} can load its document checklist`,
+      await call(null, `${publicBase}/applications/${encodeURIComponent(created.reference)}`, {
+        draftToken: created.draftToken,
+      }), [200]);
+    for (const item of (view.documents ?? []).filter((doc) => doc.required && doc.mode === 'UPLOAD')) {
+      expectStatus(`family ${suffix} can defer required document ${item.code}`,
+        await call(null,
+          `${publicBase}/applications/${encodeURIComponent(created.reference)}/documents/${encodeURIComponent(item.code)}/defer`,
+          { method: 'POST', draftToken: created.draftToken }), [200]);
+    }
+    const declarationItem = (view.documents ?? []).find((doc) => doc.mode === 'DECLARE');
+    if (declarationItem) {
+      expectStatus(`family ${suffix} can complete declaration ${declarationItem.code}`,
+        await call(null,
+          `${publicBase}/applications/${encodeURIComponent(created.reference)}/documents/${encodeURIComponent(declarationItem.code)}/declare`,
+          { method: 'POST', draftToken: created.draftToken }), [200]);
+    }
+    capacityApplicants.push(created);
+  }
+
+  // Keep a third, untouched draft to prove existing drafts remain usable at
+  // capacity regardless of which competing applicant wins.
+  const inProgressCapacityDraft = expectStatus('a separate family can start a draft before the intake cap is reached',
     await call(null, `${publicBase}/applications`, {
       method: 'POST',
       body: { campusCode },
     }), [201]);
 
-  // Exhaust the seeded window's remaining capacity after the concurrent
-  // same-draft test. The public landing must stop advertising a full window
-  // as OPEN even though its date range and lifecycle status remain OPEN.
-  const capacityAfterSubmit = mainWindow.submissions + 1;
+  // The same-draft race above consumed one slot. Leave exactly one slot for
+  // these two independent applications to compete for.
+  const capacityAfterSubmit = mainWindow.submissions + 2;
   expectStatus('registrar can set the CI window cap to its submitted count',
     await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(mainWindow.id)}`, {
       method: 'PATCH',
       body: { submissionCap: capacityAfterSubmit },
     }), [200]);
+
+  const crossApplicantSubmitRace = await Promise.all(capacityApplicants.map((applicant) =>
+    call(null, `${publicBase}/applications/${encodeURIComponent(applicant.reference)}/submit`, {
+      method: 'POST',
+      draftToken: applicant.draftToken,
+      body: { consentName: 'CI Guardian' },
+    }),
+  ));
+  const crossApplicantWinners = crossApplicantSubmitRace.filter((response) => response.status === 201);
+  const crossApplicantLosers = crossApplicantSubmitRace.filter((response) => response.status === 409);
+  check('two different applicants competing for the final slot produce exactly one submission',
+    crossApplicantWinners.length === 1 && crossApplicantLosers.length === 1,
+    crossApplicantSubmitRace.map((response) => `${response.status}: ${message(response)}`).join(' | '));
+  if (crossApplicantWinners.length !== 1) {
+    throw new Error('Cross-applicant admission-capacity race did not produce exactly one winner.');
+  }
   const fullWindowLanding = expectStatus('public campus landing remains available when intake is full',
     await call(null, `${publicBase}/campuses/${encodeURIComponent(campusCode)}`), [200]);
   check('public landing marks a capacity-exhausted OPEN window as CLOSED',
