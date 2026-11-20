@@ -187,6 +187,29 @@ export class ProfilesService {
       const user = student?.user ?? guardian?.user ?? null;
       const isSelf = !!user && user.id === caller.sub;
 
+      if (!isSelf && caller.role === Role.FACULTY) {
+        // Faculty may inspect only learners assigned through an active
+        // enrollment in a section they advise or a subject load they teach.
+        // They do not receive access to guardian profiles through this route.
+        const assignedEnrollment = student
+          ? await tx.enrollment.findFirst({
+              where: {
+                studentId: student.id,
+                campusId,
+                status: 'ENROLLED',
+                section: {
+                  OR: [
+                    { adviserId: caller.sub },
+                    { loads: { some: { facultyId: caller.sub } } },
+                  ],
+                },
+              },
+              select: { id: true },
+            })
+          : null;
+        if (!assignedEnrollment) throw new NotFoundException('Profile not found');
+      }
+
       if (!isSelf && !STAFF_READERS.includes(caller.role as Role)) {
         // A parent may read their own child's profile, and nobody else's.
         const isParent =
