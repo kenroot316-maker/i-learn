@@ -293,12 +293,13 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
           .filter((grade) => grade.termId === term.id && grade.subject.parentSubjectId)
           .map((grade) => [grade.subjectId, grade.subject.parentSubjectId as string]),
       );
-      // When the parent MAPEH aggregate is present, count that learning area
-      // once in the portal GWA just as the SF9 report card does.
+      // MAPEH is one learning area in the SF9 and portal GWA. Component
+      // rows remain visible for detail, but must never become separate GWA
+      // entries — even if a legacy/incomplete reviewed record lacks the parent
+      // aggregate. In that case MAPEH contributes no GWA value, matching SF9.
       const finals = subjects.filter((subject) => {
-        if (subject.final == null) return false;
-        const parentId = parentByComponent.get(subject.subjectId);
-        return !parentId || !term.subjects.has(parentId);
+        if (subject.final == null || parentByComponent.has(subject.subjectId)) return false;
+        return true;
       });
       let gwa: number | null = null;
       if (finals.length) {
