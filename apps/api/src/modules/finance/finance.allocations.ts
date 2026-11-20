@@ -24,6 +24,31 @@ import { round2 } from './finance.rules';
  * cover — the same CONFIRMED-only rule as settledTotal()/outstandingBalance().
  */
 
+export interface AssessmentCoverageRow {
+  assessmentId: string;
+  assessmentStudentId: string;
+  paymentStudentId: string;
+  amount: number;
+  paymentStatus: PaymentStatus;
+}
+
+/**
+ * Confirmed FIFO coverage by assessment. A payment may cover several
+ * assessments, but a malformed cross-student allocation must never settle
+ * another learner's receivable.
+ */
+export function effectivePaidByAssessment(rows: AssessmentCoverageRow[]): Map<string, number> {
+  const paid = new Map<string, number>();
+  for (const row of rows) {
+    if (
+      row.paymentStatus !== PaymentStatus.CONFIRMED ||
+      row.assessmentStudentId !== row.paymentStudentId
+    ) continue;
+    paid.set(row.assessmentId, round2((paid.get(row.assessmentId) ?? 0) + row.amount));
+  }
+  return paid;
+}
+
 /** Slack for float noise — money comparisons never trust raw floats. */
 export const ALLOCATION_EPSILON = 0.005;
 
