@@ -228,6 +228,20 @@ describe('summarizeCollectionsCash — dated gross receipts and refunds', () => 
     });
   });
 
+  it('keeps a later refund on its own business day instead of rewriting the receipt day', () => {
+    const receiptDay = summarizeCollectionsCash(
+      [{ amount: 5000, method: 'CASH' }],
+      [],
+    );
+    const refundDay = summarizeCollectionsCash(
+      [],
+      [{ amount: 5000 }],
+    );
+
+    expect(receiptDay).toMatchObject({ grossAmount: 5000, refundedAmount: 0, netAmount: 5000, receiptCount: 1 });
+    expect(refundDay).toMatchObject({ grossAmount: 0, refundedAmount: 5000, netAmount: -5000, receiptCount: 0, refundCount: 1 });
+  });
+
   it('rounds each total to centavos and supports refund-only business days', () => {
     expect(summarizeCollectionsCash([], [{ amount: 10.105 }])).toEqual({
       grossAmount: 0,
