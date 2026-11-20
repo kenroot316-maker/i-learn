@@ -122,6 +122,11 @@ export function dedupKeyFor(
   sessionId: string | null,
   personId: string,
   kind: ScanKind,
+  dateKey?: string,
 ): string {
-  return `${sessionId ?? 'gate'}:${personId}:${kind}`;
+  // A class scan is unique within its session. A gate scan has no session,
+  // so its event identity must include the Manila calendar day; otherwise one
+  // accepted scan would block that staff member's future attendance forever.
+  const scope = sessionId ?? `gate:${dateKey ?? 'undated'}`;
+  return `${scope}:${personId}:${kind}`;
 }
