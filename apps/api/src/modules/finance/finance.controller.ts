@@ -1399,6 +1399,9 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   collectionsReport(@Query() query: CollectionsReportQueryDto) {
     const campusId = requireTenantCampusId();
+    if (query.orFrom && query.orTo && query.orFrom > query.orTo) {
+      throw new BadRequestException('orFrom must be on or before orTo.');
+    }
     // Manila calendar day for the report heading and all cash events.
     const ref = query.day ? dayOf(query.day) : manilaDayOf(new Date());
     const { start: dayStart, end: dayEnd } = manilaDayWindow(ref);
