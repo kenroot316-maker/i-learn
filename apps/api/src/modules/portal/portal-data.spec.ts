@@ -78,6 +78,53 @@ describe('buildGradesPayload MAPEH publication', () => {
     }));
   });
 
+  it('does not count MAPEH components separately when a reviewed legacy family lacks its parent aggregate', async () => {
+    const components = [{ id: 'sub-music' }, { id: 'sub-arts' }];
+    const makeGrade = (id: string, name: string, loadId: string, final: number) => ({
+      enrollmentId: 'enr-1', sectionSubjectId: loadId, subjectId: id, component: 'FINAL',
+      rawScore: final, baseScore: 100, transmuted: final, remarks: 'Passed', lockedAt: null,
+      subject: {
+        id, code: id.toUpperCase(), name, units: null, parentSubjectId: 'sub-mapeh',
+        components: [], parentSubject: { id: 'sub-mapeh', components },
+      },
+      termId: 'term-q1',
+      term: {
+        id: 'term-q1', code: 'Q1', type: 'QUARTER',
+        startsAt: new Date('2026-06-01T00:00:00.000Z'),
+        endsAt: new Date('2026-08-31T00:00:00.000Z'),
+        academicYear: { code: '2026-2027' },
+      },
+      enrollment: { section: { id: 'sec-1', levelType: 'JHS' } },
+    });
+    const tx = {
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enr-1' }]) },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([
+          makeGrade('sub-music', 'Music', 'load-music', 80),
+          makeGrade('sub-arts', 'Arts', 'load-arts', 100),
+        ]),
+      },
+      classRecordReview: {
+        findMany: jest.fn(async (args: any) =>
+          args.where.status === 'REVIEWED'
+            ? [{ sectionSubjectId: 'load-music' }, { sectionSubjectId: 'load-arts' }]
+            : [],
+        ),
+      },
+      sectionSubject: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'load-music', subjectId: 'sub-music' },
+          { id: 'load-arts', subjectId: 'sub-arts' },
+        ]),
+      },
+    } as any;
+
+    const payload = await buildGradesPayload(tx, 'student-1');
+
+    expect(payload.terms[0].subjects).toHaveLength(2);
+    expect(payload.terms[0].gwa).toBeNull();
+  });
+
   it('counts the reviewed MAPEH parent aggregate once in the portal GWA', async () => {
     const components = [{ id: 'sub-music' }, { id: 'sub-arts' }];
     const parent = {
