@@ -498,7 +498,7 @@ function LiveBoard({
 }) {
   const { session, rows, scans, summary } = board;
   const open = session.status === 'OPEN';
-  const waiting = rows.filter((row) => !row.scanned);
+  const waiting = rows.filter((row) => !row.marked);
 
   return (
     <>
