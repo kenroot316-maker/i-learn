@@ -380,6 +380,14 @@ async function main() {
     fullWindowLanding.window?.state === 'CLOSED',
     JSON.stringify(fullWindowLanding.window));
 
+  const fullWindowDraft = await call(null, `${publicBase}/applications`, {
+    method: 'POST',
+    body: { campusCode },
+  });
+  check('full admission window refuses creation of new public drafts',
+    fullWindowDraft.status === 404,
+    `received ${fullWindowDraft.status}: ${message(fullWindowDraft)}`);
+
   const trackingCode = submitted.trackingCode;
   const noTracking = await call(null, `${publicBase}/applications/${encodeURIComponent(reference)}/status`);
   check('submitted status cannot be read without the tracking-code header',
