@@ -209,19 +209,27 @@ async function main() {
     const query = `?scope=SECTION&sectionId=${encodeURIComponent(targetSection.id)}&academicYearId=${encodeURIComponent(activeYearId)}`;
     const preview = requireStatus('bulk assessment preview returns target/skip counts',
       await call(accounting, `/finance/assessments/bulk-preview${query}`), [200]);
-    const firstBulk = requireStatus('bulk assessment posts atomically',
-      await call(accounting, '/finance/assessments/bulk', {
-        method: 'POST',
-        body: {
-          scope: 'SECTION',
-          sectionId: targetSection.id,
-          academicYearId: activeYearId,
-          feeItemIds: [feeItem.id],
-        },
-      }), [201]);
-    check('bulk run matches its dry-run preview',
-      firstBulk.created === preview.targets && firstBulk.skipped === preview.skipped,
-      JSON.stringify({ preview, firstBulk }));
+    const bulkPayload = {
+      scope: 'SECTION',
+      sectionId: targetSection.id,
+      academicYearId: activeYearId,
+      feeItemIds: [feeItem.id],
+    };
+    const concurrentBulk = await Promise.all([
+      call(accounting, '/finance/assessments/bulk', { method: 'POST', body: bulkPayload }),
+      call(accounting, '/finance/assessments/bulk', { method: 'POST', body: bulkPayload }),
+    ]);
+    check('overlapping bulk assessment runs both finish without unique-key errors',
+      concurrentBulk.every((response) => response.status === 201),
+      concurrentBulk.map((response) => `${response.status}: ${message(response)}`).join(' | '));
+    if (!concurrentBulk.every((response) => response.status === 201)) {
+      throw new Error('Concurrent bulk assessment requests did not both complete.');
+    }
+    const [firstBulk, secondBulk] = concurrentBulk.map((response) => response.body);
+    check('overlapping bulk runs create each assessment exactly once',
+      firstBulk.created + secondBulk.created === preview.targets &&
+      firstBulk.skipped + secondBulk.skipped === preview.skipped + preview.targets,
+      JSON.stringify({ preview, firstBulk, secondBulk }));
     const retryBulk = requireStatus('bulk assessment can be retried safely',
       await call(accounting, '/finance/assessments/bulk', {
         method: 'POST',
