@@ -602,9 +602,10 @@ export class AttendanceScansService {
       });
     }
 
-    // A scan outranks a manual mark: it is evidence of presence at an instant,
-    // where a tick on a sheet is a person's recollection — so an IN overwrites
-    // the status a teacher set, including an ABSENT one.
+    // A scan replaces an earlier manual mark because it is time-stamped
+    // evidence of presence. If a teacher later corrects that result manually,
+    // the manual save becomes the current source while the scan timestamps and
+    // session link remain available as supporting history.
     const data: Prisma.AttendanceRecordUpdateInput = {
       source: AttendanceMode.SCAN,
       session: { connect: { id: input.session.id } },
