@@ -385,6 +385,52 @@ async function main() {
   });
   checkEq('campus oversight cannot grade a faculty task', oversightGrade.status, 403);
 
+  // Every other authoring/lifecycle path must enforce the same load ownership
+  // rule. These requests deliberately use the valid task id but otherwise
+  // harmless/fake child ids: the service must reject the caller before it
+  // attempts to mutate or resolve child records.
+  const oversightWrites = [
+    ['publish', `/tasks/${other}/publish`, { method: 'POST' }],
+    ['archive', `/tasks/${other}/archive`, { method: 'POST' }],
+    ['unarchive', `/tasks/${other}/unarchive`, { method: 'POST' }],
+    ['duplicate', `/tasks/${other}/duplicate`, { method: 'POST' }],
+    ['delete', `/tasks/${other}`, { method: 'DELETE' }],
+    ['set a student override', `/tasks/${other}/students/00000000-0000-4000-8000-000000000000/override`, {
+      method: 'POST', body: { excused: true, note: 'authorization regression test' },
+    }],
+    ['remove a student override', `/tasks/${other}/students/00000000-0000-4000-8000-000000000000/override`, {
+      method: 'DELETE',
+    }],
+    ['run a bulk action', `/tasks/${other}/bulk`, {
+      method: 'POST', body: { action: 'remind' },
+    }],
+    ['push scores to the gradebook', `/tasks/${other}/push-to-gradebook`, {
+      method: 'POST', body: {},
+    }],
+    ['add a question', `/tasks/${other}/questions`, {
+      method: 'POST', body: { type: 'TRUE_FALSE', prompt: 'Unauthorized question', points: 1 },
+    }],
+    ['edit a question', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000`, {
+      method: 'PATCH', body: { prompt: 'Unauthorized edit' },
+    }],
+    ['remove a question', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000`, {
+      method: 'DELETE',
+    }],
+    ['add an option', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000/options`, {
+      method: 'POST', body: { label: 'Unauthorized option' },
+    }],
+    ['edit an option', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000/options/00000000-0000-4000-8000-000000000000`, {
+      method: 'PATCH', body: { label: 'Unauthorized edit' },
+    }],
+    ['remove an option', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000/options/00000000-0000-4000-8000-000000000000`, {
+      method: 'DELETE',
+    }],
+  ];
+  for (const [action, path, options] of oversightWrites) {
+    const response = await call(campusAdmin.token, path, options);
+    checkEq(`campus oversight cannot ${action} on a faculty task`, response.status, 403);
+  }
+
   const ownLoads = await call(faculty2.token, '/tasks/loads');
   const ownIds = new Set((ownLoads.body ?? []).map((load) => load.id));
   checkEq('the colleague still sees their own classes', ownLoads.status, 200);
