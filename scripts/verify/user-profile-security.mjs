@@ -45,6 +45,28 @@ async function call(token, path, { method = 'GET', body } = {}) {
   return { status: response.status, body: payload, raw };
 }
 
+
+async function uploadAsset(token, kind) {
+  const form = new FormData();
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a0cAAAAASUVORK5CYII=',
+    'base64',
+  );
+  form.append('file', new Blob([png], { type: 'image/png' }), 'profile-test.png');
+  const response = await fetch(`${API}/media?kind=${encodeURIComponent(kind)}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  const raw = await response.text();
+  let body = null;
+  try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }
+  if (!response.ok || !body?.id) {
+    throw new Error(`Unable to create synthetic ${kind} test asset: ${response.status} ${body?.message ?? raw}`);
+  }
+  return body;
+}
+
 function expectStatus(name, response, expected) {
   const ok = expected.includes(response.status);
   check(name, ok, `expected ${expected.join('/')} but got ${response.status}: ${message(response)}`);
@@ -356,6 +378,42 @@ async function main() {
     selfEdit.contact?.address === 'CI profile privacy test address' &&
     selfEdit.official?.firstName === mariaProfile.official?.firstName &&
     selfEdit.official?.lastName === mariaProfile.official?.lastName);
+
+  /* --------------------- profile photo asset authorization ------------------ */
+
+  const mariaAvatar = await uploadAsset(maria.token, 'AVATAR');
+  const acceptedOwnAvatar = expectStatus('student can assign their own campus AVATAR upload',
+    await call(maria.token, '/profiles/me', {
+      method: 'PATCH',
+      body: { photoAssetId: mariaAvatar.id },
+    }), [200]);
+  check('self profile accepts an owned AVATAR asset and returns a photo URL',
+    acceptedOwnAvatar.photoAssetId === mariaAvatar.id &&
+    typeof acceptedOwnAvatar.photoUrl === 'string');
+
+  const taskAttachment = await uploadAsset(registrar.token, 'TASK_ATTACHMENT');
+  const rejectedTaskAsAvatar = await call(maria.token, '/profiles/me', {
+    method: 'PATCH',
+    body: { photoAssetId: taskAttachment.id },
+  });
+  check('student cannot expose a coursework attachment through the profile photo URL',
+    rejectedTaskAsAvatar.status === 400);
+
+  const northAvatar = await uploadAsset(northAdmin.token, 'AVATAR');
+  const rejectedForeignAvatar = await call(maria.token, '/profiles/me', {
+    method: 'PATCH',
+    body: { photoAssetId: northAvatar.id },
+  });
+  check('student cannot attach an avatar asset from another campus',
+    rejectedForeignAvatar.status === 400);
+
+  const rejectedOfficialTaskAvatar = await call(registrar.token,
+    `/profiles/${encodeURIComponent(mariaProfile.personId)}`, {
+      method: 'PATCH',
+      body: { photoAssetId: taskAttachment.id },
+    });
+  check('official profile editor cannot attach a non-AVATAR media asset',
+    rejectedOfficialTaskAvatar.status === 400);
 
   const selfOfficialAttempt = expectStatus('self-service endpoint safely ignores registrar-only fields',
     await call(maria.token, '/profiles/me', {
