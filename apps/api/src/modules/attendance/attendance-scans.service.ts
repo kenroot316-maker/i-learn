@@ -156,7 +156,7 @@ export class AttendanceScansService {
           return this.refuse(tx, campusId, ScanResult.CLOSED, base, common, dto.idValue, {});
         }
 
-        const person = await this.resolveId(tx, dto.idValue);
+        const person = await this.resolveId(tx, campusId, dto.idValue);
         if (!person) {
           return this.refuse(tx, campusId, ScanResult.UNKNOWN, base, common, dto.idValue, {});
         }
@@ -296,8 +296,8 @@ export class AttendanceScansService {
         const idValue = dto.idValue ?? caller.sub;
 
         const person = dto.idValue
-          ? await this.resolveId(tx, dto.idValue)
-          : await this.resolveSelf(tx, caller.sub);
+          ? await this.resolveId(tx, campusId, dto.idValue)
+          : await this.resolveSelf(tx, campusId, caller.sub);
 
         // A learner's LRN reaching the staff gate is not a staff badge, so it
         // is UNKNOWN here — the student station is the right place for it.
@@ -491,7 +491,7 @@ export class AttendanceScansService {
    * hit is the only hit. Returns null for an ID matching nobody, which the
    * caller records as UNKNOWN rather than treating as an error.
    */
-  private async resolveId(tx: Tx, idValue: string): Promise<Resolved | null> {
+  private async resolveId(tx: Tx, campusId: string, idValue: string): Promise<Resolved | null> {
     const value = idValue.trim();
     if (!value) return null;
 
@@ -508,8 +508,15 @@ export class AttendanceScansService {
       };
     }
 
+    // User has no RLS policy: employeeNo is globally unique, but a badge
+    // from another campus must never create attendance in this tenant.
     const user = await tx.user.findFirst({
-      where: { employeeNo: value },
+      where: {
+        employeeNo: value,
+        campusId,
+        active: true,
+        role: { notIn: [Role.STUDENT, Role.PARENT] },
+      },
       select: { id: true, name: true, employeeNo: true, workSchedule: true },
     });
     if (user) {
@@ -524,9 +531,14 @@ export class AttendanceScansService {
     return null;
   }
 
-  private async resolveSelf(tx: Tx, userId: string): Promise<Resolved | null> {
+  private async resolveSelf(tx: Tx, campusId: string, userId: string): Promise<Resolved | null> {
     const user = await tx.user.findUnique({
-      where: { id: userId },
+      where: {
+        id: userId,
+        campusId,
+        active: true,
+        role: { notIn: [Role.STUDENT, Role.PARENT] },
+      },
       select: { id: true, name: true, employeeNo: true, workSchedule: true },
     });
     if (!user) return null;
