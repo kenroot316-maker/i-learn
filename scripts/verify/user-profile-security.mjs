@@ -478,6 +478,16 @@ async function main() {
   check('registrar cannot assign an LRN already used by another learner',
     duplicateLrn.status === 409);
 
+  const pedroOfficial = expectStatus('North Campus administrator can inspect a learner in its own campus',
+    await call(northAdmin.token, `/profiles/${encodeURIComponent(pedroProfile.personId)}`), [200]);
+  const crossCampusDuplicateLrn = await call(registrar.token,
+    `/profiles/${encodeURIComponent(mariaProfile.personId)}`, {
+      method: 'PATCH',
+      body: { lrn: pedroOfficial.official?.lrn },
+    });
+  check('globally unique LRN collision from another campus returns a conflict instead of a server error',
+    Boolean(pedroOfficial.official?.lrn) && crossCampusDuplicateLrn.status === 409);
+
   check('faculty cannot patch the registrar-managed official identity block',
     (await call(faculty.token, `/profiles/${encodeURIComponent(mariaProfile.personId)}`, {
       method: 'PATCH',
