@@ -99,7 +99,7 @@ export class CreateUserDto {
    */
   @IsOptional()
   @IsString()
-  @MinLength(8)
+  @MinLength(10)
   password?: string;
 }
 
@@ -259,6 +259,13 @@ export class UsersController {
       throw new ForbiddenException(
         'Campus-scoped roles need a campus — pick one, or use a network role.',
       );
+    }
+
+    // Apply the same minimum length and known-default refusal to newly
+    // created accounts as to administrator password resets.
+    if (dto.password !== undefined) {
+      const problem = explicitPasswordError(dto.password);
+      if (problem) throw new BadRequestException(problem);
     }
 
     // No default. An omitted password is generated, and the plaintext leaves
