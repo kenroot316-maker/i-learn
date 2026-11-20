@@ -14,6 +14,8 @@ interface Window {
 
 /** Expired keys are swept whenever the map grows beyond this ceiling. */
 const SWEEP_THRESHOLD = 5_000;
+/** Hard ceiling prevents attacker-controlled unique keys from growing memory without bound. */
+const MAX_WINDOWS = 10_000;
 const windows = new Map<string, Window>();
 
 export class RateLimiter {
@@ -24,6 +26,22 @@ export class RateLimiter {
 
     const window = windows.get(key);
     if (!window || now >= window.resetAt) {
+      if (window) windows.delete(key);
+      if (windows.size >= MAX_WINDOWS) {
+        // Fail closed rather than allocate another attacker-controlled key.
+        // Expired entries have already been swept above when the map is large.
+        const earliestReset = Math.min(...Array.from(windows.values(), (entry) => entry.resetAt));
+        const retryAfterSeconds = Math.max(1, Math.ceil((earliestReset - now) / 1000));
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.TOO_MANY_REQUESTS,
+            error: 'Too Many Requests',
+            message: 'The request limiter is at capacity. Try again shortly.',
+            retryAfterSeconds,
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
       windows.set(key, { count: 1, resetAt: now + windowMs });
       return;
     }
