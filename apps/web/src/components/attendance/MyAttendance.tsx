@@ -24,7 +24,7 @@ import {
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 import { weekdayLabel } from '@/components/faculty/types';
-import { AttendanceStatusBadge, TimeCell } from '@/components/attendance/bits';
+import { StaffAttendanceStatusBadge, TimeCell } from '@/components/attendance/bits';
 import { type StaffMonthPayload } from '@/components/attendance/types';
 
 /** The month as `YYYY-MM`, which is what the API takes. */
@@ -164,7 +164,7 @@ export function MyAttendance() {
                           </span>
                         </TD>
                         <TD>
-                          <AttendanceStatusBadge status={row.status} />
+                          <StaffAttendanceStatusBadge status={row.status} timeIn={row.timeIn} timeOut={row.timeOut} />
                         </TD>
                         <TD>
                           <TimeCell
