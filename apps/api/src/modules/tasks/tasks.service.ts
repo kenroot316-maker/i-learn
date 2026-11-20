@@ -245,7 +245,13 @@ export class TasksService {
           ...(filter.loadId ? { sectionSubjectId: filter.loadId } : {}),
           ...(filter.status ? { status: filter.status } : {}),
           ...(filter.kind ? { kind: filter.kind } : {}),
-          load: { facultyId: caller.sub },
+          // Campus and network administrators have an explicit read-only
+          // oversight role for task boards. withTenant keeps this directory
+          // bounded to the campus selected for the request; all other roles
+          // continue to see only the tasks they teach.
+          ...(!OVERSIGHT_ROLES.includes(caller.role)
+            ? { load: { facultyId: caller.sub } }
+            : {}),
         },
         include: {
           load: {
