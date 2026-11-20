@@ -560,27 +560,27 @@ export async function buildFinancePayload(tx: Tx, studentId: string): Promise<Fi
 
 /* ------------------------------- /me/faith --------------------------------- */
 
-export async function buildFaithPayload(tx: Tx, studentId: string) {
+export async function buildFaithPayload(tx: Tx, studentId: string, campusId: string) {
   const [logs, sacraments] = await Promise.all([
     tx.serviceHourLog.findMany({
-      where: { studentId },
+      where: { studentId, campusId },
       include: { reviewedBy: { select: { name: true } } },
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     }),
-    tx.sacramentRecord.findMany({ where: { studentId }, orderBy: { createdAt: 'desc' } }),
+    tx.sacramentRecord.findMany({ where: { studentId, campusId }, orderBy: { createdAt: 'desc' } }),
   ]);
 
   const now = new Date();
   const eventsRaw = await Promise.all([
-    tx.formationEvent.findMany({ where: { startsAt: { gte: now } }, orderBy: { startsAt: 'asc' }, take: 10 }),
-    tx.formationEvent.findMany({ where: { startsAt: { lt: now } }, orderBy: { startsAt: 'desc' }, take: 5 }),
+    tx.formationEvent.findMany({ where: { campusId, startsAt: { gte: now } }, orderBy: { startsAt: 'asc' }, take: 10 }),
+    tx.formationEvent.findMany({ where: { campusId, startsAt: { lt: now } }, orderBy: { startsAt: 'desc' }, take: 5 }),
   ]);
   const events = [
     ...eventsRaw[0].map((e) => ({ ...e, upcoming: true })),
     ...eventsRaw[1].map((e) => ({ ...e, upcoming: false })),
   ];
   const myAttendance = await tx.retreatAttendance.findMany({
-    where: { studentId, eventId: { in: events.map((e) => e.id) } },
+    where: { studentId, campusId, eventId: { in: events.map((e) => e.id) } },
     select: { eventId: true, attended: true },
   });
   const attendedByEvent = new Map(myAttendance.map((a) => [a.eventId, a.attended]));
