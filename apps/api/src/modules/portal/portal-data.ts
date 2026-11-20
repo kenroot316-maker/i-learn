@@ -155,6 +155,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
         select: {
           id: true, code: true, name: true, units: true, parentSubjectId: true,
           components: { select: { id: true } },
+          parentSubject: { select: { id: true, components: { select: { id: true } } } },
         },
       },
       term: { select: { id: true, code: true, type: true, startsAt: true, endsAt: true, academicYear: { select: { code: true } } } },
@@ -179,21 +180,23 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
       .map((review) => `${review.sectionSubjectId}:${review.termId}`),
   );
   const mapehApproval = new Map<string, boolean>();
-  const mapehParents = grades.filter((grade) => grade.subject.components.length > 0);
-  for (const grade of mapehParents) {
-    const componentIds = grade.subject.components.map((component) => component.id).sort();
+  const mapehFamilyRows = grades.filter(
+    (grade) => grade.subject.components.length > 0 || Boolean(grade.subject.parentSubject?.components.length),
+  );
+  for (const grade of mapehFamilyRows) {
+    const componentIds = (
+      grade.subject.components.length > 0
+        ? grade.subject.components
+        : grade.subject.parentSubject?.components ?? []
+    ).map((component) => component.id).sort();
     const key = `${grade.enrollment.section.id}:${grade.termId}:${componentIds.join(',')}`;
     if (mapehApproval.has(key)) continue;
     const componentLoads = await tx.sectionSubject.findMany({
-      where: {
-        sectionId: grade.enrollment.section.id,
-        termId: grade.termId,
-        subjectId: { in: componentIds },
-      },
+      where: { sectionId: grade.enrollment.section.id, termId: grade.termId, subjectId: { in: componentIds } },
       select: { id: true, subjectId: true },
     });
     const componentLoadBySubject = new Map(componentLoads.map((load) => [load.subjectId, load.id]));
-    const allComponentsHaveLoads = componentIds.every((id) => componentLoadBySubject.has(id));
+    const allComponentsHaveLoads = componentIds.length > 0 && componentIds.every((id) => componentLoadBySubject.has(id));
     const componentLoadIds = componentLoads.map((load) => load.id);
     const componentReviews = componentLoadIds.length
       ? await tx.classRecordReview.findMany({
@@ -202,21 +205,21 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
         })
       : [];
     const reviewedLoadIds = new Set(componentReviews.map((review) => review.sectionSubjectId));
-    mapehApproval.set(
-      key,
-      allComponentsHaveLoads &&
-        componentIds.every((subjectId) => {
-          const loadId = componentLoadBySubject.get(subjectId);
-          return Boolean(loadId && reviewedLoadIds.has(loadId));
-        }),
-    );
+    mapehApproval.set(key, allComponentsHaveLoads && componentIds.every((subjectId) => {
+      const loadId = componentLoadBySubject.get(subjectId);
+      return Boolean(loadId && reviewedLoadIds.has(loadId));
+    }));
   }
   const publishedGrades = grades.filter((grade) => {
-    if (grade.subject.components.length > 0) {
-      const componentIds = grade.subject.components.map((component) => component.id).sort();
+    if (grade.subject.components.length > 0 || grade.subject.parentSubject?.components.length) {
+      const componentIds = (
+        grade.subject.components.length > 0
+          ? grade.subject.components
+          : grade.subject.parentSubject?.components ?? []
+      ).map((component) => component.id).sort();
       const key = `${grade.enrollment.section.id}:${grade.termId}:${componentIds.join(',')}`;
-      // Parent MAPEH FINAL is derived from all component finals and may only
-      // publish after every component load for this section/term is reviewed.
+      // Keep the MAPEH parent and all four component subjects private as one
+      // publication unit; no component can leak before the family is reviewed.
       return mapehApproval.get(key) === true;
     }
     return grade.lockedAt !== null || publishedReviews.has(`${grade.sectionSubjectId}:${grade.termId}`);
