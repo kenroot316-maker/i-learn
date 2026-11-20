@@ -27,6 +27,7 @@ describe('UsersController session generation', () => {
       findUnique: jest.fn(),
       update: jest.fn(),
       findUniqueOrThrow: jest.fn(),
+      create: jest.fn(),
     },
     campus: {
       findUnique: jest.fn(),
@@ -123,7 +124,7 @@ describe('UsersController session generation', () => {
       ),
     ).rejects.toThrow('well-known default');
 
-    expect(prisma.user.create).toBeUndefined();
+    expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
   it('increments the session generation when an administrator resets a password', async () => {
