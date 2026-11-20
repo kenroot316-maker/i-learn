@@ -420,3 +420,9 @@ Exact-head execution remains pending.
 - Campus finance overview now nets unlinked legacy account credits only against the same student's combined receivables; excess credit cannot make campus receivables negative or offset another student's debt.
 - Aging JSON and CSV now rebuild fee-item coverage per student, then reconcile linked legacy receipts within their assessment and unlinked legacy receipts FIFO across that student's oldest assessments. Both formats share the same builder, and the report cannot transfer credits between learners.
 - Added pure regression coverage for same-student account credit netting, cross-student isolation, and excess-credit clamping. These latest changes still require exact-head test execution.
+
+### Finance receipt reissue ownership (2026-11-20)
+- Reissue validation now verifies that the replacement receipt remains attached to the same student as the voided original. A reissue cannot silently transfer settled money between student ledgers.
+- The ownership rule is isolated as a pure finance rule and covered by tests for both allowed same-student reissues and rejected cross-student attempts.
+- Refund and void workflows were reviewed: both lock the receipt, re-read its current status, serialize against the student's ledger, retain historical allocations for audit, and rely on CONFIRMED-only coverage to remove refunded/voided money from balances. Collections reporting likewise includes only CONFIRMED receipts.
+- The new ownership guard and regression tests are committed but still require exact-head CI execution.
