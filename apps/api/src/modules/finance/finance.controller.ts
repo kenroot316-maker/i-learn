@@ -102,6 +102,23 @@ export class ListPaymentsDto {
   status?: PaymentStatus;
 }
 
+export class StatementPaymentHistoryQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @IsOptional()
+  @IsString()
+  cursorPaidAt?: string;
+
+  @IsOptional()
+  @IsString()
+  cursorId?: string;
+}
+
 export class PaymentHistoryQueryDto {
   @IsOptional()
   @IsString()
@@ -1183,6 +1200,48 @@ export class FinanceController {
    * read model for desk and portal, so a balance can never disagree with
    * itself across screens.
    */
+  @Get('students/:studentId/statement/payments')
+  @Roles(...FINANCE_ROLES, Role.STUDENT, Role.PARENT)
+  statementPaymentHistory(
+    @Param('studentId') studentId: string,
+    @Query() query: StatementPaymentHistoryQueryDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    const campusId = requireTenantCampusId();
+    const limit = query.limit ?? 50;
+    if ((query.cursorPaidAt && !query.cursorId) || (!query.cursorPaidAt && query.cursorId)) {
+      throw new BadRequestException('Both cursorPaidAt and cursorId are required together.');
+    }
+    const cursorDate = query.cursorPaidAt ? new Date(query.cursorPaidAt) : null;
+    if (cursorDate && !Number.isFinite(cursorDate.getTime())) {
+      throw new BadRequestException('cursorPaidAt must be a valid ISO date.');
+    }
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const exists = await tx.student.findFirst({
+        where: { id: studentId, campusId },
+        select: { id: true },
+      });
+      if (!exists) throw new NotFoundException('Student not found');
+      await assertStatementAccess(tx, studentId, req.user);
+      if (cursorDate && query.cursorId) {
+        const cursor = await tx.payment.findFirst({
+          where: { id: query.cursorId, studentId },
+          select: { paidAt: true },
+        });
+        if (!cursor || cursor.paidAt.getTime() !== cursorDate.getTime()) {
+          throw new BadRequestException('Payment history cursor is invalid for this student.');
+        }
+      }
+      const statement = await buildStudentStatement(tx, studentId, {
+        limit,
+        ...(cursorDate && query.cursorId
+          ? { cursorPaidAt: cursorDate.toISOString(), cursorId: query.cursorId }
+          : {}),
+      });
+      return { payments: statement.payments, page: statement.paymentPage };
+    });
+  }
+
   @Get('students/:studentId/statement')
   @Roles(...FINANCE_ROLES, Role.STUDENT, Role.PARENT)
   studentStatement(
