@@ -521,7 +521,12 @@ function LiveBoard({
         <div className="px-5 pb-5">
           <AttendanceCountStrip counts={summary} />
           <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-hairline pt-4">
-            <RosterProgress marked={summary.marked} total={summary.total} rate={summary.rate} />
+            <RosterProgress
+              marked={summary.marked}
+              total={summary.total}
+              rate={summary.rate}
+              coverageRate={summary.coverageRate}
+            />
             <span className="text-[12px] text-ink-3">
               Opened {formatDateTime(session.openedAt)}
               {session.openedByName ? ` by ${session.openedByName}` : ''}
