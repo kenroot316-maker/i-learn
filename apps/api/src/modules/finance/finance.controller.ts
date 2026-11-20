@@ -38,6 +38,7 @@ import {
   Min,
 } from 'class-validator';
 import { requireTenantCampusId } from '../../common/tenant-context';
+import { escapeCsvCell } from './finance.csv';
 import { withTenant } from '../../common/with-tenant';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../../common/prisma.service';
@@ -943,18 +944,12 @@ export class FinanceController {
         },
         orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
       });
-      const escape = (value: unknown): string => {
-        let text = value === null || value === undefined ? '' : String(value);
-        // Prevent spreadsheet formula execution for user-controlled text cells.
-        if (/^[\t\r ]*[=+\-@]/.test(text)) text = `'${text}`;
-        return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-      };
       const header = [
         'OR Number', 'Paid At', 'Student', 'LRN', 'Status', 'Method',
         'Amount', 'Reference', 'Assessment ID', 'Allocations', 'Received By', 'Note',
         'Refund Amount', 'Refunded At', 'Refund Reason', 'Refunded By',
       ];
-      const lines = [header.map(escape).join(',')];
+      const lines = [header.map(escapeCsvCell).join(',')];
       for (const row of rows) {
         const allocations = row.allocations
           .map((allocation) => `${allocation.assessmentItem.name}: ${Number(allocation.amount).toFixed(2)}`)
@@ -976,7 +971,7 @@ export class FinanceController {
           row.refunds.map((refund) => refund.refundedAt.toISOString()).join('; '),
           row.refunds.map((refund) => refund.reason).join('; '),
           row.refunds.map((refund) => refund.actorName).join('; '),
-        ].map(escape).join(','));
+        ].map(escapeCsvCell).join(','));
       }
       res.set({
         'Content-Type': 'text/csv; charset=utf-8',
