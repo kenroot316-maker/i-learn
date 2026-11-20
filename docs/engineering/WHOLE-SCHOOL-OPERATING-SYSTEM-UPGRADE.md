@@ -390,4 +390,6 @@ Exact-head execution remains pending.
 - SF9, SF10, and SF5 now collapse reviewed Music, Arts, Physical Education, and Health component loads into one MAPEH parent learning-area row. The report reads the stored aggregated parent FINAL; it does not average component sub-scores again or count MAPEH as four separate promotion subjects.
 - Parent MAPEH publication remains gated on every required component load being REVIEWED for the same section and term. The parent FINAL must be attached to a published component load to enter the report.
 - Gradebook mutations and review transitions now lock all MAPEH component teaching-load rows in stable sorted-ID order before reading or changing family state. This extends the per-load lock to the complete family and prevents sibling operations from racing the parent aggregate or invalidation.
+
+- MAPEH lock authorization now independently verifies the exact four required component teaching loads and their REVIEWED records before any component can be locked. Missing component loads or incomplete family review return a conflict instead of allowing a partial freeze.
 - Regression coverage has been added for MAPEH aggregation in SF9, SF10, and SF5. These tests and the new family-lock behavior still require exact-head CI execution; no successful test run is claimed.
