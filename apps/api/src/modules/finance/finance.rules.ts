@@ -29,14 +29,20 @@ export function assertVoidable(status: PaymentStatus): void {
  * A replacement receipt is a re-cut of the same student's tender, not a
  * mechanism for transferring a voided payment to another learner's ledger.
  */
-export function assertReissueStudent(
-  originalStudentId: string,
-  replacementStudentId: string,
+export function assertReissueScope(
+  original: { studentId: string; assessmentId: string | null },
+  replacement: { studentId: string; assessmentId: string | null },
 ): void {
-  if (originalStudentId === replacementStudentId) return;
-  throw new ConflictException(
-    'A replacement receipt must remain on the original student account.',
-  );
+  if (original.studentId !== replacement.studentId) {
+    throw new ConflictException(
+      'A replacement receipt must remain on the original student account.',
+    );
+  }
+  if (original.assessmentId !== replacement.assessmentId) {
+    throw new ConflictException(
+      'A replacement receipt must retain the original assessment scope.',
+    );
+  }
 }
 
 /**
