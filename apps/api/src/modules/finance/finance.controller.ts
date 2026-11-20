@@ -181,7 +181,7 @@ class PaymentHistoryQueryDto {
 
   @IsOptional()
   @IsString()
-  @Matches(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/, {
+  @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, {
     message: 'cursorPaidAt must be an ISO UTC timestamp with milliseconds.',
   })
   cursorPaidAt?: string;
