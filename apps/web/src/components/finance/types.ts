@@ -14,8 +14,23 @@ export interface PaymentAllocationLine {
 }
 
 export interface FinanceOverview {
-  day: { date: string; collected: number; count: number };
-  month: { label: string; collected: number; byMethod: Record<string, number> };
+  day: {
+    date: string;
+    collected: number;
+    refunded: number;
+    netCollected: number;
+    count: number;
+    refundCount: number;
+  };
+  month: {
+    label: string;
+    collected: number;
+    refunded: number;
+    netCollected: number;
+    byMethod: Record<string, number>;
+    refundedByMethod: Record<string, number>;
+    netByMethod: Record<string, number>;
+  };
   receivables: number;
   pendingConfirmations: number;
 }
