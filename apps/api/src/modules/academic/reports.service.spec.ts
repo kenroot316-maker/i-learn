@@ -447,12 +447,22 @@ describe('ReportsService — Permanent record (SF10)', () => {
         }))),
       },
       grade: {
-        findMany: jest.fn().mockResolvedValue([{
-          enrollmentId: 'enr-maria', sectionSubjectId: loads[0].id,
-          subjectId: parent.id, termId: TERM_ID,
-          component: GradeComponent.FINAL, rawScore: 88, baseScore: 100,
-          transmuted: 88, remarks: 'Passed',
-        }]),
+        findMany: jest.fn().mockResolvedValue([
+          // The aggregate is stored against the parent subject. Component
+          // FINAL rows are also present and must not win the SF10 bucket.
+          {
+            enrollmentId: 'enr-maria', sectionSubjectId: loads[0].id,
+            subjectId: parent.id, termId: TERM_ID,
+            component: GradeComponent.FINAL, rawScore: 88, baseScore: 100,
+            transmuted: 88, remarks: 'Passed',
+          },
+          ...loads.map((load, index) => ({
+            enrollmentId: 'enr-maria', sectionSubjectId: load.id,
+            subjectId: components[index].id, termId: TERM_ID,
+            component: GradeComponent.FINAL, rawScore: 60 + index, baseScore: 100,
+            transmuted: 60 + index, remarks: 'Failed',
+          })),
+        ]),
       },
     });
     const service = await buildService(tx);
