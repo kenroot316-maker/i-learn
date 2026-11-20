@@ -143,11 +143,10 @@ export function round2(value: number): number {
 export const MONEY_EPSILON = 0.005;
 
 /**
- * What the student still owes: assessed total minus the payments that have
- * actually settled. Only CONFIRMED counts — PENDING is not money yet and
- * REFUNDED hands it back — which is the same arithmetic behind the portal's
- * balance figure, so anything the API accepts is something the UI showed room
- * for. Scoped to one assessment when named, otherwise to the whole account.
+ * What the student still owes, reconciled fee-line by fee-line exactly like
+ * the student statement. Only CONFIRMED payments count; legacy receipts are
+ * attributed FIFO, and unlinked account credits apply only account-wide.
+ * Scoped to one assessment when named, otherwise to the whole student account.
  */
 export async function outstandingBalance(
   tx: Prisma.TransactionClient,
