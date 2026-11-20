@@ -529,6 +529,20 @@ describe('legacy receipt attribution in student statements', () => {
     ]);
   });
 
+  it('keeps account-level legacy credit on the same FIFO assessment when creation timestamps tie', () => {
+    // The statement and aging queries both order assessments by createdAt,
+    // then ID. Items are passed to the pure allocator in that canonical order.
+    const tiedAssessmentItems = [
+      { id: 'first_item', assessmentId: 'assessment_a', name: 'Oldest by ID', amount: 1000 },
+      { id: 'second_item', assessmentId: 'assessment_b', name: 'Next by ID', amount: 1000 },
+    ];
+    const result = applyLegacyPaymentsToStatementItems(tiedAssessmentItems, new Map(), [
+      { id: 'legacy_credit', assessmentId: null, amount: 750, paidAt: '2026-01-01T00:00:00.000Z' },
+    ]);
+    expect(result.coverage).toEqual(new Map([['first_item', 750]]));
+    expect(result.coverage.has('second_item')).toBe(false);
+  });
+
   it('does not invent fee-line allocations when there are no legacy payments', () => {
     const result = applyLegacyPaymentsToStatementItems(items, new Map(), []);
     expect(result.coverage.size).toBe(0);
