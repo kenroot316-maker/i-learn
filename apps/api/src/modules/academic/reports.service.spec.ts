@@ -161,6 +161,9 @@ describe('ReportsService — Report card (SF9)', () => {
       quarterly: 88,
       source: 'FINAL',
     })]);
+    expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ termId: true }),
+    }));
   });
 
   it('renders the stored transmuted quarterly grades, GWA, attendance and adviser', async () => {
@@ -429,6 +432,9 @@ describe('ReportsService — Permanent record (SF10)', () => {
     expect(report.years[0].terms[0].subjects).toEqual([
       { subjectId: 'sub-mapeh', quarterly: 88 },
     ]);
+    expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ termId: true }),
+    }));
   });
 
   it('does not count an unreviewed subject in a term as an incomplete SF10 cell', async () => {
