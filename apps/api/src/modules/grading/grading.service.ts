@@ -542,6 +542,7 @@ export class GradingService {
   async finalize(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
+      await this.lockGradebookLoad(tx, scope.loadId);
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
         include: { student: { include: { person: true } } },
