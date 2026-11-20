@@ -303,6 +303,26 @@ async function main() {
   check('review queue includes the MAT-G7 class record',
     reviewQueue.items?.some((row) => row.sectionSubjectId === gradeLoadId));
 
+  const postReviewCorrection = await call(faculty.token, '/grading/scores', {
+    method: 'POST',
+    body: { loadId: gradeLoadId, entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 84, baseScore: 100 }] },
+  });
+  check('an unlocked post-review score correction is accepted', postReviewCorrection.status === 201);
+  const invalidatedReview = sql(campusId, `SELECT status FROM "ClassRecordReview" WHERE "sectionSubjectId" = '${gradeLoadId}' AND "termId" = '${termId}'`);
+  checkEq('score correction invalidates the previous leadership approval', invalidatedReview, 'DRAFT');
+  const lockBeforeReapproval = await call(faculty.token, '/grading/lock', {
+    method: 'POST', body: { loadId: gradeLoadId },
+  });
+  check('a corrected class record cannot be locked on its stale approval', lockBeforeReapproval.status === 409);
+  const refinalized = await call(faculty.token, '/grading/finalize', {
+    method: 'POST', body: { loadId: gradeLoadId },
+  });
+  check('teacher must finalize the corrected scores again', refinalized.status === 201);
+  const rereviewed = await call(registrar.token, '/grading/review/reviewed', {
+    method: 'POST', body: { sectionSubjectId: gradeLoadId, termId, note: 'Re-review after score correction.' },
+  });
+  check('leadership must explicitly re-review the corrected record', rereviewed.status === 201 && rereviewed.body.status === 'REVIEWED');
+
   const lockResult = requireStatus('faculty can lock the registrar-reviewed class record',
     await call(faculty.token, '/grading/lock', {
       method: 'POST',
