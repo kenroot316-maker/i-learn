@@ -402,6 +402,24 @@ async function main() {
 
   section('4. Staff badges: one row per day, and the same dedup');
 
+  // User rows have no RLS policy. A globally unique employee number from a
+  // different campus must not resolve inside this campus's scanner tenant.
+  const foreignStaffId = 'verify-foreign-campus-staff';
+  const foreignEmployeeNo = 'VERIFY-NORTH-STAFF-1';
+  sql(hrMain, `DELETE FROM "AttendanceScan" WHERE "idValue" = '${foreignEmployeeNo}' OR "staffUserId" = '${foreignStaffId}'`);
+  sql(hrMain, `DELETE FROM "StaffAttendance" WHERE "userId" = '${foreignStaffId}'`);
+  sql(hrMain, `DELETE FROM "User" WHERE id = '${foreignStaffId}'`);
+  sql(hrNorth, `INSERT INTO "User" (id, email, "passwordHash", name, role, "campusId", "employeeNo")
+    VALUES ('${foreignStaffId}', 'verify-foreign-staff@north.invalid', 'not-a-login-hash', 'Foreign Campus Staff', 'FACULTY', '${hrNorth}', '${foreignEmployeeNo}')`);
+  const foreignStaffScan = await scan(ctx.open.id, foreignEmployeeNo);
+  checkEq('a badge belonging to another campus is UNKNOWN in this campus', foreignStaffScan.body.result, 'UNKNOWN');
+  checkEq('and cannot create a foreign staff attendance row',
+    sql(hrMain, `SELECT count(*)::text FROM "StaffAttendance" WHERE "userId" = '${foreignStaffId}'`), '0');
+  sql(hrMain, `DELETE FROM "AttendanceScan" WHERE "idValue" = '${foreignEmployeeNo}' OR "staffUserId" = '${foreignStaffId}'`);
+  sql(hrMain, `DELETE FROM "StaffAttendance" WHERE "userId" = '${foreignStaffId}'`);
+  sql(hrMain, `DELETE FROM "User" WHERE id = '${foreignStaffId}'`);
+
+
   // The seed already recorded faculty's gate IN this morning, so the identical
   // read now must come back DUPLICATE rather than writing a second row.
   const staffRepeat = await call(faculty.token, '/attendance/staff/scan', {
