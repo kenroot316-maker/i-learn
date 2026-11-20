@@ -1553,3 +1553,12 @@ A second gap existed at media URL minting: the media controller treated all staf
 
 
 **Additional coursework upload rule:** TASK_SUBMISSION uploads are now accepted only from the submitting STUDENT account. Staff cannot upload a file under the learner-submission media kind; a separately designed teacher-recorded/paper-submission workflow would need its own explicit actor and audit semantics. The task verifier also checks that staff uploads using this learner-only kind are rejected.
+
+
+### Security audit finding and remediation — audit CSV formula injection (2026-11-20)
+
+**Finding:** The audit CSV builder correctly quoted commas, quotes and line breaks, but did not neutralize spreadsheet formula prefixes. User-controlled actor names and free-form audit metadata could therefore be interpreted as formulas by spreadsheet software when an authorized administrator opened an export.
+
+**Fix committed:** Audit CSV cells now prefix formula-like values beginning with optional whitespace followed by =, +, - or @, matching the shared CSV safety helper. RFC 4180 quoting remains applied after neutralization.
+
+**Regression tests added:** Formula prefixes, whitespace-prefixed formulas, quote/comma escaping, ordinary-value preservation, and a full export containing a formula-like actor name. These Jest tests are committed but have not been executed because CI runner provisioning is failing before job steps begin.
