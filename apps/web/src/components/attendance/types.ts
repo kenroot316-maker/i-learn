@@ -113,7 +113,7 @@ export interface BoardRow {
   timeOut: string | null;
   minutesLate: number | null;
   note: string | null;
-  scanned: boolean;
+  marked: boolean;
 }
 
 export interface BoardScan {
