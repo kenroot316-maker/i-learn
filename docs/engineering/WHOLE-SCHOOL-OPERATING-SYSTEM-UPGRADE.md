@@ -1617,3 +1617,15 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - Student LRN resolution remains tenant-scoped through the Student table's existing RLS policy.
 
 **Regression coverage added:** The attendance integration verifier creates a disposable FACULTY account in a second campus, attempts to scan that employee number in the first campus, expects UNKNOWN, verifies no foreign StaffAttendance row was created, and cleans up the fixture. The verifier has not executed; CI runner provisioning remains blocked before job steps.
+
+
+### Admissions public declaration is draft-only (2026-11-21)
+
+**Finding:** The public applicant declaration endpoint accepted either a draft token or a tracking code. Tracking codes remain valid after submission for read-only status access, but the declaration write did not check application status. A family could therefore use its post-submission tracking code to mutate an `ApplicationDocument` row and append a declaration event after the application had already been submitted or entered registrar processing.
+
+**Fix committed:**
+- Declaration now locks the parent `Application` row and re-checks that its status is `DRAFT` before reading or writing the requirement.
+- The lock serializes declaration with submit; if submit wins first, the declaration returns HTTP 409. If declaration wins first, submit sees the committed declaration state.
+- Tracking codes remain valid for their intended read-only status/claim operations; this change does not revoke them.
+
+**Regression coverage added:** The admissions integration verifier submits a draft, uses its newly issued tracking code against the declaration endpoint, and expects HTTP 409. This scenario has been added but has not executed on the current head because CI runner provisioning is still blocked before job steps.
