@@ -8,6 +8,7 @@ import {
   BULK_ASSESSMENT_CAP,
   pickBulkTargets,
   settledTotal,
+  summarizeCollectionsCash,
 } from './finance.rules';
 
 /**
@@ -190,5 +191,37 @@ describe('assertBulkScopeFields — scope-conditional payload validation', () =>
 
   it('rejects an unknown scope outright', () => {
     expect(() => assertBulkScopeFields('CAMPUS')).toThrow(BadRequestException);
+  });
+});
+
+
+describe('summarizeCollectionsCash — dated gross receipts and refunds', () => {
+  it('keeps original receipts gross and subtracts refunds as separate cash outflows', () => {
+    const result = summarizeCollectionsCash(
+      [
+        { amount: 1000, method: 'CASH' },
+        { amount: 250.25, method: 'GCASH' },
+      ],
+      [{ amount: 1000 }],
+    );
+    expect(result).toEqual({
+      grossAmount: 1250.25,
+      refundedAmount: 1000,
+      netAmount: 250.25,
+      receiptCount: 2,
+      refundCount: 1,
+      byMethod: { CASH: 1000, GCASH: 250.25 },
+    });
+  });
+
+  it('rounds each total to centavos and supports refund-only business days', () => {
+    expect(summarizeCollectionsCash([], [{ amount: 10.105 }])).toEqual({
+      grossAmount: 0,
+      refundedAmount: 10.11,
+      netAmount: -10.11,
+      receiptCount: 0,
+      refundCount: 1,
+      byMethod: {},
+    });
   });
 });
