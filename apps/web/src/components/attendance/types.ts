@@ -161,6 +161,7 @@ export interface BoardPayload {
     absent: number;
     excused: number;
     rate: number | null;
+    coverageRate: number | null;
   };
 }
 
