@@ -368,7 +368,21 @@ export class ProfilesService {
           });
           if (clash) throw new ConflictException('That LRN is already recorded for another student.');
         }
-        await tx.student.update({ where: { id: student.id }, data: { lrn: dto.lrn } });
+        try {
+          await tx.student.update({ where: { id: student.id }, data: { lrn: dto.lrn } });
+        } catch (error) {
+          // LRN is globally unique, while this transaction is campus-scoped.
+          // RLS can hide a conflicting learner in another campus, and a
+          // concurrent registrar can win after the preflight query. Treat the
+          // database constraint as authoritative and return a stable 409.
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2002'
+          ) {
+            throw new ConflictException('That LRN is already recorded for another student.');
+          }
+          throw error;
+        }
       }
     });
 
