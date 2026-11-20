@@ -3,6 +3,7 @@ import { PaymentStatus } from '@prisma/client';
 import {
   assertBulkCap,
   assertBulkScopeFields,
+  assertReissueStudent,
   assertVoidable,
   BULK_ASSESSMENT_CAP,
   pickBulkTargets,
@@ -42,6 +43,21 @@ describe('assertVoidable — the void state machine (H5)', () => {
 
   it('never re-voids a VOIDED payment', () => {
     expect(() => assertVoidable(PaymentStatus.VOIDED)).toThrow(/already|voided/i);
+  });
+});
+
+describe('assertReissueStudent — replacement receipt ownership', () => {
+  it('allows a replacement to remain on the original student account', () => {
+    expect(() => assertReissueStudent('student_a', 'student_a')).not.toThrow();
+  });
+
+  it('rejects moving a voided receipt to a different student account', () => {
+    expect(() => assertReissueStudent('student_a', 'student_b')).toThrow(
+      ConflictException,
+    );
+    expect(() => assertReissueStudent('student_a', 'student_b')).toThrow(
+      /original student account/i,
+    );
   });
 });
 
