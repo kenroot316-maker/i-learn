@@ -411,6 +411,19 @@ export class ReportsService {
     for (const record of attendance) counts[record.status] += 1;
 
     const person = enrollment.student.person;
+    const gradedSubjects = subjects.filter((subject) => subject.quarterly !== null);
+    const collegeGwa =
+      gradedSubjects.length > 0 &&
+      gradedSubjects.every((subject) => subject.units != null && subject.units > 0)
+        ? Math.round(
+            (gradedSubjects.reduce(
+              (sum, subject) => sum + (subject.quarterly ?? 0) * (subject.units ?? 0),
+              0,
+            ) /
+              gradedSubjects.reduce((sum, subject) => sum + (subject.units ?? 0), 0)) *
+              100,
+          ) / 100
+        : null;
     return {
       school: { name: term.campus.name, code: term.campus.slug },
       learner: {
@@ -440,22 +453,12 @@ export class ReportsService {
       },
       adviser,
       subjects,
-      // College portal GWA is unit-weighted when every published subject
-      // has a positive unit value. Keep SF9 in sync with that transcript
-      // calculation; Basic Ed continues to use the plain DepEd learning-area
-      // mean. Incomplete unit metadata falls back to the plain mean, as portal.
+      // College portal GWA is unit-weighted over graded subjects when
+      // every published subject has positive units. Basic Ed remains a plain
+      // DepEd learning-area mean; incomplete unit metadata falls back to it.
       gwa:
-        enrollment.section.levelType === AcademicLevelType.COLLEGE &&
-        subjects.length > 0 &&
-        subjects.every((subject) => subject.units != null && subject.units > 0)
-          ? Math.round(
-              (subjects.reduce(
-                (sum, subject) => sum + (subject.quarterly ?? 0) * (subject.units ?? 0),
-                0,
-              ) /
-                subjects.reduce((sum, subject) => sum + (subject.units ?? 0), 0)) *
-                100,
-            ) / 100
+        enrollment.section.levelType === AcademicLevelType.COLLEGE
+          ? collegeGwa ?? (gradedSubjects.length ? null : null)
           : gwaOf(subjects.map((subject) => subject.quarterly)),
       attendance: {
         present: counts.PRESENT,
