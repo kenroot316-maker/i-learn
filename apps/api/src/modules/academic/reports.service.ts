@@ -757,7 +757,9 @@ export class ReportsService {
           academicYear: { select: { id: true, code: true } },
         },
       });
-      if (!section) throw new NotFoundException('Section not found');
+      if (!section || section.academicYear.id !== term.academicYear.id) {
+        throw new NotFoundException('Section not found for this academic year');
+      }
 
       const matrix = await this.sectionMatrix(tx, section, termId);
 
@@ -808,7 +810,11 @@ export class ReportsService {
       if (!term) throw new NotFoundException('Term not found');
 
       const sections: SectionLite[] = await tx.section.findMany({
-        where: { gradeLevel, ...(levelType ? { levelType } : {}) },
+        where: {
+          academicYearId: term.academicYear.id,
+          gradeLevel,
+          ...(levelType ? { levelType } : {}),
+        },
         select: {
           id: true,
           name: true,
