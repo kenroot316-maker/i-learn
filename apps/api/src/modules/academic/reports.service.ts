@@ -333,6 +333,7 @@ export class ReportsService {
       where: { sectionId: enrollment.section.id, termId },
       select: {
         id: true,
+        termId: true,
         subject: { select: { id: true, code: true, name: true, units: true, parentSubject: { select: { components: { select: { id: true } } } }, components: { select: { id: true } } } },
         faculty: { select: { name: true } },
       },
