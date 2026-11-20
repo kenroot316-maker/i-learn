@@ -130,10 +130,12 @@ export function RosterProgress({
   marked,
   total,
   rate,
+  coverageRate,
 }: {
   marked: number;
   total: number;
   rate?: number | null;
+  coverageRate?: number | null;
 }) {
   const percent = total > 0 ? Math.round((marked / total) * 100) : 0;
   return (
@@ -141,6 +143,7 @@ export function RosterProgress({
       <ProgressBar value={percent} className="w-28" />
       <span className="text-[12px] text-ink-2 tabular-nums">
         {marked}/{total}
+        {coverageRate !== null && coverageRate !== undefined ? ` · ${coverageRate}% coverage` : ''}
         {rate !== null && rate !== undefined ? ` · ${rate}% present or late` : ''}
       </span>
     </div>
