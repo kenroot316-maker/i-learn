@@ -77,9 +77,10 @@ function query(params) {
 async function main() {
   console.log('\nI-LEARN academic, enrollment and gradebook integration verification');
 
-  const [registrar, faculty] = await Promise.all([
+  const [registrar, faculty, campusAdmin] = await Promise.all([
     login('registrar'),
     login('faculty'),
+    login('campusadmin'),
   ]);
 
   // Read model smoke: every major academic/registrar directory is served from
@@ -197,6 +198,20 @@ async function main() {
   });
   check('gradebook rejects a score above its assessment maximum',
     invalidScore.status === 400);
+
+  const campusAdminScoreWrite = await call(campusAdmin.token, '/grading/scores', {
+    method: 'POST',
+    body: {
+      loadId: gradeLoadId,
+      entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 84, baseScore: 100 }],
+    },
+  });
+  check('Campus Admin oversight cannot directly edit faculty gradebook scores',
+    campusAdminScoreWrite.status === 403);
+  const campusAdminFinalize = await call(campusAdmin.token, '/grading/finalize', {
+    method: 'POST', body: { loadId: gradeLoadId },
+  });
+  check('Campus Admin oversight cannot finalize faculty grades', campusAdminFinalize.status === 403);
 
   const saveScores = requireStatus('faculty can save the three Basic Education components',
     await call(faculty.token, '/grading/scores', {
