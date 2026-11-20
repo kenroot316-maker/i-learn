@@ -9,6 +9,8 @@ import {
   EnrollmentStatus,
   Prisma,
   Role,
+  ScanKind,
+  ScanResult,
   SessionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
