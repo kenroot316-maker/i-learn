@@ -525,18 +525,7 @@ export class GradingService {
         // Any score mutation makes the prior approval stale. Keep the gradebook
         // in DRAFT until the teacher finalizes the revised values and leadership
         // reviews them again; audit events retain the earlier approval history.
-        await tx.classRecordReview.updateMany({
-          where: { sectionSubjectId: scope.loadId, termId: scope.termId },
-          data: {
-            status: ClassRecordReviewStatus.DRAFT,
-            finalizedById: null,
-            finalizedAt: null,
-            finalizedByName: null,
-            reviewedById: null,
-            reviewedAt: null,
-            reviewedByName: null,
-          },
-        });
+        await this.invalidateReviewFamily(tx, scope);
       }
       return { scope, saved, cleared, submitted: wanted.size, filledBefore, changes };
     });
@@ -1491,18 +1480,7 @@ export class GradingService {
         // Any score mutation makes the prior approval stale. Keep the gradebook
         // in DRAFT until the teacher finalizes the revised values and leadership
         // reviews them again; audit events retain the earlier approval history.
-        await tx.classRecordReview.updateMany({
-          where: { sectionSubjectId: scope.loadId, termId: scope.termId },
-          data: {
-            status: ClassRecordReviewStatus.DRAFT,
-            finalizedById: null,
-            finalizedAt: null,
-            finalizedByName: null,
-            reviewedById: null,
-            reviewedAt: null,
-            reviewedByName: null,
-          },
-        });
+        await this.invalidateReviewFamily(tx, scope);
       }
       return { scope, updated, created, pushed, changes };
     });
@@ -1557,6 +1535,40 @@ export class GradingService {
   }
 
   /* -------------------------------- helpers -------------------------------- */
+
+  /**
+   * A MAPEH parent grade is derived from every component FINAL. Any change to
+   * one component therefore invalidates the approval of the whole family for
+   * that section and term; otherwise a previously reviewed sibling load could
+   * accidentally authorize a stale parent average in reports and portals.
+   */
+  private async invalidateReviewFamily(tx: Tx, scope: GradeScope): Promise<void> {
+    const loadIds = scope.mapehFamily
+      ? (
+          await tx.sectionSubject.findMany({
+            where: {
+              sectionId: scope.sectionId,
+              termId: scope.termId,
+              subjectId: { in: scope.mapehFamily.components.map((component) => component.subjectId) },
+            },
+            select: { id: true },
+          })
+        ).map((load) => load.id)
+      : [scope.loadId];
+
+    await tx.classRecordReview.updateMany({
+      where: { sectionSubjectId: { in: loadIds }, termId: scope.termId },
+      data: {
+        status: ClassRecordReviewStatus.DRAFT,
+        finalizedById: null,
+        finalizedAt: null,
+        finalizedByName: null,
+        reviewedById: null,
+        reviewedAt: null,
+        reviewedByName: null,
+      },
+    });
+  }
 
   private async resolveScope(tx: Tx, caller: AuthUser, loadId: string): Promise<GradeScope> {
     const load = await tx.sectionSubject.findUnique({
