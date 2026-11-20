@@ -49,6 +49,50 @@ export function effectivePaidByAssessment(rows: AssessmentCoverageRow[]): Map<st
   return paid;
 }
 
+/**
+ * Outstanding balance from fee-item allocations. Legacy confirmed payments
+ * that predate allocation rows retain their old assessment link; legacy
+ * unlinked receipts remain account-level credit and are only netted for an
+ * account-wide balance (never guessed against one particular assessment).
+ */
+export function computeOutstandingBalance(
+  assessments: Array<{ id: string; total: number; items: Array<{ id: string }> }>,
+  allocations: Array<{
+    assessmentItemId: string;
+    amount: number;
+    paymentStatus: PaymentStatus;
+  }>,
+  legacyPayments: Array<{ assessmentId: string | null; amount: number }>,
+  targetAssessmentId?: string | null,
+): number {
+  const selected = targetAssessmentId
+    ? assessments.filter((assessment) => assessment.id === targetAssessmentId)
+    : assessments;
+  const selectedIds = new Set(selected.map((assessment) => assessment.id));
+  const covered = effectiveCoverageByItem(allocations);
+  const assessed = selected.reduce((sum, assessment) => sum + assessment.total, 0);
+  const allocated = round2(
+    selected.reduce(
+      (sum, assessment) =>
+        sum +
+        assessment.items.reduce(
+          (itemSum, item) => itemSum + (covered.get(item.id) ?? 0),
+          0,
+        ),
+      0,
+    ),
+  );
+  const legacySettled = round2(
+    legacyPayments.reduce((sum, payment) => {
+      if (payment.assessmentId === null) {
+        return targetAssessmentId ? sum : sum + payment.amount;
+      }
+      return selectedIds.has(payment.assessmentId) ? sum + payment.amount : sum;
+    }, 0),
+  );
+  return round2(assessed - allocated - legacySettled);
+}
+
 /** Slack for float noise — money comparisons never trust raw floats. */
 export const ALLOCATION_EPSILON = 0.005;
 
