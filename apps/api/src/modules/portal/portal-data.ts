@@ -178,13 +178,43 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
       .filter((review) => review.status === 'REVIEWED')
       .map((review) => `${review.sectionSubjectId}:${review.termId}`),
   );
+  const mapehApproval = new Map<string, boolean>();
+  const mapehParents = grades.filter((grade) => grade.subject.components.length > 0);
+  for (const grade of mapehParents) {
+    const componentIds = grade.subject.components.map((component) => component.id).sort();
+    const key = `${grade.enrollment.section.id}:${grade.termId}:${componentIds.join(',')}`;
+    if (mapehApproval.has(key)) continue;
+    const componentLoads = await tx.sectionSubject.findMany({
+      where: {
+        sectionId: grade.enrollment.section.id,
+        termId: grade.termId,
+        subjectId: { in: componentIds },
+      },
+      select: { id: true, subjectId: true },
+    });
+    const componentLoadBySubject = new Map(componentLoads.map((load) => [load.subjectId, load.id]));
+    const allComponentsHaveLoads = componentIds.every((id) => componentLoadBySubject.has(id));
+    const componentLoadIds = componentLoads.map((load) => load.id);
+    const componentReviews = componentLoadIds.length
+      ? await tx.classRecordReview.findMany({
+          where: { sectionSubjectId: { in: componentLoadIds }, termId: grade.termId, status: 'REVIEWED' },
+          select: { sectionSubjectId: true },
+        })
+      : [];
+    const reviewedLoadIds = new Set(componentReviews.map((review) => review.sectionSubjectId));
+    mapehApproval.set(
+      key,
+      allComponentsHaveLoads && componentLoadIds.length === componentIds.length &&
+        componentLoadIds.every((id) => reviewedLoadIds.has(id)),
+    );
+  }
   const publishedGrades = grades.filter((grade) => {
-    const isMapehParent = grade.subject.components.length > 0;
-    if (isMapehParent) {
-      // A computed MAPEH parent FINAL is only publishable when every required
-      // component load for this section and term has been reviewed. A lock or
-      // approval on the single load that triggered the rollup is insufficient.
-      return false;
+    if (grade.subject.components.length > 0) {
+      const componentIds = grade.subject.components.map((component) => component.id).sort();
+      const key = `${grade.enrollment.section.id}:${grade.termId}:${componentIds.join(',')}`;
+      // Parent MAPEH FINAL is derived from all component finals and may only
+      // publish after every component load for this section/term is reviewed.
+      return mapehApproval.get(key) === true;
     }
     return grade.lockedAt !== null || publishedReviews.has(`${grade.sectionSubjectId}:${grade.termId}`);
   });
