@@ -567,7 +567,12 @@ function BoardModal({ session, onClose }: { session: SessionRow | null; onClose:
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <AttendanceCountStrip counts={board.summary} />
-              <RosterProgress marked={board.summary.marked} total={board.summary.total} />
+              <RosterProgress
+                marked={board.summary.marked}
+                total={board.summary.total}
+                rate={board.summary.rate}
+                coverageRate={board.summary.coverageRate}
+              />
             </div>
             <div className="max-h-[50vh] overflow-y-auto rounded-[10px] border border-hairline">
               <Table>
