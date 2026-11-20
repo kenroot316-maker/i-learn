@@ -64,7 +64,7 @@ import {
 import {
   assertBulkCap,
   assertBulkScopeFields,
-  assertReissueStudent,
+  assertReissueScope,
   assertVoidable,
   pickBulkTargets,
   round2,
@@ -812,14 +812,14 @@ export class FinanceController {
       if (dto.reissueOfId) {
         const original = await tx.payment.findFirst({
           where: { id: dto.reissueOfId, campusId, status: PaymentStatus.VOIDED },
-          select: { id: true, orNumber: true, studentId: true },
+          select: { id: true, orNumber: true, studentId: true, assessmentId: true },
         });
         if (!original) {
           throw new NotFoundException(
             'The original payment to reissue was not found or is not voided.',
           );
         }
-        assertReissueStudent(original.studentId, dto.studentId);
+        assertReissueScope(original, { studentId: dto.studentId, assessmentId: dto.assessmentId ?? null });
         // A voided OR may be replaced only once. Without this check, two
         // successive requests could create multiple live receipts for the
         // same original payment and effectively collect the same debt twice.
