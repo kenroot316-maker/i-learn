@@ -229,6 +229,18 @@ async function main() {
     saveScores.submitted === 3 && saveScores.cleared === 0 &&
     Number.isInteger(saveScores.saved) && saveScores.saved >= 0 && saveScores.saved <= 3);
 
+  const correction = await call(faculty.token, '/grading/scores', {
+    method: 'POST',
+    body: { loadId: gradeLoadId, entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 83, baseScore: 100 }] },
+  });
+  check('a teacher can correct an unlocked component score', correction.status === 201);
+  const correctionAudit = sql(campusId, `SELECT count(*)::text FROM "AuditLog" WHERE action = 'grade.scores_saved' AND "entityId" = '${gradeLoadId}' AND meta @> '{"changes":[{"component":"WW","before":{"rawScore":82},"after":{"rawScore":83}}]}'::jsonb`);
+  checkEq('grade correction audit records the exact previous and replacement score', correctionAudit, '1');
+  const restoreScore = await call(faculty.token, '/grading/scores', {
+    method: 'POST',
+    body: { loadId: gradeLoadId, entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 82, baseScore: 100 }] },
+  });
+  check('verification restores the original component value', restoreScore.status === 201);
   // The API counts only rows that actually changed in saved; unchanged
   // existing scores are intentionally skipped. Verify persisted values from
   // the read model instead of assuming all three writes were new.
