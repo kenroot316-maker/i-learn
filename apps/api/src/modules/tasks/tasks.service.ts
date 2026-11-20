@@ -1975,8 +1975,15 @@ export class TasksService {
       }
       this.assertNotExpired(submission.expiresAt);
 
-      await this.writeAnswers(tx, campusId, task, submission.id, caller.sub, dto.answers);
-      await this.assertAssetsExist(tx, dto.attachmentIds ?? [], caller.sub);
+      await this.assertAssetsExist(
+        tx,
+        [
+          ...dto.answers.flatMap((answer) => answer.fileAssetIds ?? []),
+          ...(dto.attachmentIds ?? []),
+        ],
+        caller.sub,
+      );
+      await this.writeAnswers(tx, campusId, task, submission.id, dto.answers);
       await tx.taskSubmission.update({
         where: { id: submission.id },
         data: {
@@ -2610,7 +2617,7 @@ export class TasksService {
     assetIds: string[],
     uploaderId: string,
   ): Promise<void> {
-    const unique = [...new Set(assetIds)].filter(Boolean);
+    const unique = [...new Set(assetIds)].filter(Boolean).sort();
     if (!unique.length) return;
     // Match MediaController.remove's row lock so an upload cannot be deleted
     // between this validation and the transaction that records its reference.
@@ -2634,15 +2641,9 @@ export class TasksService {
     campusId: string,
     task: Awaited<ReturnType<TasksService['loadTask']>>,
     submissionId: string,
-    uploaderId: string,
     answers: TaskAnswersPayload[],
   ): Promise<void> {
     const questionById = new Map(task.questions.map((question) => [question.id, question]));
-    await this.assertAssetsExist(
-      tx,
-      answers.flatMap((entry) => entry.fileAssetIds ?? []),
-      uploaderId,
-    );
     for (const entry of answers) {
       const question = questionById.get(entry.questionId);
       if (!question) throw new BadRequestException('An answer refers to a question not on this task.');
