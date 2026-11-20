@@ -1,7 +1,7 @@
 import { PaymentStatus, Prisma } from '@prisma/client';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { manilaDayOf } from '../academic/academic.util';
-import { computeOutstandingBalance } from '../finance/finance.allocations';
+import { computeOutstandingBalance, remainingPaymentCredit } from '../finance/finance.allocations';
 
 /**
  * Shared tenant-scoped helpers for the community modules (portal, finance,
@@ -179,13 +179,12 @@ export async function outstandingBalance(
       where: {
         studentId,
         status: PaymentStatus.CONFIRMED,
-        allocations: { none: {} },
         ...(assessmentId
           ? { assessmentId }
           : { OR: [{ assessmentId: { in: assessmentIds } }, { assessmentId: null }] }),
       },
       orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, assessmentId: true, amount: true, paidAt: true },
+      select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { select: { amount: true } } },
     }),
   ]);
 
@@ -196,7 +195,12 @@ export async function outstandingBalance(
       amount: allocation.amount,
       paymentStatus: PaymentStatus.CONFIRMED,
     })),
-    legacyPayments,
+    legacyPayments.map((payment) => ({
+      id: payment.id,
+      assessmentId: payment.assessmentId,
+      amount: remainingPaymentCredit(payment.amount, payment.allocations.map((row) => row.amount)),
+      paidAt: payment.paidAt,
+    })),
     assessmentId,
   );
 }
