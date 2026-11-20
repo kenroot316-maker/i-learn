@@ -149,7 +149,7 @@ jobs:
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120-payment-refund-ledger.sql
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120z-payment-refund-full-amount.sql
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
-          DO \$\$
+          DO $
           DECLARE
             refund_table RECORD;
             guard_definition TEXT;
@@ -177,7 +177,7 @@ jobs:
               RAISE EXCEPTION 'Full-refund amount guard is missing';
             END IF;
           END
-          \$\$;
+          $;
           SQL
 
       - name: Seed demo tenants in disposable CI database
