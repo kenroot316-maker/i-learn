@@ -1457,3 +1457,51 @@ A verbal instruction or an undocumented chat response is not sufficient for a hi
 All POL-01 through POL-15 are **PENDING SCHOOL APPROVAL**. The previously selected combined scope (Discipline plus Student Welfare) authorizes planning these as two separate workflows only. It does not approve any reviewer role, grant, assignment, emergency access, evidence policy, notification, retention period, guardian disclosure, student disclosure, appeal deadline, or analytics access.
 
 Until the applicable decisions are approved, the expected implementation is no confidential case schema, endpoint, upload route, notification, portal disclosure, or case action. Continue with read-only repository inspection and policy documentation only.
+
+
+### Implementation-readiness review — current branch snapshot (2026-11-20)
+
+This is a repository-source and GitHub-status review, not a runtime test or security certification.
+
+#### Readiness summary
+
+| Area | Readiness | Evidence / next gate |
+|---|---|---|
+| Existing role portals and core workflows | **Continue with scoped improvements** | Existing API modules, UI routes, Jest tests and feature verifiers are present; each change still needs exact-head CI and preview validation. |
+| CI build/typecheck/API test foundation | **Configured; current result unverified** | Root scripts expose build, typecheck, and API test; CI workflow runs them. No workflow run was returned for the reviewed head. |
+| Disposable integration database | **Configured; current result unverified** | CI provisions PostgreSQL 17, seeds synthetic fixtures, creates aass_app with NOBYPASSRLS, applies tenant RLS, then runs API/browser verifiers. |
+| Existing tenant RLS | **Established for listed tables; review required for every new table** | scripts/db/001-rls.sql uses an explicit table allowlist and ENABLE + FORCE ROW LEVEL SECURITY. Any new tenant table must be added with an appropriate policy and direct denial probe. |
+| Discipline workflow | **Blocked pending policy approval** | No dedicated Discipline case domain, duty grant, assignment, or evidence model exists in the inspected Prisma schema. |
+| Student Welfare workflow | **Blocked pending policy approval** | No dedicated Welfare case domain, duty grant, assignment, or evidence model exists in the inspected Prisma schema. |
+| Student/guardian confidential disclosure | **Blocked pending policy approval** | Existing GuardianStudent linkage and profile access are not sufficient proof of authority for confidential case disclosure. |
+| Confidential evidence storage | **Blocked pending architecture and policy approval** | Existing MediaAsset kinds and generic media routes are designed for other use cases; do not reuse them for case evidence. |
+| Notifications for confidential cases | **Blocked pending recipient/disclosure policy** | Do not create notifications or previews that may reveal case existence or narrative. |
+| Production release | **Not ready / not authorized** | Exact-head checks are not green; Vercel status contexts report build-rate-limit failures; no production approval has been given. |
+
+#### Source facts checked
+
+- Root package.json provides npm run build, npm run typecheck, and npm run test; API Jest tests are configured under apps/api.
+- apps/web/package.json defines typecheck and build but no dedicated browser-test script. Browser checks are orchestrated by repository scripts in CI.
+- .github/workflows/ci.yml runs on pushes to all branches, but its pull_request filter only includes PRs targeting main. PR #33 targets fix/tenant-scope-campus-directory-2026-11-19; its branch push should trigger the push workflow, but a PR event targeting this base branch is not covered by that filter.
+- The integration job provisions PostgreSQL 17 as an ephemeral service, uses synthetic seed data, creates aass_app as NOSUPERUSER and NOBYPASSRLS, applies the shared RLS script, and runs the existing verifier/browser matrix.
+- The Prisma Role enum currently contains 11 canonical roles. No dedicated Discipline Reviewer or Student Welfare Officer role or confidential duty-grant model was found in the inspected schema.
+- The RLS SQL script enumerates tenant tables explicitly. Adding a Prisma model alone would not establish RLS protection.
+- GitHub comparison reports the feature branch 591 commits ahead and 0 behind its current base at this snapshot. The PR metadata nevertheless reports mergeable: false; this status must be refreshed and diagnosed before any merge decision. Do not assume the comparison alone proves the PR is mergeable.
+- The reviewed head's combined status contains two failing Vercel contexts whose target indicates the Hobby build-rate limit. This is an infrastructure/quota block, not a successful build and not proof of a source-code failure.
+- No pull-request workflow run was returned for the reviewed head SHA 691d17fdc8b8fef85c136c361ed4b8094506ea83.
+
+#### Safe work that can continue now
+
+1. Improve existing, non-confidential workflows with focused changes and tests, preserving current role and tenant boundaries.
+2. Add or strengthen tests for existing modules using disposable CI PostgreSQL and synthetic data.
+3. Review the CI PR-target filter as a separate change; if the project intends PR checks for non-main base branches, broaden the filter deliberately and avoid duplicate push/PR runs through a documented concurrency strategy.
+4. Refresh PR mergeability and inspect any reported conflict or branch protection condition before proposing merge.
+5. Keep a release checklist tied to the exact commit SHA: CI, preview build, authenticated workflows, tenant/RLS probes, browser checks, migration review, rollback plan, and explicit release approval.
+
+#### Explicitly blocked work
+
+Until the applicable POL-01 through POL-15 decisions are formally approved, do not add confidential case Prisma models, SQL migrations, RLS policies, endpoints, duty grants, case assignment, evidence upload/download, student/guardian disclosure, notifications, analytics, or case UI. Do not add fake placeholder tests to make the CI matrix appear complete.
+
+#### Verification interpretation
+
+This review fetched and inspected repository manifests, CI workflow, Prisma schema, and RLS SQL, and checked GitHub commit status, workflow-run lookup, and branch comparison. It did not run npm, Jest, Prisma, PostgreSQL, browser tests, or a Vercel build. The source review must not be reported as passing tests.
