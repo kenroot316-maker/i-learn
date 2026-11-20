@@ -64,6 +64,7 @@ const RESULT_MESSAGES: Record<ScanResult, string> = {
   NOT_ENROLLED: 'Not enrolled',
   WRONG_SECTION: 'Not in this class',
   TOO_EARLY: 'Too early',
+  IN_REQUIRED: 'Time-in required first',
   CLOSED: 'Session closed',
 };
 
@@ -710,6 +711,24 @@ export class AttendanceScansService {
       where: { userId: input.person.userId, date },
       select: { id: true, timeIn: true },
     });
+
+    // Missing or unknown policy values preserve the current allow-and-flag behavior.
+    if (input.kind === ScanKind.OUT && !existing?.timeIn) {
+      const campus = await tx.campus.findUnique({
+        where: { id: campusId },
+        select: { featureFlags: true },
+      });
+      const flags = campus?.featureFlags && typeof campus.featureFlags === 'object' && !Array.isArray(campus.featureFlags)
+        ? campus.featureFlags as Record<string, unknown> : {};
+      const attendance = flags.attendance && typeof flags.attendance === 'object' && !Array.isArray(flags.attendance)
+        ? flags.attendance as Record<string, unknown> : {};
+      if (attendance.outWithoutIn === 'BLOCK') {
+        return this.refuse(tx, campusId, ScanResult.IN_REQUIRED, input.base, common, input.idValue, {
+          staffUserId: input.person.userId,
+          person,
+        });
+      }
+    }
 
     // Claim before applying, exactly as the student path does.
     const entry = await this.claim(
