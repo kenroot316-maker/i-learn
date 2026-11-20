@@ -24,6 +24,11 @@ import { CreateCampusDto, CreateOrganizationDto } from './tenancy.dto';
 
 const LEVEL_TYPES = ['JHS', 'SHS', 'COLLEGE'] as const;
 
+export class SchoolControlsDto {
+  @IsIn(['ALLOW_FLAG', 'BLOCK'])
+  outWithoutIn!: 'ALLOW_FLAG' | 'BLOCK';
+}
+
 export class UpdateCampusDto {
   @IsOptional()
   @IsString()
@@ -211,4 +216,35 @@ export class TenancyController {
     });
     return updated;
   }
+  /** Campus operational rules; campus admins are restricted to their own campus. */
+  @Patch('campuses/:id/school-controls')
+  @Roles(Role.SUPER_ADMIN, Role.CAMPUS_ADMIN)
+  async updateSchoolControls(
+    @Param('id') id: string,
+    @Body() dto: SchoolControlsDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    if (req.user.role === Role.CAMPUS_ADMIN) {
+      const own = tenantStorage.getStore()?.campusId ?? req.user.campusId ?? null;
+      if (own !== id) throw new ForbiddenException('Campus admins can only change rules for their own campus.');
+    }
+    const campus = await this.prisma.campus.findUnique({ where: { id }, select: { id: true, featureFlags: true } });
+    if (!campus) throw new NotFoundException('Campus not found');
+    const current = campus.featureFlags && typeof campus.featureFlags === 'object' && !Array.isArray(campus.featureFlags)
+      ? campus.featureFlags as Record<string, unknown> : {};
+    const attendance = current.attendance && typeof current.attendance === 'object' && !Array.isArray(current.attendance)
+      ? current.attendance as Record<string, unknown> : {};
+    const featureFlags = { ...current, attendance: { ...attendance, outWithoutIn: dto.outWithoutIn } };
+    const updated = await this.prisma.campus.update({
+      where: { id }, data: { featureFlags: featureFlags as Prisma.InputJsonValue },
+      select: { id: true, featureFlags: true },
+    });
+    await this.audit.write({
+      campusId: id, userId: req.user.sub, actorName: req.user.name ?? req.user.email,
+      action: 'campus.school_controls.updated', entity: 'Campus', entityId: id,
+      meta: { attendance: { outWithoutIn: dto.outWithoutIn } },
+    });
+    return updated;
+  }
+
 }
