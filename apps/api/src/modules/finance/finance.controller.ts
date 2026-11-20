@@ -27,6 +27,7 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -99,6 +100,43 @@ export class ListPaymentsDto {
   @IsOptional()
   @IsIn(STATUSES as unknown as string[])
   status?: PaymentStatus;
+}
+
+export class PaymentHistoryQueryDto {
+  @IsOptional()
+  @IsString()
+  from?: string;
+
+  @IsOptional()
+  @IsString()
+  to?: string;
+
+  @IsOptional()
+  @IsIn(METHODS as unknown as string[])
+  method?: PaymentMethod;
+
+  @IsOptional()
+  @IsIn(STATUSES as unknown as string[])
+  status?: PaymentStatus;
+
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @IsOptional()
+  @IsString()
+  cursorPaidAt?: string;
+
+  @IsOptional()
+  @IsString()
+  cursorId?: string;
 }
 
 export class CreateFeeItemDto {
@@ -777,6 +815,96 @@ export class FinanceController {
         })),
       })),
     );
+  }
+
+  /**
+   * Cursor-paginated receipt history. Kept separate from GET /payments so
+   * existing clients retain the legacy array response while the register can
+   * retrieve the complete filtered ledger in stable descending order.
+   */
+  @Get('payments/history')
+  @Roles(...FINANCE_ROLES)
+  async paymentHistory(@Query() query: PaymentHistoryQueryDto) {
+    const campusId = requireTenantCampusId();
+    const limit = query.limit ?? 50;
+    const search = query.search?.trim();
+    if ((query.cursorPaidAt && !query.cursorId) || (!query.cursorPaidAt && query.cursorId)) {
+      throw new BadRequestException('Both cursorPaidAt and cursorId are required together.');
+    }
+    const cursorDate = query.cursorPaidAt ? new Date(query.cursorPaidAt) : null;
+    if (cursorDate && !Number.isFinite(cursorDate.getTime())) {
+      throw new BadRequestException('cursorPaidAt must be a valid ISO date.');
+    }
+    const where: Prisma.PaymentWhereInput = { campusId };
+    if (query.method) where.method = query.method;
+    if (query.status) where.status = query.status;
+    if (query.from || query.to) {
+      where.paidAt = {};
+      if (query.from) where.paidAt.gte = parseDay(query.from);
+      if (query.to) where.paidAt.lt = parseDay(query.to, true);
+    }
+    if (search) {
+      where.OR = [
+        { orNumber: { contains: search, mode: 'insensitive' } },
+        { reference: { contains: search, mode: 'insensitive' } },
+        { student: { person: { firstName: { contains: search, mode: 'insensitive' } } } },
+        { student: { person: { lastName: { contains: search, mode: 'insensitive' } } } },
+      ];
+    }
+    if (cursorDate && query.cursorId) {
+      where.AND = [
+        {
+          OR: [
+            { paidAt: { lt: cursorDate } },
+            { paidAt: cursorDate, id: { lt: query.cursorId } },
+          ],
+        },
+      ];
+    }
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const rows = await tx.payment.findMany({
+        where,
+        include: {
+          student: {
+            select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } },
+          },
+          assessment: {
+            select: { id: true, academicYearId: true, items: { select: { name: true, amount: true } } },
+          },
+          receivedBy: { select: { name: true } },
+          allocations: {
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            select: {
+              assessmentItemId: true,
+              amount: true,
+              assessmentItem: { select: { name: true } },
+            },
+          },
+        },
+        orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+      });
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const last = page[page.length - 1];
+      return {
+        items: page.map((row) => ({
+          ...row,
+          allocations: row.allocations.map((allocation) => ({
+            assessmentItemId: allocation.assessmentItemId,
+            itemName: allocation.assessmentItem.name,
+            amount: allocation.amount,
+          })),
+        })),
+        page: {
+          limit,
+          hasMore,
+          nextCursor: hasMore && last
+            ? { paidAt: last.paidAt.toISOString(), id: last.id }
+            : null,
+        },
+      };
+    });
   }
 
   @Post('payments')
