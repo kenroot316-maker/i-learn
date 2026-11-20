@@ -438,3 +438,10 @@ Exact-head execution remains pending.
 - The endpoint returns receipt, student, assessment snapshot, receiver, and allocation details alongside hasMore/nextCursor metadata. Campus scoping remains enforced inside withTenant.
 - The finance payment register now consumes this endpoint with debounced server-side search, server-side status/method filters, append-only Load more navigation, and refresh-after-mutation behavior. Receipt actions and allocation detail rendering remain intact.
 - Export pagination and exact-head test/build verification remain outstanding; statement-history pagination is also a separate follow-up.
+
+
+### Student and parent statement payment-history pagination (2026-11-20)
+- Added GET /finance/students/:studentId/statement/payments with a default page size of 50 (maximum 100), stable descending paidAt/ID ordering, and validated timestamp/ID cursors scoped to the requested student.
+- Reuses the existing statement builder so fee allocations, legacy receipt attribution, credit treatment, and payment status semantics remain consistent. Existing GET /statement response and its legacy payment-array contract remain unchanged.
+- Student and parent FeeStatement views now fetch the first 50 history rows and provide Load more navigation. Existing statement totals and fee-line balances continue to come from the canonical statement response.
+- Exact-head tests/builds remain outstanding; this change does not alter production data or deployment state.
