@@ -312,11 +312,12 @@ export async function allocateConfirmedPayment(
   const covered = applyLegacyPaymentsToStatementItems(
     statementItems,
     confirmedCoverage,
-    legacyPayments.flatMap((legacy) =>
-      legacy.assessmentId
-        ? [{ id: legacy.id, assessmentId: legacy.assessmentId, amount: legacy.amount, paidAt: legacy.paidAt }]
-        : [],
-    ),
+    legacyPayments.map((legacy) => ({
+      id: legacy.id,
+      assessmentId: legacy.assessmentId,
+      amount: legacy.amount,
+      paidAt: legacy.paidAt,
+    })),
   ).coverage;
   const { allocations, unallocated } = computeFifoAllocations(items, covered, payment.amount);
 
