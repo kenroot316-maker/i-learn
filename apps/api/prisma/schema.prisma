@@ -202,6 +202,7 @@ model Campus {
   feeItems              FeeItem[]
   assessments           Assessment[]
   payments              Payment[]
+  paymentRefunds        PaymentRefund[]
   sacramentRecords      SacramentRecord[]
   formationEvents       FormationEvent[]
   serviceHourLogs       ServiceHourLog[]
@@ -430,6 +431,7 @@ model Student {
   grades               Grade[]
   assessments          Assessment[]
   payments             Payment[]
+  paymentRefunds       PaymentRefund[]
   sacramentRecords     SacramentRecord[]
   formationAttendances RetreatAttendance[]
   serviceHourLogs      ServiceHourLog[]
@@ -799,9 +801,35 @@ model Payment {
   reissueOfId  String?
 
   allocations PaymentAllocation[]
+  refunds      PaymentRefund[]
 
   @@index([campusId, status])
   @@unique([reissueOfId], map: "Payment_reissueOfId_key")
+}
+
+
+/// Immutable record of money returned against a previously settled receipt.
+/// Payment.status remains REFUNDED for balance calculations; this event keeps
+/// the actual refund business date available for cash-flow reporting.
+model PaymentRefund {
+  id         String   @id @default(cuid())
+  campusId   String
+  campus     Campus   @relation(fields: [campusId], references: [id], onDelete: Restrict)
+  paymentId  String
+  payment    Payment  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  studentId  String
+  student    Student  @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  amount     Float
+  refundedAt DateTime @default(now())
+  /// Actor identity is snapshotted so history survives account changes.
+  actorId    String
+  actorName  String
+  reason     String   @db.VarChar(300)
+  createdAt  DateTime @default(now())
+
+  @@index([campusId, refundedAt])
+  @@index([paymentId, refundedAt])
+  @@index([studentId, refundedAt])
 }
 
 /// One payment's contribution to one assessment item. A CONFIRMED payment is
