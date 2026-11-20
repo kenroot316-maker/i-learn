@@ -26,6 +26,20 @@ export function assertVoidable(status: PaymentStatus): void {
 }
 
 /**
+ * A replacement receipt is a re-cut of the same student's tender, not a
+ * mechanism for transferring a voided payment to another learner's ledger.
+ */
+export function assertReissueStudent(
+  originalStudentId: string,
+  replacementStudentId: string,
+): void {
+  if (originalStudentId === replacementStudentId) return;
+  throw new ConflictException(
+    'A replacement receipt must remain on the original student account.',
+  );
+}
+
+/**
  * The settled money behind a balance: ONLY CONFIRMED counts. PENDING is not
  * money yet, REFUNDED was handed back, and VOIDED was cancelled before it ever
  * counted — the same arithmetic as outstandingBalance() in tenant-helpers, so a
