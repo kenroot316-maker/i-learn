@@ -248,7 +248,16 @@ function SessionsTab({
   }
 
   const open = payload.sessions.filter((s) => s.status === 'OPEN').length;
-  const marked = payload.sessions.reduce((sum, s) => sum + s.marked, 0);
+  // Multiple scan windows can exist for the same class on one day. Their
+  // marked count points to the same daily attendance records, so count each
+  // section/load scope only once in the campus total.
+  const countedScopes = new Set<string>();
+  const marked = payload.sessions.reduce((sum, session) => {
+    const scopeKey = `${session.sectionId}:${session.loadId ?? 'homeroom'}`;
+    if (countedScopes.has(scopeKey)) return sum;
+    countedScopes.add(scopeKey);
+    return sum + session.marked;
+  }, 0);
 
   return (
     <div className="space-y-6">
