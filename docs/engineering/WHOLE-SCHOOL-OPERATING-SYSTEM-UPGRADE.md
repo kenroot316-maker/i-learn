@@ -275,6 +275,7 @@ These locks are transaction-scoped and intentionally local to the resource whose
 | Admissions | Application row `FOR UPDATE` before draft edits/uploads/deferrals/submission/document verdicts; then AdmissionWindow row before shared capacity check | Draft mutations cannot land after submission; document review serializes with final decisions; distinct applicants cannot oversubscribe a shared submission cap. |
 | Enrollment | Section row `FOR UPDATE` before capacity count/insert for single, batch, and reassignment; Enrollment row before reassignment/status read | Concurrent registrar actions cannot consume the same final seat or overwrite a stale enrollment assignment. |
 | Gradebook | SectionSubject row `FOR UPDATE` before score writes, task aggregate pushes, finalization, review, lock/unlock, and unlock-request create/decision | Grade edits and governance transitions serialize per teaching load; duplicate unlock requests cannot both pass the pending-request check. |
+| MAPEH gradebook family | All component SectionSubject rows for the same section/term, locked in sorted ID order before family-sensitive gradebook mutations and review transitions | Sibling component edits, parent FINAL rollups, and family-wide approval invalidation cannot interleave under independent per-component locks. |
 | Finance | Payment row `FOR UPDATE`, then student-ledger lock before balance-sensitive transitions | Confirm/refund/void serialize on the receipt and ledger, protecting allocation and outstanding-balance calculations across multiple receipts. |
 
 Do not reverse these orders in future code. In particular, finance mutations must not acquire the student ledger and then wait for a payment row, and admission submissions must not lock the shared window before their application row. These changes have been committed on the upgrade branch, but exact-head CI, preview build, and seeded integration verification remain release gates; the table records implementation intent, not a claim that the latest head has passed those gates.
@@ -382,3 +383,11 @@ Exact-head execution remains pending.
 
 
 - User-directory presentation now shows the assigned organization beside network-level accounts rather than displaying every network account as an indistinguishable “Network” row. When a network-level account is converted to a campus role, its old organization relation is cleared; otherwise an HR officer from the former organization could retain directory visibility after the account moves to another tenant. The disposable tenancy matrix now checks this demotion boundary.
+
+
+### MAPEH report publication and family serialization
+
+- SF9, SF10, and SF5 now collapse reviewed Music, Arts, Physical Education, and Health component loads into one MAPEH parent learning-area row. The report reads the stored aggregated parent FINAL; it does not average component sub-scores again or count MAPEH as four separate promotion subjects.
+- Parent MAPEH publication remains gated on every required component load being REVIEWED for the same section and term. The parent FINAL must be attached to a published component load to enter the report.
+- Gradebook mutations and review transitions now lock all MAPEH component teaching-load rows in stable sorted-ID order before reading or changing family state. This extends the per-load lock to the complete family and prevents sibling operations from racing the parent aggregate or invalidation.
+- Regression coverage has been added for MAPEH aggregation in SF9, SF10, and SF5. These tests and the new family-lock behavior still require exact-head CI execution; no successful test run is claimed.
