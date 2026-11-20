@@ -1,4 +1,4 @@
-import { buildAttendancePayload, buildGradesPayload, currentEnrollment } from './portal-data';
+import { buildAttendancePayload, buildFinancePayload, buildGradesPayload, currentEnrollment } from './portal-data';
 
 describe('buildGradesPayload MAPEH publication', () => {
   it('keeps parent and component grades private until every component load is reviewed', async () => {
@@ -434,5 +434,83 @@ describe('buildAttendancePayload monthly summary', () => {
       take: 30,
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     }));
+  });
+});
+
+
+describe('buildFinancePayload allocation ledger', () => {
+  it('attributes unlinked FIFO payments to the assessments their fee items belong to', async () => {
+    const assessments = [
+      { id: 'assessment-ay1', academicYearId: 'ay-1', total: 100, items: [{ id: 'item-1', name: 'Tuition', amount: 100 }] },
+      { id: 'assessment-ay2', academicYearId: 'ay-2', total: 100, items: [{ id: 'item-2', name: 'Tuition', amount: 100 }] },
+    ];
+    const payment = (id: string, amount: number, status: string, allocations: any[]) => ({
+      id, orNumber: `OR-${id}`, amount, status, method: 'CASH',
+      reference: null, note: null, paidAt: new Date('2026-11-20T00:00:00.000Z'),
+      allocations,
+    });
+    const payments = [
+      payment('fifo', 150, 'CONFIRMED', [
+        { amount: 100, assessmentItem: { assessmentId: 'assessment-ay1' } },
+        { amount: 30, assessmentItem: { assessmentId: 'assessment-ay2' } },
+      ]),
+      payment('pending', 20, 'PENDING', [
+        { amount: 20, assessmentItem: { assessmentId: 'assessment-ay2' } },
+      ]),
+      payment('refunded', 10, 'REFUNDED', [
+        { amount: 10, assessmentItem: { assessmentId: 'assessment-ay2' } },
+      ]),
+    ];
+    const tx = {
+      assessment: { findMany: jest.fn().mockResolvedValue(assessments) },
+      payment: { findMany: jest.fn().mockResolvedValue(payments) },
+      academicYear: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'ay-1', code: '2025-2026' },
+          { id: 'ay-2', code: '2026-2027' },
+        ]),
+      },
+    } as any;
+
+    const payload = await buildFinancePayload(tx, 'student-1');
+
+    expect(payload.assessmentTotal).toBe(200);
+    expect(payload.paid).toBe(150);
+    expect(payload.balance).toBe(70);
+    expect(payload.assessments.map((a) => ({ id: a.id, paid: a.paid, balance: a.balance }))).toEqual([
+      { id: 'assessment-ay1', paid: 100, balance: 0 },
+      { id: 'assessment-ay2', paid: 30, balance: 70 },
+    ]);
+    expect(tx.payment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      include: {
+        allocations: {
+          select: { amount: true, assessmentItem: { select: { assessmentId: true } } },
+        },
+      },
+    }));
+  });
+
+  it('does not turn unallocated overpayment credit into a negative balance', async () => {
+    const tx = {
+      assessment: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'assessment-1', academicYearId: 'ay-1', total: 100, items: [{ id: 'item-1', name: 'Tuition', amount: 100 }] },
+        ]),
+      },
+      payment: {
+        findMany: jest.fn().mockResolvedValue([{
+          id: 'credit', orNumber: 'OR-CREDIT', amount: 150, status: 'CONFIRMED',
+          method: 'CASH', reference: null, note: null, paidAt: new Date(),
+          allocations: [{ amount: 100, assessmentItem: { assessmentId: 'assessment-1' } }],
+        }]),
+      },
+      academicYear: { findMany: jest.fn().mockResolvedValue([{ id: 'ay-1', code: '2026-2027' }]) },
+    } as any;
+
+    const payload = await buildFinancePayload(tx, 'student-1');
+
+    expect(payload.paid).toBe(150);
+    expect(payload.balance).toBe(0);
+    expect(payload.assessments[0].balance).toBe(0);
   });
 });
