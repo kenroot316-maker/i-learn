@@ -317,6 +317,40 @@ describe('ReportsService — Promotion report (SF5)', () => {
     expect(report.summary).toEqual({ enrolled: 3, promoted: 0, retained: 1, incomplete: 2 });
   });
 
+  it('does not calculate promotion decisions from unreviewed class records', async () => {
+    const enrollments = [{
+      id: 'enr-maria',
+      studentId: 'stu-maria',
+      student: {
+        id: 'stu-maria',
+        lrn: null,
+        person: { firstName: 'Maria', lastName: 'Santos', middleName: null, sex: 'F' },
+      },
+    }];
+    const tx = buildTx({
+      section: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'sec-amethyst',
+          name: 'Amethyst',
+          gradeLevel: 'G7',
+          levelType: AcademicLevelType.JHS,
+          program: null,
+          adviser: null,
+          academicYear: { id: 'ay-2026-2027', code: '2026-2027' },
+        }),
+      },
+      sectionSubject: { findMany: jest.fn().mockResolvedValue(amethystLoads) },
+      classRecordReview: { findMany: jest.fn().mockResolvedValue([]) },
+      enrollment: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue(enrollments) },
+      grade: { findMany: jest.fn().mockResolvedValue(mariaGrades) },
+    });
+    const service = await buildService(tx);
+    const report = await service.sf5(CAMPUS, 'sec-amethyst', TERM_ID);
+    expect(report.rows[0].grades.every((cell) => cell.quarterly === null)).toBe(true);
+    expect(report.rows[0].decision).toBe('Incomplete');
+    expect(report.summary.incomplete).toBe(1);
+  });
+
   it('promotes a learner whose every learning area is graded with ≤2 failures', async () => {
     const enrollments = [
       {
