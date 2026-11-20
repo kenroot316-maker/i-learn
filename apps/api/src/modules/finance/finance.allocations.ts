@@ -199,6 +199,51 @@ export function outstandingByAssessment(
  * the table for audit but never count — the status join IS the recompute after
  * a void or refund; there is no row surgery to forget.
  */
+
+/**
+ * Campus receivables using the exact fee-line ledger used by student statements.
+ * Legacy receipts (including account-level credits) are attributed FIFO before
+ * each fee line is clamped, so dashboard totals cannot drift from statements.
+ */
+export function computeCampusReceivablesFromItems(
+  assessments: Array<{
+    id: string;
+    studentId: string;
+    items: Array<{ id: string; name: string; amount: number }>;
+  }>,
+  allocationRows: Array<{
+    assessmentItemId: string;
+    amount: number;
+    paymentStatus: PaymentStatus;
+  }>,
+  legacyPayments: Array<{
+    id: string;
+    assessmentId: string | null;
+    amount: number;
+    paidAt: Date | string;
+  }>,
+): number {
+  const items = assessments.flatMap((assessment) =>
+    assessment.items.map((item) => ({ ...item, assessmentId: assessment.id })),
+  );
+  const initialCoverage = effectiveCoverageByItem(allocationRows);
+  const reconciled = applyLegacyPaymentsToStatementItems(items, initialCoverage, legacyPayments);
+  const outstanding = outstandingByAssessment(items, reconciled.coverage);
+  const studentByAssessment = new Map(
+    assessments.map((assessment) => [assessment.id, assessment.studentId]),
+  );
+  const receivableByStudent = new Map<string, number>();
+  for (const [assessmentId, balance] of outstanding) {
+    const studentId = studentByAssessment.get(assessmentId);
+    if (!studentId) continue;
+    receivableByStudent.set(
+      studentId,
+      round2((receivableByStudent.get(studentId) ?? 0) + balance),
+    );
+  }
+  return round2([...receivableByStudent.values()].reduce((sum, balance) => sum + balance, 0));
+}
+
 export function effectiveCoverageByItem(rows: CoverageRow[]): Map<string, number> {
   const covered = new Map<string, number>();
   for (const row of rows) {
