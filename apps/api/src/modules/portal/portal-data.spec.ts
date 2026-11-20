@@ -1,4 +1,4 @@
-import { buildAttendancePayload, buildFinancePayload, buildGradesPayload, currentEnrollment } from './portal-data';
+import { buildAttendancePayload, buildFaithPayload, buildFinancePayload, buildGradesPayload, currentEnrollment } from './portal-data';
 
 describe('buildGradesPayload MAPEH publication', () => {
   it('keeps parent and component grades private until every component load is reviewed', async () => {
@@ -512,5 +512,36 @@ describe('buildFinancePayload allocation ledger', () => {
     expect(payload.paid).toBe(150);
     expect(payload.balance).toBe(0);
     expect(payload.assessments[0].balance).toBe(0);
+  });
+});
+
+
+describe('buildFaithPayload campus isolation', () => {
+  it('scopes formation events, personal formation records, and attendance to the active campus', async () => {
+    const tx = {
+      serviceHourLog: { findMany: jest.fn().mockResolvedValue([]) },
+      sacramentRecord: { findMany: jest.fn().mockResolvedValue([]) },
+      formationEvent: { findMany: jest.fn().mockResolvedValue([]) },
+      retreatAttendance: { findMany: jest.fn().mockResolvedValue([]) },
+    } as any;
+
+    const payload = await buildFaithPayload(tx, 'student-1', 'campus-1');
+
+    expect(payload.events).toEqual([]);
+    expect(tx.serviceHourLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { studentId: 'student-1', campusId: 'campus-1' },
+    }));
+    expect(tx.sacramentRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { studentId: 'student-1', campusId: 'campus-1' },
+    }));
+    expect(tx.formationEvent.findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: { campusId: 'campus-1', startsAt: expect.any(Object) },
+    }));
+    expect(tx.formationEvent.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: { campusId: 'campus-1', startsAt: expect.any(Object) },
+    }));
+    expect(tx.retreatAttendance.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { studentId: 'student-1', campusId: 'campus-1', eventId: { in: [] } },
+    }));
   });
 });
