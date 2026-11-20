@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
 import { RetryButton } from '@/components/portal/retry';
@@ -27,7 +27,6 @@ import {
 } from '@/components/ui';
 import { formatDate, formatPeso } from '@/lib/format';
 import { api } from '@/lib/api';
-import { useApi } from '@/components/student/use-api';
 import { methodLabel, methodTone, orLabel } from '@/components/finance/status';
 import { paymentLabel, paymentTone } from '@/components/student/status';
 import { RecordPaymentModal, type ReissueContext } from '@/components/finance/RecordPaymentModal';
@@ -51,11 +50,66 @@ function allocationSummary(
   return parts.join(' · ');
 }
 
+interface PaymentHistoryPage {
+  items: AdminPayment[];
+  page: { limit: number; hasMore: boolean; nextCursor: { paidAt: string; id: string } | null };
+}
+
 export default function FinancePaymentsPage() {
-  const payments = useApi<AdminPayment[]>('/finance/payments');
+  const [history, setHistory] = useState<AdminPayment[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<PaymentHistoryPage['page']['nextCursor']>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [historyReload, setHistoryReload] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
+  const reloadHistory = useCallback(() => setHistoryReload((n) => n + 1), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams();
+    params.set('limit', '50');
+    if (query.trim()) params.set('search', query.trim());
+    if (statusFilter) params.set('status', statusFilter);
+    if (methodFilter) params.set('method', methodFilter);
+    const timer = window.setTimeout(() => {
+      setHistoryLoading(true);
+      setHistoryError(null);
+      api<PaymentHistoryPage>(`/finance/payments/history?${params.toString()}`)
+        .then((result) => {
+          if (cancelled) return;
+          setHistory(result.items);
+          setNextCursor(result.page.nextCursor);
+          setHasMore(result.page.hasMore);
+        })
+        .catch((e) => { if (!cancelled) setHistoryError((e as Error).message); })
+        .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    }, query.trim() ? 250 : 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [query, statusFilter, methodFilter, historyReload]);
+
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setHistoryError(null);
+    const params = new URLSearchParams({ limit: '50', cursorPaidAt: nextCursor.paidAt, cursorId: nextCursor.id });
+    if (query.trim()) params.set('search', query.trim());
+    if (statusFilter) params.set('status', statusFilter);
+    if (methodFilter) params.set('method', methodFilter);
+    try {
+      const result = await api<PaymentHistoryPage>(`/finance/payments/history?${params.toString()}`);
+      setHistory((current) => [...current, ...result.items]);
+      setNextCursor(result.page.nextCursor);
+      setHasMore(result.page.hasMore);
+    } catch (e) {
+      setHistoryError((e as Error).message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
   const [recordOpen, setRecordOpen] = useState(false);
   const [reissue, setReissue] = useState<ReissueContext | null>(null);
   const [receipt, setReceipt] = useState<{
@@ -78,20 +132,7 @@ export default function FinancePaymentsPage() {
   const mutationInFlightRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
-  const rows = useMemo(() => {
-    let list = payments.data ?? [];
-    const q = query.trim().toLowerCase();
-    if (q) {
-      list = list.filter((p) =>
-        `${p.student.person.firstName} ${p.student.person.lastName} ${p.orNumber} ${p.reference ?? ''}`
-          .toLowerCase()
-          .includes(q),
-      );
-    }
-    if (statusFilter) list = list.filter((p) => p.status === statusFilter);
-    if (methodFilter) list = list.filter((p) => p.method === methodFilter);
-    return list;
-  }, [payments.data, query, statusFilter, methodFilter]);
+  const rows = useMemo(() => history, [history]);
 
   function openReplacementOffer(p: AdminPayment) {
     setOfferReplacement(p);
@@ -116,7 +157,7 @@ export default function FinancePaymentsPage() {
     setError(null);
     try {
       await api(`/finance/payments/${p.id}/confirm`, { method: 'POST' });
-      payments.reload();
+      reloadHistory();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -192,10 +233,10 @@ export default function FinancePaymentsPage() {
         </div>
       )}
 
-      {payments.error && (
+      {historyError && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <ErrorNote>{payments.error}</ErrorNote>
-          <RetryButton onClick={payments.reload} loading={payments.loading} />
+          <ErrorNote>{historyError}</ErrorNote>
+          <RetryButton onClick={reloadHistory} loading={historyLoading} />
         </div>
       )}
 
@@ -232,9 +273,9 @@ export default function FinancePaymentsPage() {
         </Select>
       </div>
 
-      {payments.loading ? (
+      {historyLoading ? (
         <Skeleton className="h-72 rounded-2xl" />
-      ) : payments.error ? null : rows.length ? (
+      ) : historyError && !rows.length ? null : rows.length ? (
         <TableWrap>
           <Table>
             <THead>
@@ -371,6 +412,12 @@ export default function FinancePaymentsPage() {
             </TBody>
           </Table>
         </TableWrap>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[12px] text-ink-3">
+            Showing {rows.length} receipt{rows.length === 1 ? '' : 's'}{hasMore ? ' · more available' : ' · all matching receipts loaded'}
+          </p>
+          {hasMore && <Button variant="secondary" onClick={loadMore} loading={loadingMore} disabled={loadingMore}>Load more receipts</Button>}
+        </div>
       ) : (
         <Card>
           <EmptyState
