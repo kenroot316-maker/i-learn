@@ -1526,3 +1526,27 @@ This review fetched and inspected repository manifests, CI workflow, Prisma sche
 - An official profile editor cannot bind a TASK_ATTACHMENT.
 
 **Verification status:** Source changes and verifier additions were fetched back from the feature branch and checked for the expected guards/assertions. The integration verifier, Jest, typecheck, and build have not been executed in this environment; this is not a passing test claim. The CI workflow will run on a branch push if GitHub provisions a runner. Production remains untouched.
+
+
+### Security audit finding and remediation — coursework attachment ownership (2026-11-20)
+
+**Finding:** The task submission service previously checked only that referenced MediaAsset IDs were visible inside the current campus. It did not require the TASK_SUBMISSION media kind or verify that the authenticated learner uploaded each file. A learner who obtained another same-campus asset ID could therefore reference an unrelated asset in a coursework submission.
+
+A second gap existed at media URL minting: the media controller treated all staff roles as readers of all coursework media, while the Tasks module itself permits only the assigned faculty member and campus/network oversight to read a task board.
+
+**Fix committed:**
+- Task submission and answer-file validation now requires every referenced asset to be both kind TASK_SUBMISSION and uploaded by the authenticated submitting account.
+- Signed media URL authorization now allows the uploader, the faculty member assigned to the linked task, and the same SUPER_ADMIN/CAMPUS_ADMIN oversight roles used by the Tasks module.
+- Faculty ownership is checked through the actual TaskSubmission attachment or TaskAnswer file reference; campus RLS remains active in the same transaction.
+- Other staff roles no longer receive broad access to coursework files merely because they belong to the same campus.
+- Existing campus-wide visibility for AVATAR, CANDIDATE_PHOTO and ELECTION_BANNER is unchanged.
+
+**Regression coverage added:**
+- Reject an AVATAR as a coursework attachment.
+- Reject another learner's TASK_SUBMISSION upload.
+- Permit the learner/uploader to retrieve their own file.
+- Permit the faculty member assigned to the task to retrieve the linked file.
+- Deny a different teacher in the same campus and a registrar without task-review authority.
+- Preserve campus-admin oversight access.
+
+**Verification status:** The changed service, controller, and verifier files were fetched back and checked. CI has not executed the new assertions. This environment did not run Jest, typecheck, Prisma, PostgreSQL or browser checks. The test script itself is a destructive integration matrix and must run only in the disposable seeded CI database; do not run it against production or the shared QA database.
