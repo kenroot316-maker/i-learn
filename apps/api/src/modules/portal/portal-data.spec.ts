@@ -216,11 +216,59 @@ describe('buildGradesPayload ordinary grade publication', () => {
         }]),
       },
       classRecordReview: { findMany: jest.fn().mockResolvedValue([]) },
-      sectionSubject: { findMany: jest.fn() },
+      sectionSubject: { findMany: jest.fn().mockResolvedValue([{ id: 'load-math', sectionId: 'sec-1', termId: 'term-q1' }]) },
     } as any;
 
     const payload = await buildGradesPayload(tx, 'student-1');
 
     expect(payload.terms).toEqual([]);
   });
+
+  it('does not publish an approved grade whose load belongs to a different section', async () => {
+    const grade = {
+      enrollmentId: 'enr-1',
+      sectionSubjectId: 'foreign-load',
+      subjectId: 'sub-math',
+      component: 'FINAL',
+      rawScore: 90,
+      baseScore: 100,
+      transmuted: 90,
+      remarks: 'Passed',
+      lockedAt: null,
+      subject: {
+        id: 'sub-math', code: 'MATH', name: 'Mathematics', units: null,
+        parentSubjectId: null, components: [], parentSubject: null,
+      },
+      termId: 'term-q1',
+      term: {
+        id: 'term-q1', code: 'Q1', type: 'QUARTER',
+        startsAt: new Date('2026-06-01T00:00:00.000Z'),
+        endsAt: new Date('2026-08-31T00:00:00.000Z'),
+        academicYear: { code: '2026-2027' },
+      },
+      enrollment: { section: { id: 'sec-1', levelType: 'JHS' } },
+    };
+    const tx = {
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enr-1' }]) },
+      grade: { findMany: jest.fn().mockResolvedValue([grade]) },
+      classRecordReview: {
+        findMany: jest.fn().mockResolvedValue([
+          { sectionSubjectId: 'foreign-load', termId: 'term-q1', status: 'REVIEWED' },
+        ]),
+      },
+      sectionSubject: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'foreign-load', sectionId: 'sec-elsewhere', termId: 'term-q1' },
+        ]),
+      },
+    } as any;
+
+    const payload = await buildGradesPayload(tx, 'student-1');
+
+    expect(payload.terms).toEqual([]);
+    expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { OR: [{ sectionId: 'sec-1', termId: 'term-q1' }] },
+    }));
+  });
+
 });
