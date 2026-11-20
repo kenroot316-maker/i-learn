@@ -1521,11 +1521,6 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   async agingCsv(@Res({ passthrough: true }) res: Response) {
     const report = await this.agingPayload(requireTenantCampusId());
-    const escape = (value: unknown): string => {
-      let text = value === null || value === undefined ? '' : String(value);
-      if (/^[\t\r ]*[=+\-@]/.test(text)) text = `'${text}`;
-      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-    };
     const lines = [
       [
         'Student',
@@ -1552,7 +1547,7 @@ export class FinanceController {
           row.paid.toFixed(2),
           row.balance.toFixed(2),
         ]
-          .map(escape)
+          .map(escapeCsvCell)
           .join(','),
       );
     }
