@@ -930,3 +930,34 @@ describe('ReportsService — Promotion summary (SF6)', () => {
     });
   });
 });
+
+describe('ReportsService — SF9 batch academic-year scope', () => {
+  it('rejects a section and term from different academic years before loading its roster', async () => {
+    const rosterQuery = jest.fn().mockResolvedValue([]);
+    const tx = buildTx({
+      term: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: TERM_ID,
+          academicYearId: 'ay-2026-2027',
+        }),
+      },
+      section: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'sec-amethyst',
+          academicYearId: 'ay-2025-2026',
+        }),
+        findMany: jest.fn(),
+      },
+      enrollment: {
+        findUnique: jest.fn(),
+        findMany: rosterQuery,
+      },
+    });
+    const service = await buildService(tx);
+
+    await expect(service.sf9Batch(CAMPUS, 'sec-amethyst', TERM_ID)).rejects.toThrow(
+      new NotFoundException('Section not found for this academic year'),
+    );
+    expect(rosterQuery).not.toHaveBeenCalled();
+  });
+});
