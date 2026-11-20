@@ -109,41 +109,48 @@ export function computeCampusReceivables(
  * account-wide balance (never guessed against one particular assessment).
  */
 export function computeOutstandingBalance(
-  assessments: Array<{ id: string; total: number; items: Array<{ id: string }> }>,
+  assessments: Array<{
+    id: string;
+    items: Array<{ id: string; name: string; amount: number }>;
+  }>,
   allocations: Array<{
     assessmentItemId: string;
     amount: number;
     paymentStatus: PaymentStatus;
   }>,
-  legacyPayments: Array<{ assessmentId: string | null; amount: number }>,
+  legacyPayments: Array<{
+    id: string;
+    assessmentId: string | null;
+    amount: number;
+    paidAt: Date | string;
+  }>,
   targetAssessmentId?: string | null,
 ): number {
   const selected = targetAssessmentId
     ? assessments.filter((assessment) => assessment.id === targetAssessmentId)
     : assessments;
   const selectedIds = new Set(selected.map((assessment) => assessment.id));
-  const covered = effectiveCoverageByItem(allocations);
-  const assessed = selected.reduce((sum, assessment) => sum + assessment.total, 0);
-  const allocated = round2(
-    selected.reduce(
-      (sum, assessment) =>
-        sum +
-        assessment.items.reduce(
-          (itemSum, item) => itemSum + (covered.get(item.id) ?? 0),
-          0,
-        ),
+  const items = selected.flatMap((assessment) =>
+    assessment.items.map((item) => ({ ...item, assessmentId: assessment.id })),
+  );
+  const initialCoverage = effectiveCoverageByItem(allocations);
+  const eligibleLegacyPayments = legacyPayments.filter(
+    (payment) =>
+      (payment.assessmentId !== null && selectedIds.has(payment.assessmentId)) ||
+      (!targetAssessmentId && payment.assessmentId === null),
+  );
+  const reconciled = applyLegacyPaymentsToStatementItems(
+    items,
+    initialCoverage,
+    eligibleLegacyPayments,
+  );
+  return round2(
+    items.reduce(
+      (sum, item) =>
+        sum + Math.max(0, round2(item.amount - (reconciled.coverage.get(item.id) ?? 0))),
       0,
     ),
   );
-  const legacySettled = round2(
-    legacyPayments.reduce((sum, payment) => {
-      if (payment.assessmentId === null) {
-        return targetAssessmentId ? sum : sum + payment.amount;
-      }
-      return selectedIds.has(payment.assessmentId) ? sum + payment.amount : sum;
-    }, 0),
-  );
-  return round2(assessed - allocated - legacySettled);
 }
 
 /** Slack for float noise — money comparisons never trust raw floats. */
