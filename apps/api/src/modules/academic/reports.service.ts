@@ -375,7 +375,7 @@ export class ReportsService {
     // A MAPEH component load represents the parent learning area on DepEd
     // forms. Collapse all four component loads into one parent row; the
     // parent FINAL grade is already stored under the parent subject ID.
-    const subjectById = new Map<string, (typeof publishedLoads)[number]['subject']>();
+    const subjectById = new Map<string, { id: string; code: string; name: string; units: number | null }>();
     for (const load of publishedLoads) {
       const reportSubject = load.subject.parentSubject ?? load.subject;
       if (!subjectById.has(reportSubject.id)) subjectById.set(reportSubject.id, reportSubject);
