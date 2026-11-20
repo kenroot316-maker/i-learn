@@ -82,6 +82,16 @@ describe('explicitPasswordError', () => {
     expect(explicitPasswordError('')).toBe('Password must be at least 10 characters.');
   });
 
+  it('refuses passwords that exceed bcrypt’s 72-byte UTF-8 input limit', () => {
+    expect(explicitPasswordError('a'.repeat(73))).toBe(
+      'Password must not exceed 72 UTF-8 bytes.',
+    );
+    expect(explicitPasswordError('😀'.repeat(19))).toBe(
+      'Password must not exceed 72 UTF-8 bytes.',
+    );
+    expect(explicitPasswordError('😀'.repeat(18))).toBeNull();
+  });
+
   it('refuses the well-known default, literally', () => {
     expect(explicitPasswordError(KNOWN_DEFAULT_PASSWORD)).toContain(
       'well-known default',
