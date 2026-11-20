@@ -338,6 +338,53 @@ export function allocationsForStudentAssessmentItems<T extends { assessmentItemI
   );
 }
 
+/**
+ * Materialize legacy confirmed receipts (pre-PaymentAllocation) against their
+ * linked assessment's fee lines in stable FIFO order. Existing confirmed
+ * allocations are reserved first; legacy receipts only fill remaining room.
+ * The returned per-payment map lets the statement show where each old receipt
+ * was applied without writing synthetic rows into the audit ledger.
+ */
+export function applyLegacyPaymentsToStatementItems(
+  items: Array<{ id: string; assessmentId: string; name: string; amount: number }>,
+  initialCoverage: Map<string, number>,
+  legacyPayments: Array<{
+    id: string;
+    assessmentId: string;
+    amount: number;
+    paidAt: Date | string;
+  }>,
+): { coverage: Map<string, number>; allocationsByPayment: Map<string, Array<{ assessmentItemId: string; itemName: string; amount: number }>> } {
+  const coverage = new Map(initialCoverage);
+  const itemsByAssessment = new Map<string, typeof items>();
+  for (const item of items) {
+    const group = itemsByAssessment.get(item.assessmentId) ?? [];
+    group.push(item);
+    itemsByAssessment.set(item.assessmentId, group);
+  }
+
+  const allocationsByPayment = new Map<string, Array<{ assessmentItemId: string; itemName: string; amount: number }>>();
+  const orderedPayments = [...legacyPayments].sort(
+    (a, b) => new Date(a.paidAt).getTime() - new Date(b.paidAt).getTime() || a.id.localeCompare(b.id),
+  );
+  for (const payment of orderedPayments) {
+    let remaining = Math.max(0, round2(payment.amount));
+    const allocations: Array<{ assessmentItemId: string; itemName: string; amount: number }> = [];
+    for (const item of itemsByAssessment.get(payment.assessmentId) ?? []) {
+      if (remaining <= ALLOCATION_EPSILON) break;
+      const alreadyCovered = coverage.get(item.id) ?? 0;
+      const room = Math.max(0, round2(item.amount - alreadyCovered));
+      const amount = round2(Math.min(room, remaining));
+      if (amount <= ALLOCATION_EPSILON) continue;
+      coverage.set(item.id, round2(alreadyCovered + amount));
+      allocations.push({ assessmentItemId: item.id, itemName: item.name, amount });
+      remaining = round2(remaining - amount);
+    }
+    allocationsByPayment.set(payment.id, allocations);
+  }
+  return { coverage, allocationsByPayment };
+}
+
 export interface StudentStatement {
   student: { id: string; lrn: string | null; firstName: string; lastName: string };
   items: StatementItem[];
@@ -389,6 +436,7 @@ export async function buildStudentStatement(
       select: {
         id: true,
         orNumber: true,
+        assessmentId: true,
         amount: true,
         method: true,
         status: true,
@@ -429,7 +477,7 @@ export async function buildStudentStatement(
     assessments.flatMap((assessment) => assessment.items.map((item) => item.id)),
   );
   const assessmentItemIds = [...studentAssessmentItemIds];
-  const [coverageRows, confirmedPaymentTotals] = await Promise.all([
+  const [coverageRows, legacyPayments, confirmedPaymentTotals] = await Promise.all([
     tx.paymentAllocation.findMany({
       where: {
         assessmentItemId: { in: assessmentItemIds },
@@ -441,19 +489,47 @@ export async function buildStudentStatement(
         payment: { select: { status: true } },
       },
     }),
+    tx.payment.findMany({
+      where: {
+        studentId,
+        status: PaymentStatus.CONFIRMED,
+        assessmentId: { in: assessments.map((assessment) => assessment.id) },
+        allocations: { none: {} },
+      },
+      orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, assessmentId: true, amount: true, paidAt: true },
+    }),
     tx.payment.aggregate({
       where: { studentId, status: PaymentStatus.CONFIRMED },
       _sum: { amount: true },
     }),
   ]);
 
-  const covered = effectiveCoverageByItem(
+  const confirmedCoverage = effectiveCoverageByItem(
     coverageRows.map((allocation) => ({
       assessmentItemId: allocation.assessmentItemId,
       amount: allocation.amount,
       paymentStatus: allocation.payment.status,
     })),
   );
+  const statementItems = assessments.flatMap((assessment) =>
+    assessment.items.map((item) => ({
+      id: item.id,
+      assessmentId: assessment.id,
+      name: item.name,
+      amount: item.amount,
+    })),
+  );
+  const legacyAttribution = applyLegacyPaymentsToStatementItems(
+    statementItems,
+    confirmedCoverage,
+    legacyPayments.flatMap((payment) =>
+      payment.assessmentId
+        ? [{ id: payment.id, assessmentId: payment.assessmentId, amount: payment.amount, paidAt: payment.paidAt }]
+        : [],
+    ),
+  );
+  const covered = legacyAttribution.coverage;
 
   const items: StatementItem[] = assessments.flatMap((a) =>
     a.items.map((i) => {
@@ -479,7 +555,10 @@ export async function buildStudentStatement(
       p.allocations,
       studentAssessmentItemIds,
     );
-    const applied = round2(studentAllocations.reduce((s, a) => s + a.amount, 0));
+    const displayedAllocations = studentAllocations.length
+      ? studentAllocations
+      : (legacyAttribution.allocationsByPayment.get(p.id) ?? []);
+    const applied = round2(displayedAllocations.reduce((s, a) => s + a.amount, 0));
     return {
       id: p.id,
       orNumber: p.orNumber,
@@ -489,9 +568,9 @@ export async function buildStudentStatement(
       reference: p.reference,
       note: p.note,
       paidAt: p.paidAt.toISOString(),
-      allocations: studentAllocations.map((a) => ({
+      allocations: displayedAllocations.map((a) => ({
         assessmentItemId: a.assessmentItemId,
-        itemName: a.assessmentItem.name,
+        itemName: 'assessmentItem' in a ? a.assessmentItem.name : a.itemName,
         amount: a.amount,
       })),
       unallocated: Math.max(0, round2(p.amount - applied)),
