@@ -253,6 +253,18 @@ async function main() {
   }
   ctx.sectionId = ctx.open.sectionId;
   ctx.loadId = ctx.open.loadId;
+  const campusAdminManualMark = await call(campusAdmin.token, '/attendance/mark', {
+    method: 'POST',
+    body: { loadId: ctx.loadId, date: manilaDay(), records: [] },
+  });
+  checkEq('Campus Admin can oversee but cannot manually alter learner attendance',
+    campusAdminManualMark.status, 403);
+  const campusAdminOpenSession = await call(campusAdmin.token, '/attendance/sessions', {
+    method: 'POST',
+    body: { loadId: ctx.loadId, date: manilaDay() },
+  });
+  checkEq('Campus Admin cannot open a faculty roll-call session',
+    campusAdminOpenSession.status, 403);
   checkEq('the seeded session carries a timetable window', ctx.open.startsAt !== null, true);
 
   const students = await call(faculty.token, '/students');
