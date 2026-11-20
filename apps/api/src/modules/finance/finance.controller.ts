@@ -1448,7 +1448,8 @@ export class FinanceController {
   async agingCsv(@Res({ passthrough: true }) res: Response) {
     const report = await this.agingPayload(requireTenantCampusId());
     const escape = (value: unknown): string => {
-      const text = value === null || value === undefined ? '' : String(value);
+      let text = value === null || value === undefined ? '' : String(value);
+      if (/^[\t\r ]*[=+\-@]/.test(text)) text = `'${text}`;
       return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
     const lines = [
