@@ -77,4 +77,56 @@ describe('buildGradesPayload MAPEH publication', () => {
       }),
     }));
   });
+
+  it('counts the reviewed MAPEH parent aggregate once in the portal GWA', async () => {
+    const components = [{ id: 'sub-music' }, { id: 'sub-arts' }];
+    const parent = {
+      id: 'sub-mapeh', code: 'MAPEH', name: 'MAPEH', units: null,
+      parentSubjectId: null, components, parentSubject: null,
+    };
+    const makeSubject = (id: string, name: string) => ({
+      id, code: id.toUpperCase(), name, units: null, parentSubjectId: parent.id,
+      components: [], parentSubject: { id: parent.id, components },
+    });
+    const makeGrade = (subject: any, subjectId: string, loadId: string, final: number) => ({
+      enrollmentId: 'enr-1', sectionSubjectId: loadId, subjectId, component: 'FINAL',
+      rawScore: final, baseScore: 100, transmuted: final, remarks: 'Passed', lockedAt: null,
+      subject, termId: 'term-q1',
+      term: {
+        id: 'term-q1', code: 'Q1', type: 'QUARTER',
+        startsAt: new Date('2026-06-01T00:00:00.000Z'),
+        endsAt: new Date('2026-08-31T00:00:00.000Z'),
+        academicYear: { code: '2026-2027' },
+      },
+      enrollment: { section: { id: 'sec-1', levelType: 'JHS' } },
+    });
+    const tx = {
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enr-1' }]) },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([
+          makeGrade(parent, parent.id, 'load-music', 90),
+          makeGrade(makeSubject('sub-music', 'Music'), 'sub-music', 'load-music', 80),
+          makeGrade(makeSubject('sub-arts', 'Arts'), 'sub-arts', 'load-arts', 100),
+        ]),
+      },
+      classRecordReview: {
+        findMany: jest.fn(async (args: any) =>
+          args.where.status === 'REVIEWED'
+            ? [{ sectionSubjectId: 'load-music' }, { sectionSubjectId: 'load-arts' }]
+            : [],
+        ),
+      },
+      sectionSubject: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'load-music', subjectId: 'sub-music' },
+          { id: 'load-arts', subjectId: 'sub-arts' },
+        ]),
+      },
+    } as any;
+
+    const payload = await buildGradesPayload(tx, 'student-1');
+
+    expect(payload.terms[0].subjects).toHaveLength(3);
+    expect(payload.terms[0].gwa).toBe(90);
+  });
 });
