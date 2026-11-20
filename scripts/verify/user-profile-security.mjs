@@ -500,8 +500,12 @@ async function main() {
       body: { firstName: 'Unauthorized Student Edit' },
     })).status === 403);
 
-  expectStatus('faculty can read a learner profile within the same campus',
+  expectStatus('faculty assigned to a learner can read that learner profile',
     await call(faculty.token, `/profiles/${encodeURIComponent(mariaProfile.personId)}`), [200]);
+
+  check('same-campus faculty without an assigned load or advisee relationship cannot read a learner profile',
+    (await call(reactivatedSession.token,
+      `/profiles/${encodeURIComponent(mariaProfile.personId)}`)).status === 404);
 
   check('Main Campus administrator cannot read a North Campus student profile',
     (await call(campusAdmin.token, `/profiles/${encodeURIComponent(pedroProfile.personId)}`)).status === 404);
