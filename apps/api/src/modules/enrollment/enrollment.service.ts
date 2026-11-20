@@ -302,18 +302,36 @@ export class EnrollmentService {
 
       const data: Prisma.EnrollmentUncheckedUpdateInput = {};
       let movedTo: SectionRow | null = null;
-      if (dto.sectionId && dto.sectionId !== enrollment.sectionId) {
-        await this.lockSectionCapacity(tx, dto.sectionId);
-        const section = await this.loadSection(tx, dto.sectionId);
+      const nextStatus = dto.status ?? enrollment.status;
+      const sectionChanged = Boolean(dto.sectionId && dto.sectionId !== enrollment.sectionId);
+
+      if (sectionChanged) {
+        await this.lockSectionCapacity(tx, dto.sectionId!);
+        const section = await this.loadSection(tx, dto.sectionId!);
         if (section.academicYearId !== enrollment.academicYearId) {
           throw new BadRequestException(
             'A learner can only move between sections of the same school year.',
           );
         }
-        await this.assertCapacity(tx, section, 1);
+        // Only an enrollment that will occupy a seat consumes capacity.
+        // Moving a dropped/transferred/graduated record must not reserve one.
+        if (nextStatus === EnrollmentStatus.ENROLLED) {
+          await this.assertCapacity(tx, section, 1);
+        }
         data.sectionId = section.id;
         movedTo = section;
+      } else if (
+        nextStatus === EnrollmentStatus.ENROLLED &&
+        enrollment.status !== EnrollmentStatus.ENROLLED
+      ) {
+        // Re-activating a previously inactive enrollment consumes a seat too.
+        // Lock the section before counting so this path serializes with create,
+        // batch enrollment, and other status transitions.
+        await this.lockSectionCapacity(tx, enrollment.sectionId);
+        const section = await this.loadSection(tx, enrollment.sectionId);
+        await this.assertCapacity(tx, section, 1);
       }
+
       if (dto.status) data.status = dto.status;
 
       const updated = await tx.enrollment.update({
