@@ -1097,3 +1097,157 @@ Before implementation, approve:
 - access-log retention and authorized audit viewers.
 
 **Local test note:** the current execution computer has no checked-out `i-learn` repository. The repository is accessible through GitHub integration, but this environment cannot run its package scripts against the actual source without a verified local checkout and dependencies. No build or test result is claimed. Do not deploy a preview merely to simulate local tests.
+
+
+### Authorization and privacy verification plan for confidential case workflows (2026-11-20)
+
+This is a pre-implementation test specification. Test names and fixtures below are proposed; they are not evidence that these endpoints or tables currently exist. Run all tests only against disposable test databases and synthetic people/cases. Never seed real student welfare or discipline narratives into CI.
+
+#### 1. Required synthetic fixture set
+
+Create isolated campuses `CAMPUS_A` and `CAMPUS_B`, synthetic students `STUDENT_A` and `STUDENT_B`, and distinct synthetic accounts:
+
+- `REPORTER_A`: authorized to submit a report in Campus A, no case-review access.
+- `REVIEWER_A`: active Discipline duty grant in Campus A, assigned to one Discipline case only.
+- `WELFARE_OFFICER_A`: active Student Welfare duty grant in Campus A, assigned to one Welfare case only.
+- `UNASSIGNED_REVIEWER_A`: eligible Discipline reviewer in Campus A, assigned to no case.
+- `REVOKED_REVIEWER_A`: formerly assigned, grant revoked before request.
+- `EXPIRED_REVIEWER_A`: formerly assigned, grant expired before request.
+- `DECISION_MAKER_A`: separate decision capability, not the primary investigator.
+- `INVESTIGATOR_DECISION_CONFLICT_A`: investigator with no decision exception.
+- `APPEAL_REVIEWER_A`: independent appeal reviewer.
+- `CAMPUS_ADMIN_A` and `SUPER_ADMIN`: administrative accounts without routine case-narrative access.
+- `GUARDIAN_LINKED_A`: synthetic guardian with an ordinary linked child record but no approved confidential-disclosure authority.
+- `INACTIVE_USER_A`: deactivated account with stale token.
+- `CAMPUS_B_USER`: valid account for Campus B.
+
+Use unique opaque IDs and synthetic content markers such as `DISCIPLINE_SECRET_A_001` and `WELFARE_SECRET_A_001` so tests can search responses, logs, exports, traces, and errors for leakage.
+
+#### 2. Endpoint authorization matrix
+
+| Test ID | Setup / request | Expected result |
+|---|---|---|
+| AUTH-001 | Active assigned Discipline reviewer reads assigned Discipline case | Allow only permitted summary fields |
+| AUTH-002 | Same reviewer reads a different unassigned Discipline case | Deny / indistinguishable not-found |
+| AUTH-003 | Eligible but unassigned reviewer reads a case | Deny |
+| AUTH-004 | Discipline reviewer requests Welfare case or Welfare evidence | Deny |
+| AUTH-005 | Welfare officer requests Discipline case or Discipline evidence | Deny |
+| AUTH-006 | Campus A reviewer changes URL/body campus ID to Campus B | Deny; server ignores caller-supplied tenant |
+| AUTH-007 | Campus B account requests Campus A case by guessed opaque ID | Deny without confirming existence |
+| AUTH-008 | Campus Admin or Super Admin without case duty reads narrative | Deny |
+| AUTH-009 | Reporter attempts to decide their own report | Deny |
+| AUTH-010 | Investigator attempts to decide same case without approved exception | Deny |
+| AUTH-011 | Original decision-maker attempts to review their own appeal | Deny |
+| AUTH-012 | Independent appeal reviewer with current assignment reads appeal scope | Allow only appeal-authorized fields |
+| AUTH-013 | Inactive account reuses previously valid JWT | Deny |
+| AUTH-014 | User's campus or role changes while token remains valid | New request uses current DB account state; stale scope denied |
+| AUTH-015 | Request omits tenant context | Deny |
+| AUTH-016 | Caller supplies actorId, approvedBy, status, finding, or decision fields in create DTO | Reject unknown/forbidden fields; never trust caller identity or lifecycle |
+| AUTH-017 | Caller requests page size above configured maximum or manipulates cursor | Reject or clamp per documented contract; never broaden scope |
+| AUTH-018 | Repeated denied requests attempt ID enumeration | Rate limit and avoid existence disclosure |
+
+#### 3. Grant and assignment lifecycle tests
+
+| Test ID | Scenario | Expected result |
+|---|---|---|
+| GRANT-001 | User requests own duty grant and attempts self-approval | Approval denied |
+| GRANT-002 | Approver attempts to grant capabilities beyond their delegation | Denied |
+| GRANT-003 | Grant approved but effectiveFrom is in the future | No access before effective time |
+| GRANT-004 | Grant expires while user session remains active | Next request denied |
+| GRANT-005 | Grant is revoked while session remains active | Next request denied immediately |
+| GRANT-006 | Grant is suspended | Reads and writes denied |
+| GRANT-007 | Grant renewal requested after expiry | Requires a new approval and effective period |
+| GRANT-008 | Assignment is ended/reassigned | Former assignee loses access; new assignee gains only approved scope |
+| GRANT-009 | Assignment exists but matching domain duty grant is absent | Deny |
+| GRANT-010 | Duty grant exists but case assignment is absent | Case-level access denied |
+| GRANT-011 | Assignment has future start or past end time | Deny outside effective interval |
+| GRANT-012 | User is a case subject, reporter, or declared conflicted participant | Deny conflicting duties unless separately approved exception exists |
+| GRANT-013 | Concurrent revoke and sensitive read occur | Define and test a transaction/authorization ordering; after revocation commits, subsequent requests deny |
+| GRANT-014 | Revocation is attempted by unauthorized actor | Deny and log governance event without case narrative |
+
+#### 4. Evidence security tests
+
+- EVID-001: assigned reviewer with matching evidence capability can retrieve permitted evidence.
+- EVID-002: assigned reviewer without evidence capability cannot retrieve content.
+- EVID-003: unassigned reviewer cannot retrieve content even with a guessed evidence ID.
+- EVID-004: Discipline evidence route cannot retrieve Welfare object keys and vice versa.
+- EVID-005: Campus B user cannot retrieve Campus A evidence.
+- EVID-006: expired/revoked grant blocks a previously issued download URL or token at retrieval time; if proxy streaming is used, authorization is checked before bytes are returned.
+- EVID-007: pending, quarantined, rejected, or malware-positive objects cannot be downloaded.
+- EVID-008: object keys and signed URLs never appear in API list responses, audit events, error bodies, or browser-visible permanent state.
+- EVID-009: MIME type, extension, actual content, byte size, and hash are verified server-side; client declarations are not trusted.
+- EVID-010: evidence access event is committed before content delivery; if logging fails, fail closed.
+- EVID-011: storage bucket/object ACL does not permit public or cross-domain reads.
+- EVID-012: abandoned upload intents cannot be used after expiry or assignment revocation.
+
+#### 5. Guardian/student disclosure tests — blocked until policy approval
+
+Do not create guardian/student disclosure endpoints yet. When approved, require tests that prove:
+- an ordinary GuardianStudent link alone does not authorize confidential case disclosure;
+- the relationship is current, verified, campus-consistent, and within approved legal authority scope;
+- multiple guardians, disputed links, expired authority, and restricted welfare cases are handled explicitly;
+- a guardian cannot see another student's statement, identifying details, or evidence;
+- a student/guardian sees only the approved disclosure DTO and never internal reviewer notes, reporter identity, witness material, or restricted safeguarding details;
+- access is revoked when authority or relationship status changes;
+- every disclosure is auditable with recipient, scope, authority basis, actor, and timestamp without copying narrative into general audit.
+
+Until these policies are approved, the expected test for every proposed disclosure route is **route absent / not registered**.
+
+#### 6. PostgreSQL RLS and tenant-integrity tests
+
+Run against the same PostgreSQL version and transaction/query patterns intended for production, but only in disposable CI:
+- RLS is both enabled and forced on every confidential table.
+- A query without transaction-local tenant context returns no rows and cannot write.
+- Campus A context cannot select, insert, update, or delete Campus B rows.
+- Child rows with Campus A and a Campus B parent are rejected by composite foreign keys.
+- Nested relation includes, aggregate counts, relation filters, exports, and evidence metadata obey the same tenant boundary.
+- A pooled connection reused after Campus A request cannot leak Campus A context into the next Campus B request; transaction-local settings reset at transaction end.
+- Application service role cannot bypass RLS for ordinary case reads; any narrowly privileged migration/maintenance path is separately controlled and tested.
+- Cross-domain repositories cannot join or enumerate the other domain's records.
+- RLS policies deny when tenant context is empty, malformed, or not a valid campus identifier.
+
+#### 7. Audit, privacy, and error-leakage tests
+
+For every allow and deny test, inspect HTTP response, server logs, traces, metrics labels, exception messages, general audit feed, and exports:
+- No statement text, welfare note, evidence filename/key, student name, guardian detail, or decision rationale appears outside its authorized field scope.
+- General audit events contain only approved governance metadata and opaque references.
+- Confidential access log captures actor, target opaque ID, action/field group, purpose, result, and timestamp; no copied request body or narrative.
+- Failed access attempts are logged without revealing whether a guessed case exists to the caller.
+- Responses use `Cache-Control: no-store` and are not stored in shared CDN/browser caches.
+- Search indexing, analytics, error-reporting, and client telemetry do not ingest sensitive content.
+- Exports use the same authorization query and field allowlist as interactive reads; no broader export privilege by accident.
+- Audit/event rows cannot be updated or deleted by ordinary application roles; corrections append new events.
+
+#### 8. Concurrency and state-transition tests
+
+Use barriers/latches to make races deterministic rather than relying on timing sleeps:
+- Two reviewers concurrently accept one assignment: only one valid acceptance.
+- Revoke a grant while a reviewer attempts a transition: one serializable ordering, with no successful action after revocation has committed.
+- Two decision requests on the same case/version: one succeeds; the stale request receives conflict.
+- Appeal creation races case closure: behavior follows approved lifecycle and produces one consistent state.
+- Evidence download races assignment end: no new download begins after access revocation is committed.
+- Two different cases can progress concurrently without cross-case lock contention or tenant leakage.
+
+#### 9. Test implementation layers and release gates
+
+**Unit tests**
+- Capability evaluator, domain isolation, conflict checks, lifecycle transition validator, field allowlist, guardian-authority evaluator (only after policy approval).
+
+**API integration tests**
+- Authenticated requests with real NestJS guards/services, synthetic JWTs, disposable PostgreSQL, RLS active, and real Prisma query shapes.
+
+**Storage integration tests**
+- Private test bucket, upload intent expiry, quarantine, malware fixture, retrieval authorization, revoked-token behavior.
+
+**Browser end-to-end tests**
+- Role-specific navigation, no links to unauthorized domains, no sensitive content flash during loading/switching, safe error/empty states, session changes, responsive layouts.
+
+**Release gates**
+1. All unit and integration tests pass on the exact PR head.
+2. RLS tests run with a non-owner application database role and prove tenant isolation.
+3. Storage tests prove private-by-default and revocation behavior.
+4. Browser tests cover each approved role and mobile/desktop layouts.
+5. Security review inspects DTOs, queries, logs, exports, and object-store policies.
+6. No production migration or deployment occurs until explicitly approved.
+
+**Test implementation boundary:** these cases must not be represented as passing until actual executable tests exist and have been run. No sensitive endpoints or schema should be implemented solely to make this test plan executable before policy approval.
