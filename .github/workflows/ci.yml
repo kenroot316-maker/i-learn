@@ -212,6 +212,9 @@ jobs:
       - name: Verify admission-table RLS denies cross-campus access
         run: node scripts/verify/admissions-rls.mjs
 
+      - name: Verify network-wide rows require tenant-less write context
+        run: node scripts/verify/network-null-scope-rls.mjs
+
       - name: Build applications with a local same-origin API proxy
         env:
           API_PROXY_TARGET: http://localhost:4000
