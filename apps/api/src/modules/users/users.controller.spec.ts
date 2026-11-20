@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { UsersController } from './users.controller';
 import { KNOWN_DEFAULT_PASSWORD } from './passwords';
@@ -26,6 +27,7 @@ describe('UsersController session generation', () => {
     user: {
       findUnique: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
       findUniqueOrThrow: jest.fn(),
       create: jest.fn(),
     },
@@ -43,6 +45,7 @@ describe('UsersController session generation', () => {
     jest.clearAllMocks();
     prisma.user.findUnique.mockResolvedValue({ ...target });
     prisma.user.update.mockResolvedValue({ ...target, active: false, sessionGeneration: 1 });
+    prisma.user.updateMany.mockResolvedValue({ count: 1 });
     prisma.user.findUniqueOrThrow.mockResolvedValue({
       ...target,
       active: false,
@@ -127,6 +130,20 @@ describe('UsersController session generation', () => {
     expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
+  it('rejects an administrator reset when the target changed after authorization checks', async () => {
+    prisma.user.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(
+      controller.resetPassword(
+        target.id,
+        { newPassword: 'A-strong-new-password-42' },
+        { user: admin } as never,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
   it('increments the session generation when an administrator resets a password', async () => {
     prisma.user.findUnique.mockResolvedValueOnce({
       ...target,
@@ -139,8 +156,15 @@ describe('UsersController session generation', () => {
       { user: admin } as never,
     );
 
-    const [input] = prisma.user.update.mock.calls[0];
-    expect(input.where).toEqual({ id: target.id });
+    const [input] = prisma.user.updateMany.mock.calls[0];
+    expect(input.where).toEqual({
+      id: target.id,
+      passwordHash: target.passwordHash,
+      sessionGeneration: target.sessionGeneration,
+      role: target.role,
+      campusId: target.campusId,
+      organizationId: target.organizationId,
+    });
     expect(input.data.passwordHash).toEqual(expect.any(String));
     expect(input.data.passwordHash).not.toBe('A-strong-new-password-42');
     expect(input.data.sessionGeneration).toEqual({ increment: 1 });
