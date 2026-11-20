@@ -460,6 +460,7 @@ export class GradingService {
 
       let saved = 0;
       let cleared = 0;
+      const changes: Array<Record<string, unknown>> = [];
       for (const [key, entry] of wanted) {
         if (!studentByEnrollment.has(entry.enrollmentId)) {
           throw new BadRequestException(
@@ -487,7 +488,7 @@ export class GradingService {
         }
         if (current && rawScore === current.rawScore && baseScore === current.baseScore) continue;
 
-        await tx.grade.upsert({
+        const written = await tx.grade.upsert({
           where: {
             enrollmentId_subjectId_termId_component: {
               enrollmentId: entry.enrollmentId,
@@ -508,11 +509,19 @@ export class GradingService {
             rawScore,
             baseScore,
           },
+          select: { id: true },
+        });
+        changes.push({
+          gradeId: written.id,
+          enrollmentId: entry.enrollmentId,
+          component: entry.component,
+          before: current ? { rawScore: current.rawScore, baseScore: current.baseScore } : null,
+          after: { rawScore, baseScore },
         });
         if (rawScore === null) cleared += 1;
         else saved += 1;
       }
-      return { scope, saved, cleared, submitted: wanted.size, filledBefore };
+      return { scope, saved, cleared, submitted: wanted.size, filledBefore, changes };
     });
 
     await this.record(campusId, caller, 'grade.scores_saved', 'Grade', result.scope.loadId, {
@@ -529,6 +538,7 @@ export class GradingService {
         cleared: result.cleared,
         untouched: result.submitted - result.saved - result.cleared,
       },
+      changes: result.changes,
     });
     return result;
   }
