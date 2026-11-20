@@ -84,6 +84,7 @@ enum ScanResult {
   NOT_ENROLLED
   WRONG_SECTION
   TOO_EARLY
+  IN_REQUIRED
   CLOSED
 }
 
