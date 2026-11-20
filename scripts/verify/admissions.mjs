@@ -170,6 +170,12 @@ async function main() {
     clearedWindow.academicYearId === null &&
     clearedWindow.submissionCap === null &&
     clearedWindow.bannerAssetId === null);
+  expectStatus('registrar can return the synthetic future window to draft after its CRUD checks',
+    await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+      method: 'PATCH',
+      body: { status: 'DRAFT' },
+    }), [200]);
+
   const facultyWindowCreate = await call(faculty.accessToken, '/admissions/windows', {
     method: 'POST',
     body: {
