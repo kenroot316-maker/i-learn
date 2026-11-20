@@ -193,6 +193,31 @@ class PaymentHistoryQueryDto {
   cursorId?: string;
 }
 
+/**
+ * One canonical filter builder for both the paginated register and its full CSV
+ * export. Keep tenant scope, date semantics, method/status and text search in
+ * one place so the two representations cannot silently drift apart.
+ */
+function buildPaymentHistoryWhere(
+  campusId: string,
+  query: Pick<PaymentHistoryQueryDto, 'from' | 'to' | 'method' | 'status' | 'search'>,
+): Prisma.PaymentWhereInput {
+  const where: Prisma.PaymentWhereInput = { campusId };
+  if (query.method) where.method = query.method;
+  if (query.status) where.status = query.status;
+  applyPaymentHistoryDateRange(where, query.from, query.to);
+  const search = query.search?.trim();
+  if (search) {
+    where.OR = [
+      { orNumber: { contains: search, mode: 'insensitive' } },
+      { reference: { contains: search, mode: 'insensitive' } },
+      { student: { person: { firstName: { contains: search, mode: 'insensitive' } } } },
+      { student: { person: { lastName: { contains: search, mode: 'insensitive' } } } },
+    ];
+  }
+  return where;
+}
+
 export class CreateFeeItemDto {
   @IsString()
   @IsNotEmpty()
@@ -882,19 +907,7 @@ export class FinanceController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const campusId = requireTenantCampusId();
-    const search = query.search?.trim();
-    const where: Prisma.PaymentWhereInput = { campusId };
-    if (query.method) where.method = query.method;
-    if (query.status) where.status = query.status;
-    applyPaymentHistoryDateRange(where, query.from, query.to);
-    if (search) {
-      where.OR = [
-        { orNumber: { contains: search, mode: 'insensitive' } },
-        { reference: { contains: search, mode: 'insensitive' } },
-        { student: { person: { firstName: { contains: search, mode: 'insensitive' } } } },
-        { student: { person: { lastName: { contains: search, mode: 'insensitive' } } } },
-      ];
-    }
+    const where = buildPaymentHistoryWhere(campusId, query);
     return withTenant(this.prisma, campusId, async (tx) => {
       const rows = await tx.payment.findMany({
         where,
@@ -972,18 +985,7 @@ export class FinanceController {
         'cursorPaidAt must be a canonical ISO UTC timestamp with milliseconds.',
       );
     }
-    const where: Prisma.PaymentWhereInput = { campusId };
-    if (query.method) where.method = query.method;
-    if (query.status) where.status = query.status;
-    applyPaymentHistoryDateRange(where, query.from, query.to);
-    if (search) {
-      where.OR = [
-        { orNumber: { contains: search, mode: 'insensitive' } },
-        { reference: { contains: search, mode: 'insensitive' } },
-        { student: { person: { firstName: { contains: search, mode: 'insensitive' } } } },
-        { student: { person: { lastName: { contains: search, mode: 'insensitive' } } } },
-      ];
-    }
+    const where = buildPaymentHistoryWhere(campusId, query);
     if (cursorDate && query.cursorId) {
       where.AND = [
         {
