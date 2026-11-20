@@ -490,3 +490,60 @@ Exact-head execution remains pending.
 - The School Decision Center must not display invented case counts or repurpose unrelated attendance/academic records as disciplinary incidents. Those records have different meanings and access requirements.
 - Discipline oversight is therefore intentionally not represented as live data yet. A real implementation requires an explicit product decision on the case lifecycle, authorized roles, student/guardian visibility, confidentiality, retention, correction/appeal handling, and append-only audit requirements before schema or UI work begins.
 - This discovery changes documentation only; it does not create, expose, or modify student disciplinary data. No production data or deployment was changed.
+
+
+### Discipline and Student Welfare — proposed design (2026-11-20)
+
+**Implementation status: design only.** The current Prisma schema and API do not contain a dedicated discipline case register. Do not treat attendance marks, excuse letters, grades, or task activity as disciplinary evidence. No student case records are created by this design note.
+
+#### Purpose and scope
+
+Provide a confidential, campus-scoped process for recording a reported student-welfare or conduct concern, documenting a fair review, recording an authorized outcome, and tracking follow-up. The system must distinguish a report/allegation from a verified finding. A report is not proof of misconduct and must not automatically change a student's academic, attendance, enrollment, or finance status.
+
+#### Proposed case lifecycle
+
+1. **Draft** — reporter saves an incomplete report; visible only to its author and explicitly assigned case staff.
+2. **Submitted** — report is timestamped and becomes immutable as an original submission; later corrections are separate entries.
+3. **Triage** — an authorized welfare lead checks urgency, conflicts of interest, duplicate reports, and whether the matter belongs in this module.
+4. **Under review** — an assigned reviewer records interviews, statements, evidence references, and actions taken. Each item records its author, timestamp, source, and confidentiality classification.
+5. **Awaiting decision** — reviewer submits a factual summary; a separate authorized decision-maker records the outcome and reason. No self-approval where the campus policy requires separation.
+6. **Action / follow-up** — only approved, policy-defined supportive or disciplinary actions are tracked, with owner and review date.
+7. **Closed** — closure reason and outstanding follow-up are recorded; reopening requires authority and a reason.
+8. **Appeal / correction** — a student or authorized guardian can request review of a decision or factual record. The original decision remains visible to authorized reviewers; a new reviewer and outcome are recorded rather than overwriting history.
+
+Emergency safeguarding concerns must follow the school's approved safeguarding and emergency procedure. The software must not imply that filing a case is a substitute for immediate human intervention or legally required reporting.
+
+#### Proposed access boundaries (require campus approval before implementation)
+
+- **Reporter:** create and view own draft/submission status; no automatic access to the full case after assignment.
+- **Assigned case reviewer / designated welfare officer:** access only cases assigned to them and only fields needed for the review.
+- **Principal or formally delegated decision-maker:** access cases within the campus and scope of their authority; make decisions only when not conflicted.
+- **Campus Admin:** operational oversight and permission administration, but not blanket access to confidential narratives or evidence by virtue of the admin role alone.
+- **Super Admin:** platform operations and tenant configuration, not routine access to student case narratives. Any exceptional break-glass access must be separately authorized, reasoned, time-limited, and audited.
+- **Faculty:** submit a concern and see only a minimal status/next-step response unless explicitly assigned and authorized.
+- **Student / guardian:** access to a carefully defined notice, their own permitted statements, decision summary, and appeal route; never another student's identity, statements, or evidence. Exact disclosure rules require school approval.
+- **Registrar, Accounting, HR, and other staff:** no access unless a narrowly scoped duty and permission is explicitly granted.
+
+Role names alone are insufficient. Authorization must combine campus scope, case assignment, relationship, case state, field classification, and explicit permission. Deny by default.
+
+#### Proposed record and audit structure
+
+- Case: opaque ID, campus, reporter, affected student(s), category, incident date/time and location, report timestamp, current state, assigned reviewer, urgency, and policy version.
+- Separate statement/evidence records: source, author, captured timestamp, evidence type, secure storage reference, access classification, and integrity metadata. Avoid storing unnecessary sensitive details in general audit metadata.
+- Separate decision/action records: decision-maker, outcome, reason, effective date, review date, and linked policy version.
+- Append-only events: submission, assignment, access to restricted evidence, status transition, decision, disclosure, export, correction, appeal, and closure. Record actor, role, campus, timestamp, reason, and correlation ID; never put full confidential narrative or evidence contents into the general audit log.
+- Retention and legal hold: configurable, approved retention schedule; deletion/archival must preserve any required legal hold and an auditable disposition record. Do not invent a retention period in code.
+
+#### Required safeguards and acceptance checks
+
+- Tenant RLS on every case-owned table and explicit campus checks in every service query.
+- Field-level authorization and audited access to sensitive narratives/evidence; list endpoints return only minimum necessary fields.
+- No broad campus-wide case list for ordinary staff; assignment and permission filters are server-enforced.
+- No student-facing or guardian-facing disclosure until the school's disclosure policy and relationship checks are approved.
+- No automatic sanctions, grade/attendance changes, enrollment holds, or parent notifications triggered solely by a report.
+- Idempotent transitions, concurrency protection, reason-required decisions, conflict-of-interest handling, and immutable correction/appeal history.
+- Tests must cover cross-campus access denial, unassigned staff denial, guardian-child boundary, student boundary, conflicted reviewer denial, audit completeness, evidence download authorization, and no side effects on academic/attendance/finance records.
+
+#### Decisions required before schema/API implementation
+
+The school must approve: (1) whether this module covers discipline only or both discipline and broader student welfare; (2) the designated reviewer and decision-maker roles, including delegation and conflict rules; (3) which case categories and outcome types are permitted; (4) exactly what students and guardians can see and appeal; (5) emergency escalation and notification rules; (6) evidence types and secure-storage requirements; and (7) retention, legal-hold, and closure rules. Until those decisions are supplied, implement no case tables, case endpoints, student-facing disclosure, or disciplinary actions.
