@@ -30,7 +30,7 @@ describe('RateLimiter', () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
     try {
-      for (let i = 0; i < 5_001; i += 1) {
+      for (let i = 0; i < 5_002; i += 1) {
         RateLimiter.check(`short-lived:${i}`, 1, 1);
       }
       jest.advanceTimersByTime(2);
