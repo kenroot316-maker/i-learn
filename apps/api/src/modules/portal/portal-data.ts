@@ -406,24 +406,33 @@ export async function buildAttendancePayload(tx: Tx, studentId: string): Promise
       recent: [],
     };
   }
-  const records = await tx.attendanceRecord.findMany({
-    where: { enrollmentId: { in: enrollments.map((e) => e.id) } },
-    include: { subject: { select: { code: true, name: true } } },
-    orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-    take: 400,
-  });
-
   // The attendance month is the Manila calendar month containing now — on a
   // UTC host a naive local month lags Manila by 8h until 08:00 (and at every
   // month boundary stamps the wrong month for the 00:00–08:00 window).
   const today = manilaDayOf(new Date());
-  const { start: monthStart } = manilaMonthWindow(today);
+  const { start: monthStart, end: monthEnd } = manilaMonthWindow(today);
+  // Keep the monthly aggregate independent from the bounded recent-activity
+  // list. A busy learner can have more than 400 records in one month; deriving
+  // the summary from a capped history silently undercounts attendance.
+  const [monthRecords, records] = await Promise.all([
+    tx.attendanceRecord.findMany({
+      where: {
+        enrollmentId: { in: enrollments.map((e) => e.id) },
+        date: { gte: monthStart, lt: monthEnd },
+      },
+      select: { status: true },
+    }),
+    tx.attendanceRecord.findMany({
+      where: { enrollmentId: { in: enrollments.map((e) => e.id) } },
+      include: { subject: { select: { code: true, name: true } } },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+      take: 30,
+    }),
+  ]);
   const summary = { PRESENT: 0, LATE: 0, ABSENT: 0, EXCUSED: 0, total: 0, rate: null as number | null, month: `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}` };
-  for (const r of records) {
-    if (r.date >= monthStart) {
-      summary[r.status] += 1;
-      summary.total += 1;
-    }
+  for (const record of monthRecords) {
+    summary[record.status] += 1;
+    summary.total += 1;
   }
   if (summary.total > 0) {
     summary.rate = Math.round((summary.PRESENT / summary.total) * 1000) / 10;
@@ -431,7 +440,7 @@ export async function buildAttendancePayload(tx: Tx, studentId: string): Promise
 
   return {
     summary,
-    recent: records.slice(0, 30).map((r) => ({
+    recent: records.map((r) => ({
       id: r.id,
       date: r.date.toISOString(),
       subjectCode: r.subject?.code ?? null,
