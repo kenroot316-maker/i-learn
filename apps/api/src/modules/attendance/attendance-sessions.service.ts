@@ -217,13 +217,14 @@ export class AttendanceSessionsService {
             select: {
               date: true,
               loadId: true,
+              subjectId: true,
               enrollment: { select: { sectionId: true } },
             },
           })
         : [];
       const markedByScope = new Map<string, number>();
       for (const record of recordCounts) {
-        const key = `${record.enrollment.sectionId}:${record.loadId ?? 'homeroom'}:${isoDay(record.date)}`;
+        const key = `${record.enrollment.sectionId}:${record.loadId ?? 'homeroom'}:${record.subjectId ?? 'no-subject'}:${isoDay(record.date)}`;
         markedByScope.set(key, (markedByScope.get(key) ?? 0) + 1);
       }
 
@@ -249,7 +250,7 @@ export class AttendanceSessionsService {
           closedAt: session.closedAt,
           marked:
             markedByScope.get(
-              `${session.sectionId}:${session.loadId ?? 'homeroom'}:${isoDay(session.date)}`,
+              `${session.sectionId}:${session.loadId ?? 'homeroom'}:${session.load?.subjectId ?? 'no-subject'}:${isoDay(session.date)}`,
             ) ?? 0,
         })),
       };
@@ -350,7 +351,7 @@ export class AttendanceSessionsService {
         };
       });
 
-      const marked = rows.filter((row) => row.scanned).length;
+      const marked = rows.filter((row) => row.marked).length;
       const present = rows.filter(
         (row) => row.status === AttendanceStatus.PRESENT || row.status === AttendanceStatus.LATE,
       ).length;
