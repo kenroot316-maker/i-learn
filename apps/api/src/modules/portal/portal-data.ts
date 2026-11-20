@@ -151,9 +151,14 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
   const grades = await tx.grade.findMany({
     where: { enrollmentId: { in: enrollmentIds } },
     include: {
-      subject: { select: { id: true, code: true, name: true, units: true } },
+      subject: {
+        select: {
+          id: true, code: true, name: true, units: true, parentSubjectId: true,
+          components: { select: { id: true } },
+        },
+      },
       term: { select: { id: true, code: true, type: true, startsAt: true, endsAt: true, academicYear: { select: { code: true } } } },
-      enrollment: { select: { section: { select: { levelType: true } } } },
+      enrollment: { select: { section: { select: { id: true, levelType: true } } } },
     },
   });
 
@@ -173,9 +178,16 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
       .filter((review) => review.status === 'REVIEWED')
       .map((review) => `${review.sectionSubjectId}:${review.termId}`),
   );
-  const publishedGrades = grades.filter((grade) =>
-    grade.lockedAt !== null || publishedReviews.has(`${grade.sectionSubjectId}:${grade.termId}`),
-  );
+  const publishedGrades = grades.filter((grade) => {
+    const isMapehParent = grade.subject.components.length > 0;
+    if (isMapehParent) {
+      // A computed MAPEH parent FINAL is only publishable when every required
+      // component load for this section and term has been reviewed. A lock or
+      // approval on the single load that triggered the rollup is insufficient.
+      return false;
+    }
+    return grade.lockedAt !== null || publishedReviews.has(`${grade.sectionSubjectId}:${grade.termId}`);
+  });
 
   interface SubjectRow {
     subjectId: string;
