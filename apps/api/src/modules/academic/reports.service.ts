@@ -423,7 +423,7 @@ export class ReportsService {
               gradedSubjects.reduce((sum, subject) => sum + (subject.units ?? 0), 0)) *
               100,
           ) / 100
-        : null;
+        : gwaOf(gradedSubjects.map((subject) => subject.quarterly));
     return {
       school: { name: term.campus.name, code: term.campus.slug },
       learner: {
@@ -458,7 +458,7 @@ export class ReportsService {
       // DepEd learning-area mean; incomplete unit metadata falls back to it.
       gwa:
         enrollment.section.levelType === AcademicLevelType.COLLEGE
-          ? collegeGwa ?? (gradedSubjects.length ? null : null)
+          ? collegeGwa
           : gwaOf(subjects.map((subject) => subject.quarterly)),
       attendance: {
         present: counts.PRESENT,
