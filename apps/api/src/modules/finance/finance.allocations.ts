@@ -189,6 +189,7 @@ export function computeFifoAllocations(
 export async function effectiveCoverageFromDb(
   tx: Prisma.TransactionClient,
   assessmentItemIds: string[],
+  studentId: string,
   excludePaymentId?: string,
 ): Promise<Map<string, number>> {
   if (!assessmentItemIds.length) return new Map();
@@ -196,6 +197,7 @@ export async function effectiveCoverageFromDb(
     where: {
       assessmentItemId: { in: assessmentItemIds },
       payment: {
+        studentId,
         status: PaymentStatus.CONFIRMED,
         ...(excludePaymentId ? { id: { not: excludePaymentId } } : {}),
       },
@@ -252,7 +254,7 @@ export async function allocateConfirmedPayment(
     assessments.flatMap((a) => a.items.map((i) => [i.id, i.name] as const)),
   );
 
-  const covered = await effectiveCoverageFromDb(tx, items.map((i) => i.id), payment.id);
+  const covered = await effectiveCoverageFromDb(tx, items.map((i) => i.id), payment.studentId, payment.id);
   const { allocations, unallocated } = computeFifoAllocations(items, covered, payment.amount);
 
   if (allocations.length) {
