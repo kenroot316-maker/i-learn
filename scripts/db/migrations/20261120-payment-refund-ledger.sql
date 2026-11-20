@@ -32,7 +32,7 @@ CREATE INDEX IF NOT EXISTS "PaymentRefund_studentId_refundedAt_idx"
 
 -- Guard tenant/student attribution and prevent refunds exceeding the receipt.
 CREATE OR REPLACE FUNCTION validate_payment_refund_insert()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $body$
 DECLARE
   receipt RECORD;
 BEGIN
@@ -52,7 +52,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$body$;
 
 DROP TRIGGER IF EXISTS "PaymentRefund_validate_insert" ON "PaymentRefund";
 CREATE TRIGGER "PaymentRefund_validate_insert"
