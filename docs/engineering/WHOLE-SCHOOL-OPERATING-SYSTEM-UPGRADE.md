@@ -928,3 +928,172 @@ Before writing Prisma models or SQL:
 - [ ] Define negative tests proving no cross-campus, cross-domain, unassigned, expired-grant, or conflicted access.
 
 **Implementation boundary:** no database schema, migration, object bucket, API, upload route, or case UI is created by this design update. The next implementation step remains blocked on school approval of the checklist items above.
+
+
+### Proposed API contracts and server authorization sequence (2026-11-20)
+
+These are API design contracts only. They are not implemented routes, DTOs, or permissions. They follow the existing NestJS controller convention (`JwtAuthGuard`, `RolesGuard`, DTO validation), but explicitly require a domain authorization service because role metadata alone cannot enforce assignment, capability, field classification, or conflict checks.
+
+#### 1. API design rules
+
+- Keep the two namespaces separate: `/discipline` and `/student-welfare`. Do not expose a shared `/cases?domain=...` endpoint.
+- Derive campus exclusively from authenticated tenant context (`requireTenantCampusId()`). Never accept campusId as authority from a request body, query string, or path.
+- Derive actor exclusively from the authenticated request user. Never accept `actorId`, `reviewerId`, or `approvedBy` as caller identity.
+- Every endpoint must call a domain-specific authorization service which checks active account, campus, domain, current duty grant, case assignment, capability, field classification, conflict status, and lifecycle preconditions.
+- Use explicit response DTOs and allowlisted fields. Never return Prisma models or include unrestricted nested relations.
+- List endpoints must scope and authorize in SQL before pagination. Do not fetch a broad campus list and filter it in application memory.
+- Return opaque IDs. Do not put student names, case narratives, evidence filenames, or sensitive categories in URLs.
+- Use generic not-found/forbidden behavior where revealing case existence would itself leak confidential information.
+- Apply request body validation, maximum lengths, pagination caps, rate limits, CSRF/origin protections as applicable, and no-store/private cache headers on sensitive responses.
+
+#### 2. Proposed Discipline routes
+
+| Method and route | Purpose | Required capability (proposed) |
+|---|---|---|
+| `POST /discipline/reports` | Submit a report/referral | `DISCIPLINE_REPORT_CREATE` |
+| `GET /discipline/queue` | List only cases visible to caller | `DISCIPLINE_TRIAGE` or assigned case scope |
+| `POST /discipline/cases/:caseId/triage` | Record triage and routing | `DISCIPLINE_TRIAGE` |
+| `GET /discipline/cases/:caseId` | Read allowlisted case summary | Active assignment + `DISCIPLINE_CASE_READ` |
+| `POST /discipline/cases/:caseId/assignments` | Assign an eligible reviewer | `DISCIPLINE_ASSIGN` |
+| `POST /discipline/cases/:caseId/statements` | Add a statement | `DISCIPLINE_STATEMENT_CREATE` |
+| `POST /discipline/cases/:caseId/evidence` | Create upload intent | `DISCIPLINE_EVIDENCE_UPLOAD` |
+| `POST /discipline/cases/:caseId/findings` | Submit a finding for approval/decision | `DISCIPLINE_FINDING_SUBMIT` |
+| `POST /discipline/cases/:caseId/decisions` | Record authorized decision | `DISCIPLINE_DECIDE` |
+| `POST /discipline/cases/:caseId/appeals` | File an appeal | Separate approved appeal-submission authority |
+| `POST /discipline/cases/:caseId/appeal-review` | Decide an appeal | `DISCIPLINE_APPEAL_REVIEW` |
+| `GET /discipline/cases/:caseId/evidence/:evidenceId/content` | Authorized evidence retrieval | Active assignment + `DISCIPLINE_EVIDENCE_READ` |
+
+#### 3. Proposed Student Welfare routes
+
+| Method and route | Purpose | Required capability (proposed) |
+|---|---|---|
+| `POST /student-welfare/referrals` | Submit a welfare referral | `WELFARE_REFERRAL_CREATE` |
+| `GET /student-welfare/queue` | List only cases visible to caller | `WELFARE_TRIAGE` or assigned case scope |
+| `POST /student-welfare/cases/:caseId/triage` | Record support/safeguarding triage | `WELFARE_TRIAGE` |
+| `GET /student-welfare/cases/:caseId` | Read allowlisted welfare summary | Active assignment + `WELFARE_CASE_READ` |
+| `POST /student-welfare/cases/:caseId/assignments` | Assign a welfare officer | `WELFARE_ASSIGN` |
+| `POST /student-welfare/cases/:caseId/notes` | Add a restricted support note | `WELFARE_NOTE_CREATE` |
+| `POST /student-welfare/cases/:caseId/evidence` | Create private upload intent | `WELFARE_EVIDENCE_UPLOAD` |
+| `POST /student-welfare/cases/:caseId/plans` | Create/update an approved support plan | `WELFARE_PLAN_MANAGE` |
+| `POST /student-welfare/cases/:caseId/referral-outcomes` | Record referral disposition | `WELFARE_REFERRAL_OUTCOME` |
+| `GET /student-welfare/cases/:caseId/evidence/:evidenceId/content` | Authorized evidence retrieval | Active assignment + `WELFARE_EVIDENCE_READ` |
+
+Do not implement guardian/student case routes, disclosure routes, emergency notification routes, or analytics routes until those school policies are approved.
+
+#### 4. Proposed request/response shapes
+
+All shapes below are illustrative. Actual enum values and required fields must be approved separately.
+
+**Create a report/referral**
+
+Request:
+```json
+{
+  "studentId": "opaque-student-id",
+  "description": "Submitted text, subject to size and content validation",
+  "source": "STAFF_REFERRAL"
+}
+```
+
+The server obtains reporter identity and campus from authenticated context. The client cannot set status, finding, decision, assignee, campus, or audit actor.
+
+Response:
+```json
+{
+  "id": "opaque-record-id",
+  "reference": "campus-scoped-reference",
+  "status": "SUBMITTED",
+  "createdAt": "ISO-8601"
+}
+```
+
+**Create assignment**
+
+Request:
+```json
+{
+  "assigneeUserId": "opaque-user-id",
+  "capabilityScope": ["DOMAIN_CASE_REVIEW"],
+  "reasonCode": "WORKLOAD_ASSIGNMENT",
+  "endsAt": "ISO-8601-or-null"
+}
+```
+
+The server verifies that the assignee has an active matching duty grant, belongs to the same campus, is not conflicted, and that the caller may assign this case. The caller cannot set assignment status to accepted or active on behalf of the assignee.
+
+**Record a transition**
+
+Request:
+```json
+{
+  "transition": "SUBMIT_FOR_DECISION",
+  "reasonCode": "REVIEW_COMPLETE",
+  "comment": "Optional, field-classified text"
+}
+```
+
+The server validates the current state, required prior steps, capability, independent decision authority, and conflict checks. It atomically updates current state and appends the domain event and access/action log.
+
+**List queue**
+
+Response contains only a cursor/page and allowlisted summary fields. It must not contain statements, notes, evidence object keys, full decision rationale, guardian information, or other case participants unless the caller has explicit field-level permission.
+
+#### 5. Standard error behavior
+
+- `400`: malformed DTO, invalid pagination, invalid transition syntax.
+- `401`: missing/invalid session or inactive account.
+- `403`: caller is authenticated but lacks an allowed capability, assignment, or tenant scope. Avoid describing the sensitive case or its contents.
+- `404`: unknown case/evidence, or deliberately indistinguishable from forbidden when existence disclosure is unsafe.
+- `409`: stale state/version, duplicate transition, or conflicting concurrent update.
+- `413`: upload exceeds approved limit.
+- `415`: media type not permitted by approved evidence policy.
+- `429`: rate limit exceeded.
+
+Never include stack traces, raw SQL, object-store keys, statement text, student details, or evidence metadata in error messages.
+
+#### 6. Mandatory authorization sequence
+
+For every route, execute this sequence server-side:
+
+1. `JwtAuthGuard`: verify token and reload current active user.
+2. Tenant binding: obtain authenticated campus from tenant context; reject missing/mismatched campus.
+3. Domain boundary: enter only the requested domain-specific controller/service/repository.
+4. Load the target record under campus RLS, not with an unscoped lookup.
+5. Load current duty grant and case assignment from the database; reject expired, revoked, suspended, or out-of-scope grants.
+6. Evaluate capability and field classification for the requested operation.
+7. Evaluate conflict-of-interest and separation-of-duties rules.
+8. Validate lifecycle state and concurrency/version preconditions.
+9. Perform the minimal query or mutation in one transaction.
+10. Append confidential access/action event; append governance event when grants/assignments change.
+11. Return a minimal allowlisted DTO with `Cache-Control: no-store`.
+
+A failure at any stage denies the operation. A role decorator may be used as an outer coarse gate only after school approval; it is never the final authorization decision.
+
+#### 7. Upload and evidence flow
+
+Do not accept arbitrary public upload URLs or write evidence through the general media module.
+
+Proposed flow:
+1. Client requests an upload intent from the domain-specific evidence route with declared filename, media type, and byte size.
+2. Server authenticates, authorizes, checks the approved file policy, and creates a pending evidence metadata row.
+3. Server issues a narrowly scoped, short-lived upload capability to a private object key in that domain's storage namespace.
+4. Client uploads directly to private storage or through a controlled proxy.
+5. Server verifies object existence, actual size/type, content hash, and malware-scan result before marking evidence available.
+6. Evidence reads use the domain-specific authorization path described in the database blueprint; no permanent URL is returned.
+7. Failed, abandoned, quarantined, or rejected uploads remain traceable and are handled by the approved retention policy.
+
+#### 8. API implementation gates
+
+Before implementation, approve:
+- exact lifecycle and transition names for each domain;
+- exact capability catalogue and which staff may request/receive each;
+- who may create reports/referrals and what anonymous/confidential reporting means;
+- assignment and acceptance rules;
+- decision and appeal independence requirements;
+- field classification and audience-specific DTOs;
+- evidence allowlist, upload limits, malware scanning, retention, and legal hold;
+- whether student/guardian endpoints exist, and their verified authority and disclosure scope;
+- notification and emergency escalation policy;
+- access-log retention and authorized audit viewers.
+
+**Local test note:** the current execution computer has no checked-out `i-learn` repository. The repository is accessible through GitHub integration, but this environment cannot run its package scripts against the actual source without a verified local checkout and dependencies. No build or test result is claimed. Do not deploy a preview merely to simulate local tests.
