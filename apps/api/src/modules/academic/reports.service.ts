@@ -369,7 +369,7 @@ export class ReportsService {
     const attendance = await tx.attendanceRecord.findMany({
       // @db.Date values are pinned to UTC midnight and term bounds are too,
       // so gte startsAt / lte endsAt is exactly the term's calendar days.
-      where: { enrollmentId, date: { gte: term.startsAt, lte: term.endsAt } },
+      where: { enrollmentId, loadId: null, date: { gte: term.startsAt, lte: term.endsAt } },
       select: { status: true },
     });
 
@@ -637,7 +637,7 @@ export class ReportsService {
         ),
     );
     const attendance = await tx.attendanceRecord.findMany({
-      where: { enrollmentId: enrollment.id },
+      where: { enrollmentId: enrollment.id, loadId: null },
       select: { status: true },
     });
 
