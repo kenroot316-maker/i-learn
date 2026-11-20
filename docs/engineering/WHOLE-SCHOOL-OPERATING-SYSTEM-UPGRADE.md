@@ -1303,3 +1303,90 @@ Do not add the new suite as a placeholder command before executable tests exist.
 - Existing scripts include destructive-capable schema push and demo seed commands. Their production guards are useful but do not make them safe for a shared QA database. Run them only against a disposable database whose connection target has been positively checked.
 - The current local execution environment still has no repository checkout or installed project dependencies, so these commands have not been run here.
 - No new database, CI workflow, confidential schema, endpoint, evidence bucket, or production setting was created or changed by this inspection.
+
+
+### Reusable verifier patterns from the current codebase (2026-11-20)
+
+Reviewed the checked-in source of:
+- `scripts/verify/admissions.mjs`
+- `scripts/verify/user-profile-security.mjs`
+- `scripts/verify/network-tenancy.mjs`
+- `scripts/verify/admissions-rls.mjs`
+- `scripts/verify/elections.mjs`
+- API Jest configuration in `apps/api/package.json`
+
+This section records observed patterns and the recommended adaptations. It does not claim these suites were executed in this review.
+
+#### 1. Patterns worth reusing
+
+**HTTP integration harness**
+- The Admissions, User/Profile Security, and Network/Tenancy scripts use Node's built-in `fetch`, a shared API base URL, optional Bearer token, JSON request bodies, response parsing, and a small `check` / `expectStatus` assertion helper.
+- Each script authenticates seeded role accounts through `POST /auth/login` and then tests the actual mounted API.
+- Failed prerequisite assertions stop dependent checks instead of letting later failures masquerade as independent results.
+- This is a good fit for confidential workflow API tests once routes exist. Extract a shared helper only if it reduces duplication without hiding the request, actor, or expected authorization scope in each test.
+
+**Tenant boundary testing**
+- Admissions proves two independent campus identities can read their own queues and that one campus cannot update another campus's admission window; the foreign mutation expects a not-found response.
+- Network/Tenancy proves campus administrators and students cannot access network-only summaries, and exercises organization/campus management boundaries.
+- User/Profile Security verifies directory results are restricted to the administrator's own campus and checks that ordinary faculty cannot enumerate user accounts.
+- Reuse the principle: establish that each test actor can authenticate and access its own allowed scope first, then make the cross-campus/cross-domain denial assertion. A denial alone is not proof of RLS if the actor was never authorized to perform the corresponding same-campus action.
+
+**Role and session freshness**
+- User/Profile Security exercises seeded accounts across network, campus-admin, registrar, faculty, and student contexts. It includes account lifecycle and session-generation coverage.
+- This is a useful starting point for inactive-account and stale-session tests. Confidential duty-grant revocation/expiry must additionally be checked against current database state on each protected request; role-only session tests do not prove assignment or grant freshness.
+
+**Direct RLS denial probe**
+- `scripts/verify/admissions-rls.mjs` is the strongest reusable database-level pattern: it checks that the runtime role exists and is neither superuser nor `BYPASSRLS`, confirms RLS is enabled and forced, then measures actual row visibility/denial as the restricted role.
+- It uses an owner connection for fixture setup/inspection and a restricted application connection for the measured access. Its fixtures are enclosed in a transaction that rolls back.
+- Adapt this two-connection, non-owner verification pattern for each confidential table family. The probe must fail closed if the runtime role can bypass RLS or if any expected table is missing.
+
+#### 2. Patterns not to copy without changes
+
+- The HTTP feature verifiers mutate seeded data and depend on the CI workflow's reseed step for cleanup. They do not wrap their HTTP mutations in a rollback transaction. Do not use that cleanup assumption for confidential data tests if the same workflow later gains additional suites or parallel execution.
+- `scripts/verify/elections.mjs` explicitly describes itself as destructive and leaves database state mutated. It is not a suitable template for confidential case tests.
+- Admissions tests public intake, application draft tokens, and document checklists. Those anonymous/public token flows are not authorization precedents for confidential welfare or discipline records.
+- Existing 403 and 404 expectations are endpoint-specific. For confidential case reads, choose one consistent non-enumerating response contract and test that guessed existing and nonexistent IDs are indistinguishable where the approved API design requires it.
+- Existing role checks do not prove domain grants, case assignment, conflict-of-interest, field classification, or guardian authority. Those must be first-class fixtures and assertions, not inferred from `Role`.
+- The Admissions RLS probe currently hardcodes a Windows `psql` default but supports environment overrides. New CI probes should use the portable `apply-rls.mjs` discovery convention or a clearly configured `PSQL` path, not inherit the hardcoded default.
+
+#### 3. Proposed implementation layout after policy approval
+
+Prefer separate, explicit test layers:
+
+1. **Jest unit tests** in the future Discipline and Student Welfare service modules:
+   - capability and domain evaluator;
+   - grant effective-time and revocation evaluator;
+   - assignment and conflict-of-interest evaluator;
+   - field-level response mapper;
+   - lifecycle transition validator.
+2. **HTTP integration verifier** in a dedicated future script such as `scripts/verify/confidential-workflows.mjs`:
+   - reuse the small `fetch` / Bearer-token / response assertion pattern;
+   - authenticate distinct synthetic users;
+   - pair each denial with a valid same-scope positive control;
+   - check response fields and secret-marker absence, not only status codes;
+   - keep discipline and welfare test sections separate.
+3. **Direct RLS verifier** in a dedicated future script:
+   - use disposable PostgreSQL and a restricted `NOBYPASSRLS` runtime role;
+   - inspect table RLS flags as owner;
+   - insert synthetic rows in a rollback transaction;
+   - measure select/insert/update/delete denials as runtime role with missing, Campus A, and Campus B tenant settings;
+   - test parent-child campus mismatch and relation/query shapes.
+4. **Storage verifier** only after the approved private evidence store exists:
+   - private test namespace, synthetic files, quarantine fixtures, short expiry, authorization checked at retrieval, and cleanup even after failure.
+
+Use deterministic synthetic identifiers where practical. If random suffixes are needed, print the run identifier and ensure cleanup is scoped to that run only. Do not include sensitive case text in test output; use synthetic marker strings solely to detect unintended leakage.
+
+#### 4. Required harness hardening before confidential tests are wired into CI
+
+- Add a startup guard that refuses to run unless an explicit CI/test mode and an expected disposable database identity are present. Do not rely only on `NODE_ENV !== production`.
+- Verify the connection target (host, database, and runtime role) before any fixture write. Abort if it resembles either production or shared QA.
+- Use a unique run namespace and a cleanup/finally path; prefer transaction rollback for direct SQL probes. For HTTP suites that cannot share a transaction, run against a newly created database/service per workflow job and destroy the entire service after the job.
+- Keep the owner credential limited to schema/fixture setup and cleanup. Run API requests using the same non-owner, non-superuser, `NOBYPASSRLS` role used by the app.
+- Do not run two suites that mutate the same seeded identities concurrently. Keep explicit CI job dependencies or give each suite a separate database.
+- Redact response bodies, authorization headers, tokens, file URLs, and any student-related data from failure output. The current helper's generic raw-body fallback is convenient for existing feature tests but should be narrowed for confidential workflows.
+- Make each check name identify actor, domain, resource scope, action, and expected outcome; count pass/fail and exit non-zero on any failure.
+- Add a CI step only after the verifier and fixtures are committed and reviewed. Do not add a green placeholder or a test command that does not exist.
+
+#### 5. Immediate next implementation gate
+
+No confidential feature policy has yet been approved. Therefore the safe next work is still documentation/review only. Before writing executable fixtures, obtain decisions on appointment authority, grant capabilities and expiry, assignment rules, separation of duties, emergency access, evidence handling, audit retention, and guardian/student disclosure. Then implement the test harness and security tests alongside—not after—the corresponding service/API work, so no confidential endpoint ships without its negative tests.
