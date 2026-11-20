@@ -162,6 +162,31 @@ describe('UsersController session generation', () => {
     expect(audit.write).not.toHaveBeenCalled();
   });
 
+  it('blocks a campus admin update if the target is moved after the campus check', async () => {
+    const campusAdmin = {
+      sub: 'campus-admin',
+      email: 'campus-admin@example.test',
+      name: 'Campus Admin',
+      role: Role.CAMPUS_ADMIN,
+      campusId: 'campus-main',
+    };
+    prisma.user.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(
+      controller.update(target.id, { name: 'Stale campus edit' }, { user: campusAdmin } as never),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(prisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: target.id,
+        campusId: 'campus-main',
+        role: Role.FACULTY,
+        sessionGeneration: target.sessionGeneration,
+      }),
+    }));
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
   it('increments session generation when organization scope changes', async () => {
     prisma.user.findUnique.mockResolvedValueOnce({
       ...target,
