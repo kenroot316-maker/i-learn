@@ -369,6 +369,22 @@ async function main() {
   });
   checkEq('a colleague cannot add a question to it', foreignQuestion.status, 403);
 
+  // Campus oversight can inspect the class board, but oversight is deliberately
+  // read-only: it must not become a back door for changing faculty-authored work.
+  const campusAdmin = session.campusadmin;
+  const oversightBoard = await call(campusAdmin.token, `/tasks/${other}/board`);
+  checkEq('campus oversight can review the faculty task board', oversightBoard.status, 200);
+  const oversightEdit = await call(campusAdmin.token, `/tasks/${other}`, {
+    method: 'PATCH',
+    body: { title: 'Unauthorized oversight edit' },
+  });
+  checkEq('campus oversight cannot edit a faculty task', oversightEdit.status, 403);
+  const oversightGrade = await call(campusAdmin.token, `/tasks/${other}/grade`, {
+    method: 'POST',
+    body: { submissionId: '00000000-0000-4000-8000-000000000000', score: 0 },
+  });
+  checkEq('campus oversight cannot grade a faculty task', oversightGrade.status, 403);
+
   const ownLoads = await call(faculty2.token, '/tasks/loads');
   const ownIds = new Set((ownLoads.body ?? []).map((load) => load.id));
   checkEq('the colleague still sees their own classes', ownLoads.status, 200);
