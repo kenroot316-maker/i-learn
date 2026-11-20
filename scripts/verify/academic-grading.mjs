@@ -83,6 +83,8 @@ async function main() {
     login('campusadmin'),
   ]);
 
+  const campusId = faculty.user.campusId;
+
   // Read model smoke: every major academic/registrar directory is served from
   // the same campus tenant and provides the current school-year context.
   const [
