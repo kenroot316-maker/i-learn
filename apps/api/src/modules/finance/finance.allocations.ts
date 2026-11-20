@@ -174,6 +174,26 @@ export interface CoverageRow {
 }
 
 /**
+ * Outstanding per assessment using the same fee-line clamping as the student
+ * statement. Excess coverage on one item must never erase a different item's
+ * debt when a malformed or legacy allocation exceeds that item's charge.
+ */
+export function outstandingByAssessment(
+  items: Array<{ id: string; assessmentId: string; amount: number }>,
+  covered: Map<string, number>,
+): Map<string, number> {
+  const outstanding = new Map<string, number>();
+  for (const item of items) {
+    const itemBalance = Math.max(0, round2(item.amount - (covered.get(item.id) ?? 0)));
+    outstanding.set(
+      item.assessmentId,
+      round2((outstanding.get(item.assessmentId) ?? 0) + itemBalance),
+    );
+  }
+  return outstanding;
+}
+
+/**
  * Effective coverage per assessment item: sum of allocation amounts where the
  * owning payment is CONFIRMED. VOIDED / REFUNDED / PENDING rows are kept in
  * the table for audit but never count — the status join IS the recompute after
