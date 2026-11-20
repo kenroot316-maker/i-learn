@@ -390,7 +390,7 @@ export function applyLegacyPaymentsToStatementItems(
   initialCoverage: Map<string, number>,
   legacyPayments: Array<{
     id: string;
-    assessmentId: string;
+    assessmentId: string | null;
     amount: number;
     paidAt: Date | string;
   }>,
@@ -540,7 +540,10 @@ export async function buildStudentStatement(
       where: {
         studentId,
         status: PaymentStatus.CONFIRMED,
-        assessmentId: { in: assessments.map((assessment) => assessment.id) },
+        OR: [
+          { assessmentId: { in: assessments.map((assessment) => assessment.id) } },
+          { assessmentId: null },
+        ],
         allocations: { none: {} },
       },
       orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
@@ -570,11 +573,12 @@ export async function buildStudentStatement(
   const legacyAttribution = applyLegacyPaymentsToStatementItems(
     statementItems,
     confirmedCoverage,
-    legacyPayments.flatMap((payment) =>
-      payment.assessmentId
-        ? [{ id: payment.id, assessmentId: payment.assessmentId, amount: payment.amount, paidAt: payment.paidAt }]
-        : [],
-    ),
+    legacyPayments.map((payment) => ({
+      id: payment.id,
+      assessmentId: payment.assessmentId,
+      amount: payment.amount,
+      paidAt: payment.paidAt,
+    })),
   );
   const covered = legacyAttribution.coverage;
 
