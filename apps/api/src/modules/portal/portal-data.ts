@@ -33,7 +33,10 @@ export interface CurrentEnrollment {
 /** Latest enrollment of a student (ordered by AY start), with section + AY. */
 export async function currentEnrollment(tx: Tx, studentId: string): Promise<CurrentEnrollment | null> {
   const rows = await tx.enrollment.findMany({
-    where: { studentId },
+    // Schedule/profile "current enrollment" must never select a withdrawn,
+    // transferred, completed, or otherwise inactive historical row merely
+    // because its academic year sorts newest.
+    where: { studentId, status: 'ENROLLED' },
     select: {
       id: true,
       status: true,
