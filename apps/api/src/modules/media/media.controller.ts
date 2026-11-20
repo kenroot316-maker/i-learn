@@ -52,9 +52,6 @@ const ADMIN_ROLES: readonly Role[] = [
   Role.DEAN,
 ];
 
-/** Roles that may view coursework files before the Phase 3 ownership rules exist. */
-const STAFF_ROLES: readonly Role[] = [...ADMIN_ROLES, Role.FACULTY];
-
 /** Multer gets a ceiling above our own so the friendly message usually wins. */
 const MULTER_LIMIT = MAX_IMAGE_BYTES + 1024 * 1024;
 
@@ -116,10 +113,10 @@ export class MediaController {
     }
     if (requested === 'AVATAR') return requested;
     if (requested === 'TASK_SUBMISSION') {
-      if (caller.role === Role.STUDENT || STAFF_ROLES.includes(caller.role as Role)) {
+      if (caller.role === Role.STUDENT) {
         return requested;
       }
-      throw new BadRequestException('Only a learner may upload a task submission.');
+      throw new BadRequestException('Only the submitting learner may upload a task submission.');
     }
     if (!ADMIN_ROLES.includes(caller.role as Role)) {
       throw new BadRequestException(
@@ -268,4 +265,5 @@ export class MediaController {
       if (submissionAttachment || answerAttachment) return;
     }
     throw new NotFoundException('Media not found');
-  }}
+  }
+}
