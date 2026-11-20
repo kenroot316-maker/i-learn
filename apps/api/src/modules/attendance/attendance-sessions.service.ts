@@ -188,7 +188,7 @@ export class AttendanceSessionsService {
             ? {
                 OR: [
                   { load: { facultyId: caller.sub } },
-                  { section: { adviserId: caller.sub } },
+                  { loadId: null, section: { adviserId: caller.sub } },
                 ],
               }
             : {}),
@@ -374,7 +374,7 @@ export class AttendanceSessionsService {
    * The ledger, read back. Rejections are in here on purpose: "why did this
    * badge not work at 07:42" is answerable only if the refusals were kept.
    */
-  async scanLog(campusId: string, query: ScanLogQueryDto) {
+  async scanLog(campusId: string, query: ScanLogQueryDto, caller: AuthUser) {
     // YYYY-MM-DD values sort lexicographically; reject inverted ranges before querying.
     if (query.from && query.to && query.from > query.to) {
       throw new BadRequestException('\"from\" must be on or before \"to\".');
@@ -389,6 +389,18 @@ export class AttendanceSessionsService {
       const scans = await tx.attendanceScan.findMany({
         where: {
           ...(query.sessionId ? { sessionId: query.sessionId } : {}),
+          ...(caller.role === Role.FACULTY
+            ? {
+                session: {
+                  is: {
+                    OR: [
+                      { load: { facultyId: caller.sub } },
+                      { loadId: null, section: { adviserId: caller.sub } },
+                    ],
+                  },
+                },
+              }
+            : {}),
           scannedAt: { gte: from, lt: new Date(to.getTime() + 86_400_000) },
         },
         include: {
