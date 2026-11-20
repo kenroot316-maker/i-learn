@@ -146,7 +146,7 @@ export class GradingService {
   async sheet(campusId: string, loadId: string, caller: AuthUser) {
     return withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookScope(tx, scope);
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
         include: { student: { include: { person: true } } },
@@ -434,7 +434,7 @@ export class GradingService {
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, dto.loadId);
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookScope(tx, scope);
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
         select: { id: true, studentId: true },
@@ -558,7 +558,7 @@ export class GradingService {
   async finalize(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookScope(tx, scope);
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
         include: { student: { include: { person: true } } },
@@ -869,7 +869,7 @@ export class GradingService {
   async lock(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookScope(tx, scope);
       // C3: the freeze is authorized by a REVIEWED record — finalize alone only
       // submits the record for the principal/registrar review.
       const review = await tx.classRecordReview.findUnique({
@@ -928,7 +928,7 @@ export class GradingService {
   async unlock(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookScope(tx, scope);
       const ids = await this.enrollmentIds(tx, scope.sectionId);
       const where = this.gradeWhere(scope, ids);
       const total = await tx.grade.count({ where });
@@ -968,7 +968,7 @@ export class GradingService {
   async markReviewed(campusId: string, dto: MarkReviewedDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, dto.sectionSubjectId);
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookScope(tx, scope);
       if (dto.termId !== scope.termId) {
         throw new BadRequestException('That teaching load does not belong to this term.');
       }
@@ -1098,7 +1098,7 @@ export class GradingService {
   async createUnlockRequest(campusId: string, dto: CreateUnlockRequestDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, dto.sectionSubjectId);
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookScope(tx, scope);
       if (dto.termId !== scope.termId) {
         throw new BadRequestException('That teaching load does not belong to this term.');
       }
@@ -1264,7 +1264,7 @@ export class GradingService {
       }
 
       const scope = await this.resolveScope(tx, caller, request.sectionSubjectId);
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookScope(tx, scope);
       const ids = await this.enrollmentIds(tx, scope.sectionId);
 
       let unlocked = 0;
@@ -1383,7 +1383,7 @@ export class GradingService {
   ): Promise<PushComponentAggregateResult> {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, input.loadId);
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookScope(tx, scope);
       this.assertComponentAllowed(scope, input.component);
 
       const enrollments = await tx.enrollment.findMany({
@@ -1659,6 +1659,28 @@ export class GradingService {
   private async lockGradebookLoad(tx: Tx, loadId: string): Promise<void> {
     const rows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "SectionSubject" WHERE "id" = $1 FOR UPDATE', loadId);
     if (!rows.length) throw new NotFoundException('Teaching load not found');
+  }
+
+  /**
+   * MAPEH's parent FINAL and family-wide review state span four component
+   * loads. Lock every component load in stable ID order so edits, finalization,
+   * review, and unlock transitions cannot interleave across siblings.
+   */
+  private async lockGradebookScope(tx: Tx, scope: GradeScope): Promise<void> {
+    if (!scope.mapehFamily) {
+      await this.lockGradebookLoad(tx, scope.loadId);
+      return;
+    }
+    const familyLoads = await tx.sectionSubject.findMany({
+      where: {
+        sectionId: scope.sectionId,
+        termId: scope.termId,
+        subjectId: { in: scope.mapehFamily.components.map((component) => component.subjectId) },
+      },
+      select: { id: true },
+    });
+    const loadIds = [...new Set([scope.loadId, ...familyLoads.map((load) => load.id)])].sort();
+    for (const loadId of loadIds) await this.lockGradebookLoad(tx, loadId);
   }
 
   private gradeWhere(scope: GradeScope, enrollmentIds: string[]): Prisma.GradeWhereInput {
