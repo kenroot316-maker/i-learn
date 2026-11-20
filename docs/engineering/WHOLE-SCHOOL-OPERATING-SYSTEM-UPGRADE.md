@@ -436,4 +436,5 @@ Exact-head execution remains pending.
 - Added GET /finance/payments/history as an additive endpoint; legacy GET /finance/payments retains its array response for existing clients.
 - History uses a bounded page size (default 50, maximum 100), stable descending (paidAt, id) ordering, and a paired timestamp/ID cursor. Filters for date range, method, status, and search are applied server-side before pagination.
 - The endpoint returns receipt, student, assessment snapshot, receiver, and allocation details alongside hasMore/nextCursor metadata. Campus scoping remains enforced inside withTenant.
-- Frontend migration, export pagination, and exact-head test/build verification remain outstanding; do not describe the register as fully paginated until the UI consumes this endpoint.
+- The finance payment register now consumes this endpoint with debounced server-side search, server-side status/method filters, append-only Load more navigation, and refresh-after-mutation behavior. Receipt actions and allocation detail rendering remain intact.
+- Export pagination and exact-head test/build verification remain outstanding; statement-history pagination is also a separate follow-up.
