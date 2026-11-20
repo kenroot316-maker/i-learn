@@ -215,6 +215,16 @@ export interface StatementPayment {
   unallocated: number;
 }
 
+/** Keep statement allocation details inside the current student's fee ledger. */
+export function allocationsForStudentAssessmentItems<T extends { assessmentItemId: string }>(
+  allocations: T[],
+  studentAssessmentItemIds: ReadonlySet<string>,
+): T[] {
+  return allocations.filter((allocation) =>
+    studentAssessmentItemIds.has(allocation.assessmentItemId),
+  );
+}
+
 export interface StudentStatement {
   student: { id: string; lrn: string | null; firstName: string; lastName: string };
   items: StatementItem[];
@@ -307,19 +317,17 @@ export async function buildStudentStatement(
   );
   const assessmentItemIds = [...studentAssessmentItemIds];
   const [coverageRows, confirmedPaymentTotals] = await Promise.all([
-    assessmentItemIds.length
-      ? tx.paymentAllocation.findMany({
-          where: {
-            assessmentItemId: { in: assessmentItemIds },
-            payment: { status: PaymentStatus.CONFIRMED },
-          },
-          select: {
-            assessmentItemId: true,
-            amount: true,
-            payment: { select: { status: true } },
-          },
-        })
-      : Promise.resolve([]),
+    tx.paymentAllocation.findMany({
+      where: {
+        assessmentItemId: { in: assessmentItemIds },
+        payment: { status: PaymentStatus.CONFIRMED },
+      },
+      select: {
+        assessmentItemId: true,
+        amount: true,
+        payment: { select: { status: true } },
+      },
+    }),
     tx.payment.aggregate({
       where: { studentId, status: PaymentStatus.CONFIRMED },
       _sum: { amount: true },
@@ -354,8 +362,9 @@ export async function buildStudentStatement(
   const statementPayments: StatementPayment[] = payments.map((p) => {
     // A malformed/legacy allocation must not leak another student's fee item
     // into this statement or reduce this student's credit/outstanding totals.
-    const studentAllocations = p.allocations.filter((allocation) =>
-      studentAssessmentItemIds.has(allocation.assessmentItemId),
+    const studentAllocations = allocationsForStudentAssessmentItems(
+      p.allocations,
+      studentAssessmentItemIds,
     );
     const applied = round2(studentAllocations.reduce((s, a) => s + a.amount, 0));
     return {
