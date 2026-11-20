@@ -343,11 +343,12 @@ export class AttendanceSessionsService {
           kind: ScanKind.IN,
           studentId: { not: null },
         },
-        select: { studentId: true },
+        select: { studentId: true, scannedAt: true },
       });
-      const scannedStudentIds = new Set(
-        acceptedIns.flatMap((scan) => (scan.studentId ? [scan.studentId] : [])),
-      );
+      const scannedAtByStudentId = new Map<string, Date>();
+      for (const scan of acceptedIns) {
+        if (scan.studentId) scannedAtByStudentId.set(scan.studentId, scan.scannedAt);
+      }
 
       const rows = enrollments.map((enrollment) => {
         const record = byEnrollment.get(enrollment.id) ?? null;
@@ -361,11 +362,12 @@ export class AttendanceSessionsService {
           sex: enrollment.student.person.sex,
           status: record?.status ?? null,
           timeIn: record?.timeIn ?? null,
+          scannedAt: scannedAtByStudentId.get(enrollment.studentId) ?? null,
           timeOut: record?.timeOut ?? null,
           minutesLate: record?.minutesLate ?? null,
           note: record?.note ?? null,
           marked: record !== null,
-          scanned: scannedStudentIds.has(enrollment.studentId),
+          scanned: scannedAtByStudentId.has(enrollment.studentId),
         };
       });
 
