@@ -36,6 +36,7 @@ describe('UsersController session generation', () => {
     },
     organization: {
       findFirst: jest.fn(),
+      findUnique: jest.fn().mockResolvedValue({ id: 'org-new' }),
     },
   };
   const audit = { write: jest.fn() };
@@ -44,7 +45,6 @@ describe('UsersController session generation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.user.findUnique.mockResolvedValue({ ...target });
-    prisma.user.updateMany.mockResolvedValue({ count: 1 });
     prisma.user.updateMany.mockResolvedValue({ count: 1 });
     prisma.user.findUniqueOrThrow.mockResolvedValue({
       ...target,
