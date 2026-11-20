@@ -490,7 +490,7 @@ export async function buildStudentStatement(
     tx.payment.findMany({
       where: { studentId },
       // Payment carries no createdAt — paidAt is the ledger's clock.
-      orderBy: { paidAt: 'desc' },
+      orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
       take: 200,
       select: {
         id: true,
