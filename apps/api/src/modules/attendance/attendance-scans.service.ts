@@ -13,7 +13,7 @@ import { PrismaService } from '../../common/prisma.service';
 import { assertFeatureEnabled } from '../../common/feature-flags';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
-import { isoDay, scheduleEntries, today } from '../academic/academic.util';
+import { isoDay, manilaDayOf, scheduleEntries } from '../academic/academic.util';
 import { ScanDto, StaffScanDto } from './attendance.dto';
 import { ScanWindow, dedupKeyFor, judgeScan, windowFor } from './attendance-scan.util';
 
@@ -131,7 +131,9 @@ export class AttendanceScansService {
         if (!session) throw new NotFoundException('Attendance session not found');
 
         const scannedAt = new Date();
-        const attendanceDate = today();
+        // Derive the school date from this exact scan instant. Calling today()
+        // separately can cross Manila midnight between the two clock reads.
+        const attendanceDate = manilaDayOf(scannedAt);
         const kind = dto.kind === 'IN' ? ScanKind.IN : ScanKind.OUT;
         const base: ScanBase = {
           sessionId: session.id,
@@ -286,7 +288,9 @@ export class AttendanceScansService {
     try {
       return await withTenant(this.prisma, campusId, async (tx) => {
         const scannedAt = new Date();
-        const attendanceDate = today();
+        // Derive the school date from this exact scan instant. Calling today()
+        // separately can cross Manila midnight between the two clock reads.
+        const attendanceDate = manilaDayOf(scannedAt);
         const kind = dto.kind === 'IN' ? ScanKind.IN : ScanKind.OUT;
         const idValue = dto.idValue ?? caller.sub;
 
