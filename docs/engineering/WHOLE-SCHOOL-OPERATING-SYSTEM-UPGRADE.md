@@ -1550,3 +1550,6 @@ A second gap existed at media URL minting: the media controller treated all staf
 - Preserve campus-admin oversight access.
 
 **Verification status:** The changed service, controller, and verifier files were fetched back and checked. CI has not executed the new assertions. This environment did not run Jest, typecheck, Prisma, PostgreSQL or browser checks. The test script itself is a destructive integration matrix and must run only in the disposable seeded CI database; do not run it against production or the shared QA database.
+
+
+**Additional coursework upload rule:** TASK_SUBMISSION uploads are now accepted only from the submitting STUDENT account. Staff cannot upload a file under the learner-submission media kind; a separately designed teacher-recorded/paper-submission workflow would need its own explicit actor and audit semantics. The task verifier also checks that staff uploads using this learner-only kind are rejected.
