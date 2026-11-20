@@ -418,6 +418,7 @@ export async function buildAttendancePayload(tx: Tx, studentId: string): Promise
     tx.attendanceRecord.findMany({
       where: {
         enrollmentId: { in: enrollments.map((e) => e.id) },
+        loadId: null, // Daily attendance summary is homeroom-only; subject marks remain in recent activity.
         date: { gte: monthStart, lt: monthEnd },
       },
       select: { status: true },
