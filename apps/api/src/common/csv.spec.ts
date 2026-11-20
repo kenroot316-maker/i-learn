@@ -1,7 +1,7 @@
 import { escapeCsvCell } from './csv';
 
 describe('escapeCsvCell', () => {
-  it.each(['=1+1', '+SUM(A1:A2)', '-10+20', '@cmd', '  =1+1', '\\t@cmd'])(
+  it.each(['=1+1', '+SUM(A1:A2)', '-10+20', '@cmd', '  =1+1', '\t@cmd'])(
     'neutralizes formula-like values in %j',
     (value) => expect(escapeCsvCell(value)).toBe(`'${value}`),
   );
@@ -12,8 +12,8 @@ describe('escapeCsvCell', () => {
 
   it('quotes commas, quotes, and line breaks', () => {
     expect(escapeCsvCell('cash, "counter"')).toBe('"cash, ""counter"""');
-    expect(escapeCsvCell('line one\\nline two')).toBe('"line one\\nline two"');
-    expect(escapeCsvCell('line one\\r\\nline two')).toBe('"line one\\r\\nline two"');
+    expect(escapeCsvCell('line one\nline two')).toBe('"line one\nline two"');
+    expect(escapeCsvCell('line one\r\nline two')).toBe('"line one\r\nline two"');
   });
 
   it('returns empty cells for nullish values', () => {
