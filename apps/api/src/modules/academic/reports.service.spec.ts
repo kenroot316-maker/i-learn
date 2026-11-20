@@ -197,6 +197,44 @@ describe('ReportsService — Report card (SF9)', () => {
     }));
   });
 
+  it('weights the college SF9 GWA by units to match the student portal', async () => {
+    const loads = [
+      { id: 'load-major', termId: TERM_ID, subject: { id: 'sub-major', code: 'MAJOR', name: 'Major', units: 3, parentSubject: null, components: [] }, faculty: null },
+      { id: 'load-minor', termId: TERM_ID, subject: { id: 'sub-minor', code: 'MINOR', name: 'Minor', units: 1, parentSubject: null, components: [] }, faculty: null },
+    ];
+    const tx = buildTx({
+      sectionSubject: { findMany: jest.fn().mockResolvedValue(loads) },
+      classRecordReview: {
+        findMany: jest.fn().mockResolvedValue(loads.map((load) => ({
+          sectionSubjectId: load.id, termId: TERM_ID,
+        }))),
+      },
+      grade: {
+        findMany: jest.fn().mockResolvedValue([
+          { sectionSubjectId: 'load-major', subjectId: 'sub-major', component: GradeComponent.FINAL, rawScore: 90, baseScore: 100, transmuted: 90, remarks: 'A' },
+          { sectionSubjectId: 'load-minor', subjectId: 'sub-minor', component: GradeComponent.FINAL, rawScore: 70, baseScore: 100, transmuted: 70, remarks: 'B' },
+        ]),
+      },
+      enrollment: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'enr-college', status: 'ENROLLED',
+          student: {
+            id: 'stu-maria', lrn: null,
+            person: { firstName: 'Maria', lastName: 'Santos', middleName: null, sex: null, birthDate: null },
+          },
+          section: {
+            id: 'sec-college', name: 'BSIT 1A', gradeLevel: '1', levelType: AcademicLevelType.COLLEGE,
+            program: 'BSIT', academicYearId: 'ay-2026-2027', adviser: null,
+          },
+        }),
+      },
+    });
+    const service = await buildService(tx);
+    const report = await service.sf9(CAMPUS, 'enr-college', TERM_ID);
+    // (90 × 3 units + 70 × 1 unit) / 4 units = 85.
+    expect(report.gwa).toBe(85);
+  });
+
   it('renders the stored transmuted quarterly grades, GWA, attendance and adviser', async () => {
     const tx = buildTx({
       grade: { findMany: jest.fn().mockResolvedValue(mariaGrades.slice(0, 8)) },
