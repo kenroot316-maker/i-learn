@@ -2600,12 +2600,10 @@ export class TasksService {
   }
 
   /**
-   * Every referenced upload must exist in THIS campus.
-   *
-   * The check is the query: it runs inside `withTenant`, so MediaAsset's RLS
-   * policy applies and a cross-campus id simply is not found. Storing an id for
-   * a file the campus cannot serve would leave a submission permanently showing
-   * a broken attachment, which is worse than refusing the answer up front.
+   * Every referenced upload must be a TASK_SUBMISSION file created by the
+   * authenticated learner. The query runs inside withTenant(), so RLS also
+   * rejects cross-campus IDs; kind and uploader checks prevent reusing another
+   * learner's files or unrelated campus media as coursework.
    */
   private async assertAssetsExist(
     tx: Tx,
