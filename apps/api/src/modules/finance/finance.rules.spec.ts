@@ -3,7 +3,7 @@ import { PaymentStatus } from '@prisma/client';
 import {
   assertBulkCap,
   assertBulkScopeFields,
-  assertReissueStudent,
+  assertReissueScope,
   assertVoidable,
   BULK_ASSESSMENT_CAP,
   pickBulkTargets,
@@ -46,18 +46,37 @@ describe('assertVoidable — the void state machine (H5)', () => {
   });
 });
 
-describe('assertReissueStudent — replacement receipt ownership', () => {
-  it('allows a replacement to remain on the original student account', () => {
-    expect(() => assertReissueStudent('student_a', 'student_a')).not.toThrow();
+describe('assertReissueScope — replacement receipt ownership', () => {
+  it('allows a replacement to retain the original student and assessment scope', () => {
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: 'assessment_a' },
+      { studentId: 'student_a', assessmentId: 'assessment_a' },
+    )).not.toThrow();
+  });
+
+  it('allows account-level receipts to remain account-level', () => {
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: null },
+      { studentId: 'student_a', assessmentId: null },
+    )).not.toThrow();
   });
 
   it('rejects moving a voided receipt to a different student account', () => {
-    expect(() => assertReissueStudent('student_a', 'student_b')).toThrow(
-      ConflictException,
-    );
-    expect(() => assertReissueStudent('student_a', 'student_b')).toThrow(
-      /original student account/i,
-    );
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: null },
+      { studentId: 'student_b', assessmentId: null },
+    )).toThrow(ConflictException);
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: null },
+      { studentId: 'student_b', assessmentId: null },
+    )).toThrow(/original student account/i);
+  });
+
+  it('rejects changing the original assessment allocation scope', () => {
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: 'assessment_old' },
+      { studentId: 'student_a', assessmentId: 'assessment_new' },
+    )).toThrow(/original assessment scope/i);
   });
 });
 
