@@ -1505,3 +1505,24 @@ Until the applicable POL-01 through POL-15 decisions are formally approved, do n
 #### Verification interpretation
 
 This review fetched and inspected repository manifests, CI workflow, Prisma schema, and RLS SQL, and checked GitHub commit status, workflow-run lookup, and branch comparison. It did not run npm, Jest, Prisma, PostgreSQL, browser tests, or a Vercel build. The source review must not be reported as passing tests.
+
+
+### Security audit finding and remediation — profile photo asset binding (2026-11-20)
+
+**Finding:** Profile self-service and official profile updates accepted a photoAssetId without confirming the referenced MediaAsset was an AVATAR from the same campus. Profile serialization minted a signed media URL directly from the stored ID. This bypassed the media controller's normal assertVisible check at URL-mint time, creating a path to expose non-avatar coursework media through a profile-photo URL if its asset ID was supplied.
+
+**Fix committed:**
+- ProfilesService now validates non-null photo asset IDs inside the active campus tenant transaction.
+- The referenced media row must match the current campus and kind = AVATAR.
+- Self-service changes must also reference an avatar uploaded by the authenticated account.
+- Official profile edits may select a same-campus AVATAR asset, but cannot attach coursework or other media kinds.
+- Campus-less network accounts cannot bind a campus-owned avatar.
+- Clearing a photo with null remains supported.
+
+**Regression coverage added to** scripts/verify/user-profile-security.mjs:
+- A student can set their own uploaded AVATAR.
+- A student cannot bind a TASK_ATTACHMENT as their profile photo.
+- A student cannot bind an AVATAR from another campus.
+- An official profile editor cannot bind a TASK_ATTACHMENT.
+
+**Verification status:** Source changes and verifier additions were fetched back from the feature branch and checked for the expected guards/assertions. The integration verifier, Jest, typecheck, and build have not been executed in this environment; this is not a passing test claim. The CI workflow will run on a branch push if GitHub provisions a runner. Production remains untouched.
