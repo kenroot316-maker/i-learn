@@ -2,6 +2,7 @@ import { PaymentStatus } from '@prisma/client';
 import {
   allocationsForStudentAssessmentItems,
   computeFifoAllocations,
+  effectivePaidByAssessment,
   CoverageRow,
   effectiveCoverageByItem,
 } from './finance.allocations';
@@ -23,6 +24,63 @@ const ITEMS = [
 ];
 
 const NO_COVERAGE = new Map<string, number>();
+
+describe('effectivePaidByAssessment — FIFO receivables attribution', () => {
+  it('attributes one confirmed payment to every assessment its fee items cover', () => {
+    const paid = effectivePaidByAssessment([
+      {
+        assessmentId: 'ay_2025',
+        assessmentStudentId: 'student_a',
+        paymentStudentId: 'student_a',
+        amount: 10000,
+        paymentStatus: PaymentStatus.CONFIRMED,
+      },
+      {
+        assessmentId: 'ay_2026',
+        assessmentStudentId: 'student_a',
+        paymentStudentId: 'student_a',
+        amount: 2000,
+        paymentStatus: PaymentStatus.CONFIRMED,
+      },
+    ]);
+    expect(paid.get('ay_2025')).toBe(10000);
+    expect(paid.get('ay_2026')).toBe(2000);
+  });
+
+  it('ignores pending, refunded, voided, and cross-student allocations', () => {
+    const paid = effectivePaidByAssessment([
+      {
+        assessmentId: 'ay_2025',
+        assessmentStudentId: 'student_a',
+        paymentStudentId: 'student_a',
+        amount: 100,
+        paymentStatus: PaymentStatus.PENDING,
+      },
+      {
+        assessmentId: 'ay_2025',
+        assessmentStudentId: 'student_a',
+        paymentStudentId: 'student_a',
+        amount: 200,
+        paymentStatus: PaymentStatus.REFUNDED,
+      },
+      {
+        assessmentId: 'ay_2025',
+        assessmentStudentId: 'student_a',
+        paymentStudentId: 'student_a',
+        amount: 300,
+        paymentStatus: PaymentStatus.VOIDED,
+      },
+      {
+        assessmentId: 'ay_2025',
+        assessmentStudentId: 'student_a',
+        paymentStudentId: 'student_b',
+        amount: 9000,
+        paymentStatus: PaymentStatus.CONFIRMED,
+      },
+    ]);
+    expect(paid.size).toBe(0);
+  });
+});
 
 describe('allocationsForStudentAssessmentItems — statement ownership', () => {
   it('excludes fee allocations that do not belong to the statement student', () => {
