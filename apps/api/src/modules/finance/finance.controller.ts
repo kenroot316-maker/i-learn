@@ -119,13 +119,43 @@ export class StatementPaymentHistoryQueryDto {
   cursorId?: string;
 }
 
-export class PaymentHistoryQueryDto {
+export /**
+ * Payment-history dates are Manila calendar days. Use a half-open interval
+ * [start, next-day-start) so midnight boundaries are exact and consistent
+ * between the paginated JSON endpoint and the complete CSV export.
+ */
+function applyPaymentHistoryDateRange(
+  where: Prisma.PaymentWhereInput,
+  from?: string,
+  to?: string,
+): void {
+  const parseManilaDay = (value: string): { start: Date; end: Date } => {
+    const parsed = parseDay(value);
+    if (parsed.toISOString().slice(0, 10) !== value) {
+      throw new BadRequestException('Dates must be valid calendar days in YYYY-MM-DD format.');
+    }
+    return manilaDayWindow(parsed);
+  };
+  if (from && to && from > to) {
+    throw new BadRequestException('The start date must be on or before the end date.');
+  }
+  const start = from ? parseManilaDay(from).start : undefined;
+  const end = to ? parseManilaDay(to).end : undefined;
+  where.paidAt = {
+    ...(start ? { gte: start } : {}),
+    ...(end ? { lt: end } : {}),
+  };
+}
+
+class PaymentHistoryQueryDto {
   @IsOptional()
   @IsString()
+  @Matches(/^\\d{4}-\\d{2}-\\d{2}$/)
   from?: string;
 
   @IsOptional()
   @IsString()
+  @Matches(/^\\d{4}-\\d{2}-\\d{2}$/)
   to?: string;
 
   @IsOptional()
@@ -850,11 +880,7 @@ export class FinanceController {
     const where: Prisma.PaymentWhereInput = { campusId };
     if (query.method) where.method = query.method;
     if (query.status) where.status = query.status;
-    if (query.from || query.to) {
-      where.paidAt = {};
-      if (query.from) where.paidAt.gte = parseDay(query.from);
-      if (query.to) where.paidAt.lt = parseDay(query.to, true);
-    }
+    applyPaymentHistoryDateRange(where, query.from, query.to);
     if (search) {
       where.OR = [
         { orNumber: { contains: search, mode: 'insensitive' } },
@@ -938,11 +964,7 @@ export class FinanceController {
     const where: Prisma.PaymentWhereInput = { campusId };
     if (query.method) where.method = query.method;
     if (query.status) where.status = query.status;
-    if (query.from || query.to) {
-      where.paidAt = {};
-      if (query.from) where.paidAt.gte = parseDay(query.from);
-      if (query.to) where.paidAt.lt = parseDay(query.to, true);
-    }
+    applyPaymentHistoryDateRange(where, query.from, query.to);
     if (search) {
       where.OR = [
         { orNumber: { contains: search, mode: 'insensitive' } },
