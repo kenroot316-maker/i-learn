@@ -188,7 +188,7 @@ describe('ReportsService — Report card (SF9)', () => {
     });
     const service = await buildService(tx);
     const report = await service.sf9(CAMPUS, 'enr-maria', TERM_ID);
-    expect(report.subjects.every((subject) => subject.quarterly === null)).toBe(true);
+    expect(report.subjects).toEqual([]);
     expect(report.gwa).toBeNull();
   });
 
@@ -295,7 +295,8 @@ describe('ReportsService — Permanent record (SF10)', () => {
     const service = await buildService(tx);
     const report = await service.sf10(CAMPUS, 'stu-maria');
     expect(report.years).toHaveLength(1);
-    expect(report.years[0].terms[0].subjects.every((subject) => subject.quarterly === null)).toBe(true);
+    expect(report.years[0].terms).toEqual([]);
+    expect(report.years[0].subjects).toEqual([]);
     expect(report.years[0].generalAverage).toBeNull();
     expect(report.years[0].eligibility).toBe('Incomplete');
   });
@@ -410,7 +411,8 @@ describe('ReportsService — Promotion report (SF5)', () => {
     });
     const service = await buildService(tx);
     const report = await service.sf5(CAMPUS, 'sec-amethyst', TERM_ID);
-    expect(report.rows[0].grades.every((cell) => cell.quarterly === null)).toBe(true);
+    expect(report.subjects).toEqual([]);
+    expect(report.rows[0].grades).toEqual([]);
     expect(report.rows[0].decision).toBe('Incomplete');
     expect(report.summary.incomplete).toBe(1);
   });
