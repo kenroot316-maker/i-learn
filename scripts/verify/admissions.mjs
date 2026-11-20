@@ -399,12 +399,12 @@ async function main() {
     editableAtCapacity.body?.values?.firstName === 'Capacity-safe draft edit',
     `received ${editableAtCapacity.status}: ${message(editableAtCapacity)}`);
 
-  const checklistAtCapacity = await call(null,
-    `${publicBase}/applications/${encodeURIComponent(inProgressCapacityDraft.reference)}/requirements`,
+  const resumedAtCapacity = await call(null,
+    `${publicBase}/applications/${encodeURIComponent(inProgressCapacityDraft.reference)}`,
     { draftToken: inProgressCapacityDraft.draftToken });
-  check('an existing draft can still retrieve its checklist when the window is full',
-    checklistAtCapacity.status === 200 && Array.isArray(checklistAtCapacity.body?.items),
-    `received ${checklistAtCapacity.status}: ${message(checklistAtCapacity)}`);
+  check('an existing draft can still resume with its checklist when the window is full',
+    resumedAtCapacity.status === 200 && Array.isArray(resumedAtCapacity.body?.documents),
+    `received ${resumedAtCapacity.status}: ${message(resumedAtCapacity)}`);
 
   const fullWindowDraft = await call(null, `${publicBase}/applications`, {
     method: 'POST',
