@@ -211,29 +211,43 @@ export function computeCampusReceivablesFromItems(
   }>,
   legacyPayments: Array<{
     id: string;
+    studentId: string;
     assessmentId: string | null;
     amount: number;
     paidAt: Date | string;
   }>,
 ): number {
-  const items = assessments.flatMap((assessment) =>
-    assessment.items.map((item) => ({ ...item, assessmentId: assessment.id })),
-  );
   const initialCoverage = effectiveCoverageByItem(allocationRows);
-  const reconciled = applyLegacyPaymentsToStatementItems(items, initialCoverage, legacyPayments);
-  const outstanding = outstandingByAssessment(items, reconciled.coverage);
-  const studentByAssessment = new Map<string, string>(
-    assessments.map((assessment): [string, string] => [assessment.id, assessment.studentId]),
-  );
   const receivableByStudent = new Map<string, number>();
-  for (const [assessmentId, balance] of outstanding) {
-    const studentId = studentByAssessment.get(assessmentId);
-    if (!studentId) continue;
-    receivableByStudent.set(
-      studentId,
-      round2((receivableByStudent.get(studentId) ?? 0) + balance),
-    );
+  const assessmentsByStudent = new Map<string, typeof assessments>();
+  for (const assessment of assessments) {
+    const group = assessmentsByStudent.get(assessment.studentId) ?? [];
+    group.push(assessment);
+    assessmentsByStudent.set(assessment.studentId, group);
   }
+
+  // Account-level legacy credits are strictly student-scoped. Never let one
+  // student's unlinked receipt cover another student's fee items.
+  for (const [studentId, studentAssessments] of assessmentsByStudent) {
+    const assessmentIds = new Set(studentAssessments.map((assessment) => assessment.id));
+    const items = studentAssessments.flatMap((assessment) =>
+      assessment.items.map((item) => ({ ...item, assessmentId: assessment.id })),
+    );
+    const studentLegacyPayments = legacyPayments.filter(
+      (payment) =>
+        payment.studentId === studentId &&
+        (payment.assessmentId === null || assessmentIds.has(payment.assessmentId)),
+    );
+    const reconciled = applyLegacyPaymentsToStatementItems(
+      items,
+      initialCoverage,
+      studentLegacyPayments,
+    );
+    const outstanding = outstandingByAssessment(items, reconciled.coverage);
+    const balance = round2([...outstanding.values()].reduce((sum, value) => sum + value, 0));
+    receivableByStudent.set(studentId, balance);
+  }
+
   return round2([...receivableByStudent.values()].reduce((sum, balance) => sum + balance, 0));
 }
 
