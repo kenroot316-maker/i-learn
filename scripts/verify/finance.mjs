@@ -380,6 +380,67 @@ async function main() {
       Number(juanAfterRefund.totals.totalPaidConfirmed)) < 0.01);
   check('refunded receipt remains visible in the statement history',
     juanAfterRefund.payments.some((row) => row.id === refundable.id && row.status === 'REFUNDED'));
+  check('refund response includes an immutable dated refund event',
+    Boolean(refund.refund?.id) &&
+    refund.refund?.paymentId === refundable.id &&
+    Number(refund.refund?.amount) === 750 &&
+    Boolean(refund.refund?.refundedAt) &&
+    Boolean(refund.refund?.actorId) &&
+    Boolean(refund.refund?.reason));
+  const duplicateRefund = await call(accounting, `/finance/payments/${refundable.id}/refund`, {
+    method: 'POST',
+    body: { note: 'CI duplicate refund must be rejected.' },
+  });
+  check('a second refund attempt cannot create a duplicate refund event',
+    duplicateRefund.status === 404,
+    `status ${duplicateRefund.status}: ${message(duplicateRefund)}`);
+
+  // Reconcile the actual refund business day. This exercises the persisted
+  // PaymentRefund row through the tenant-scoped collections endpoint, not
+  // merely the pure cash-summary helper.
+  const refundBusinessDay = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(refund.refund.refundedAt));
+  const refundDayReport = requireStatus('collections report loads the refund business day',
+    await call(accounting,
+      `/finance/reports/collections?day=${refundBusinessDay}&orFrom=${encodeURIComponent(refundable.orNumber)}&orTo=${encodeURIComponent(refundable.orNumber)}`),
+    [200]);
+  check('refund business day shows the refund as a separate cash outflow',
+    refundDayReport.refundRows?.some((row) =>
+      row.id === refund.refund.id &&
+      row.paymentId === refundable.id &&
+      row.orNumber === refundable.orNumber &&
+      Number(row.amount) === 750 &&
+      row.refundedAt === refund.refund.refundedAt),
+    JSON.stringify({ day: refundBusinessDay, refundRows: refundDayReport.refundRows }));
+  check('refund business day totals expose gross, refund and net amounts',
+    Number(refundDayReport.totals?.refundedAmount) === 750 &&
+    Number(refundDayReport.totals?.refundCount) === 1 &&
+    Number(refundDayReport.totals?.netAmount) ===
+      Number(refundDayReport.totals?.amount) - 750,
+    JSON.stringify(refundDayReport.totals));
+
+  // The receipt remains gross on its original paidAt business day even after
+  // its status becomes REFUNDED; the refund event is never substituted for it.
+  const receiptBusinessDay = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(refundable.paidAt));
+  const receiptDayReport = requireStatus('collections report loads the original receipt business day',
+    await call(accounting,
+      `/finance/reports/collections?day=${receiptBusinessDay}&orFrom=${encodeURIComponent(refundable.orNumber)}&orTo=${encodeURIComponent(refundable.orNumber)}`),
+    [200]);
+  check('original receipt remains in gross collections after refund',
+    receiptDayReport.rows?.some((row) =>
+      row.id === refundable.id &&
+      row.status === 'REFUNDED' &&
+      Number(row.amount) === 750),
+    JSON.stringify({ day: receiptBusinessDay, rows: receiptDayReport.rows }));
 
   // A dated, OR-filtered collections report is a reconciliation cross-check
   // against the fixture's known August 15 cash receipt.
