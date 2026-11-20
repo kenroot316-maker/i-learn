@@ -159,15 +159,15 @@ export class AttendanceController {
   /** The kiosk's own ticker. */
   @Get('scans/recent')
   @Roles(...ATTENDANCE_READ)
-  recentScans(@Query() query: ScanLogQueryDto) {
-    return this.scans.recent(requireTenantCampusId(), query.limit);
+  recentScans(@Query() query: ScanLogQueryDto, @Req() req: { user: AuthUser }) {
+    return this.scans.recent(requireTenantCampusId(), query.limit, req.user);
   }
 
   /** The ledger, read back — refusals included, which is the point of it. */
   @Get('scan-log')
   @Roles(...ATTENDANCE_READ)
-  scanLog(@Query() query: ScanLogQueryDto) {
-    return this.sessions.scanLog(requireTenantCampusId(), query);
+  scanLog(@Query() query: ScanLogQueryDto, @Req() req: { user: AuthUser }) {
+    return this.sessions.scanLog(requireTenantCampusId(), query, req.user);
   }
 
   /* ------------------------------- staff attendance -------------------------- */
