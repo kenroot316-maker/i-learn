@@ -489,6 +489,7 @@ export class FinanceController {
         }),
         tx.assessment.findMany({
           where: { campusId },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           select: { id: true, studentId: true, items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } } },
         }),
         tx.payment.count({ where: { campusId, status: PaymentStatus.PENDING } }),
