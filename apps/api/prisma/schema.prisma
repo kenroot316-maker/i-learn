@@ -801,6 +801,7 @@ model Payment {
   allocations PaymentAllocation[]
 
   @@index([campusId, status])
+  @@unique([reissueOfId], map: "Payment_reissueOfId_key")
 }
 
 /// One payment's contribution to one assessment item. A CONFIRMED payment is
