@@ -26,7 +26,7 @@ export const ATTENDANCE_STATUSES = Object.values(AttendanceStatus);
 export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 /** Manila wall-clock time, e.g. "07:30". */
-export const HHMM_PATTERN = /^\d{1,2}:\d{2}$/;
+export const HHMM_PATTERN = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
 
 /** Attendance is taken either for a subject load or for a homeroom section. */
 export class AttendanceScopeDto {
