@@ -648,6 +648,12 @@ export class AttendanceScansService {
     const judgement = judgeScan(input.scannedAt, input.window, {
       graceMinutes: input.graceMinutes,
     });
+    if (judgement.tooEarly) {
+      return this.refuse(tx, campusId, ScanResult.TOO_EARLY, input.base, common, input.idValue, {
+        staffUserId: input.person.userId,
+        person,
+      });
+    }
     const date = today();
     const select = { status: true, minutesLate: true, timeIn: true, timeOut: true } as const;
 
