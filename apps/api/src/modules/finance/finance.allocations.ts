@@ -482,7 +482,7 @@ export async function buildStudentStatement(
   const [assessments, payments] = await Promise.all([
     tx.assessment.findMany({
       where: { studentId },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: {
         id: true,
         academicYearId: true,
