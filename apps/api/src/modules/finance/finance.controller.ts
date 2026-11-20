@@ -75,6 +75,8 @@ import {
   effectivePaidByAssessment,
   computeCampusReceivables,
   includeLegacyPaidByAssessment,
+  applyLegacyPaymentsToStatementItems,
+  effectiveCoverageByItem,
 } from './finance.allocations';
 
 const FINANCE_ROLES = [Role.ACCOUNTING, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN] as const;
@@ -395,7 +397,10 @@ export class FinanceController {
               where: {
                 campusId,
                 status: PaymentStatus.CONFIRMED,
-                assessmentId: { in: assessmentIds },
+                OR: [
+                  { assessmentId: { in: assessmentIds } },
+                  { assessmentId: null },
+                ],
                 allocations: { none: {} },
               },
               select: { assessmentId: true, studentId: true, amount: true },
@@ -425,6 +430,9 @@ export class FinanceController {
               }]
             : [],
         ),
+        legacyPayments
+          .filter((payment) => payment.assessmentId === null)
+          .map((payment) => ({ studentId: payment.studentId, amount: payment.amount })),
       );
       const sum = (rows: Array<{ amount: number }>) =>
         Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
