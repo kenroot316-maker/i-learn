@@ -98,6 +98,37 @@ async function buildService(tx: Prisma.TransactionClient) {
 }
 
 describe('ReportsService — Report card (SF9)', () => {
+  it('does not build a report card from a term outside the enrollment academic year', async () => {
+    const tx = buildTx({
+      enrollment: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'enr-maria',
+          status: 'ENROLLED',
+          student: {
+            id: 'stu-maria',
+            lrn: null,
+            person: { firstName: 'Maria', lastName: 'Santos', middleName: null, sex: 'F', birthDate: null },
+          },
+          section: {
+            id: 'sec-amethyst',
+            name: 'Amethyst',
+            gradeLevel: 'G7',
+            levelType: AcademicLevelType.JHS,
+            program: null,
+            academicYearId: 'ay-2025-2026',
+            adviser: null,
+          },
+        }),
+      },
+    });
+    const service = await buildService(tx);
+
+    await expect(service.sf9(CAMPUS, 'enr-maria', TERM_ID)).rejects.toThrow(
+      new NotFoundException('Learner enrollment not found for this academic year'),
+    );
+    expect(tx.sectionSubject.findMany).not.toHaveBeenCalled();
+  });
+
   it('prints one reviewed MAPEH parent learning area using its aggregated FINAL', async () => {
     const components = [
       { id: 'sub-music', code: 'MUSIC', name: 'Music' },
