@@ -270,8 +270,16 @@ export class AttendanceSessionsService {
         ],
       });
 
+      // Attendance is one daily record per learner and class/load, not one
+      // record per scan session. Include manual marks too, even when they have
+      // no sessionId, so the live board agrees with the teacher's attendance sheet.
       const records = await tx.attendanceRecord.findMany({
-        where: { sessionId: session.id },
+        where: {
+          enrollmentId: { in: enrollments.map((row) => row.id) },
+          date: session.date,
+          loadId: session.loadId,
+          subjectId: session.load?.subjectId ?? null,
+        },
         select: {
           id: true,
           enrollmentId: true,
@@ -310,7 +318,7 @@ export class AttendanceSessionsService {
           timeOut: record?.timeOut ?? null,
           minutesLate: record?.minutesLate ?? null,
           note: record?.note ?? null,
-          scanned: record !== null,
+          marked: record !== null,
         };
       });
 
