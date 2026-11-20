@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -141,21 +142,41 @@ export class MediaController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param('id') id: string, @Req() req: { user: AuthUser }): Promise<void> {
     const campusId = requireTenantCampusId();
-    const asset = await withTenant(this.prisma, campusId, (tx) =>
-      this.media.findInTenant(tx, id),
-    );
-    if (!asset) throw new NotFoundException('Media not found');
+    const asset = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize deletion against task submission attachment checks. The
+      // submission service takes the same row locks before linking an asset.
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${id} FOR UPDATE`;
+      const found = await this.media.findInTenant(tx, id);
+      if (!found || found.kind === 'APPLICANT_DOCUMENT') {
+        throw new NotFoundException('Media not found');
+      }
 
-    const isOwner = asset.uploadedById !== null && asset.uploadedById === req.user.sub;
-    if (!isOwner && !ADMIN_ROLES.includes(req.user.role as Role)) {
-      // Phrase a refusal as absence — existence of someone else's upload is
-      // not information a non-owner non-admin needs.
-      throw new NotFoundException('Media not found');
-    }
+      const isOwner = found.uploadedById !== null && found.uploadedById === req.user.sub;
+      if (!isOwner && !ADMIN_ROLES.includes(req.user.role as Role)) {
+        // Phrase a refusal as absence — existence of someone else's upload is
+        // not information a non-owner non-admin needs.
+        throw new NotFoundException('Media not found');
+      }
 
-    await withTenant(this.prisma, campusId, (tx) =>
-      tx.mediaAsset.delete({ where: { id: asset.id } }),
-    );
+      if (found.kind === 'TASK_SUBMISSION') {
+        const [submissionAttachment, answerAttachment] = await Promise.all([
+          tx.taskSubmission.findFirst({
+            where: { attachments: { array_contains: [found.id] } },
+            select: { id: true },
+          }),
+          tx.taskAnswer.findFirst({
+            where: { fileAssetIds: { has: found.id } },
+            select: { id: true },
+          }),
+        ]);
+        if (submissionAttachment || answerAttachment) {
+          throw new ConflictException('This coursework file is attached to a submission and cannot be deleted.');
+        }
+      }
+
+      await tx.mediaAsset.delete({ where: { id: found.id } });
+      return found;
+    });
     await this.media.removeBytes([asset]);
   }
 
