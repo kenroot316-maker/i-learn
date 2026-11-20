@@ -510,11 +510,16 @@ export async function buildFinancePayload(tx: Tx, studentId: string): Promise<Fi
   // PaymentAllocation is the ledger source of truth. Unlinked payments can
   // be FIFO-applied across several academic years, so payment.assessmentId
   // alone cannot determine which assessment has actually been paid.
+  const studentAssessmentIds = new Set(assessments.map((assessment) => assessment.id));
   const paidByAssessment = new Map<string, number>();
   for (const payment of payments) {
     if (payment.status !== 'CONFIRMED') continue;
     for (const allocation of payment.allocations) {
       const assessmentId = allocation.assessmentItem.assessmentId;
+      // Defensive ownership check: an allocation row must never let one
+      // student's payment reduce another assessment, even if legacy data was
+      // incorrectly linked within the same campus.
+      if (!studentAssessmentIds.has(assessmentId)) continue;
       paidByAssessment.set(
         assessmentId,
         (paidByAssessment.get(assessmentId) ?? 0) + allocation.amount,
