@@ -4,6 +4,7 @@ import {
   computeFifoAllocations,
   computeOutstandingBalance,
   effectivePaidByAssessment,
+  includeLegacyPaidByAssessment,
   CoverageRow,
   effectiveCoverageByItem,
 } from './finance.allocations';
@@ -122,6 +123,19 @@ describe('effectivePaidByAssessment — FIFO receivables attribution', () => {
       },
     ]);
     expect(paid.size).toBe(0);
+  });
+});
+
+describe('includeLegacyPaidByAssessment — legacy receipt compatibility', () => {
+  it('adds only directly linked legacy receipts owned by the assessment student', () => {
+    const allocated = new Map([['ay_2025', 1000]]);
+    const paid = includeLegacyPaidByAssessment(allocated, [
+      { assessmentId: 'ay_2025', assessmentStudentId: 'student_a', paymentStudentId: 'student_a', amount: 500 },
+      { assessmentId: 'ay_2026', assessmentStudentId: 'student_a', paymentStudentId: 'student_a', amount: 250 },
+      { assessmentId: 'ay_2025', assessmentStudentId: 'student_a', paymentStudentId: 'student_b', amount: 9000 },
+    ]);
+    expect(paid.get('ay_2025')).toBe(1500);
+    expect(paid.get('ay_2026')).toBe(250);
   });
 });
 
