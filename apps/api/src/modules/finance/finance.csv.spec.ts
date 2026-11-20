@@ -1,13 +1,16 @@
 import { escapeCsvCell } from './finance.csv';
 
 describe('escapeCsvCell — safe finance exports', () => {
-  it.each(['=1+1', '+SUM(A1:A2)', '-10+20', '@HYPERLINK("https://example.com")', '  =1+1', '\t@cmd'])(
+  it.each(['=1+1', '+SUM(A1:A2)', '-10+20', '  =1+1', '\t@cmd'])(
     'neutralizes spreadsheet formulas in %j',
     (value) => {
       expect(escapeCsvCell(value)).toBe(`'${value}`);
     },
   );
 
+  it('neutralizes formula cells that also contain quotes', () => {
+    expect(escapeCsvCell('@HYPERLINK("https://example.com")')).toBe("\"'@HYPERLINK(\"\"https://example.com\"\")\"");
+  });
   it('quotes delimiters and doubles embedded quotes', () => {
     expect(escapeCsvCell('cash, "counter"')).toBe('"cash, ""counter"""');
     expect(escapeCsvCell('line one\nline two')).toBe('"line one\nline two"');
