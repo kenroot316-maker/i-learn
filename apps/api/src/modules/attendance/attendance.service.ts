@@ -219,7 +219,11 @@ export class AttendanceService {
         tally[row.status] += 1;
         const current = byEnrollment.get(enrollmentId);
         if (current) {
-          if (current.status === row.status && row.note === undefined) continue;
+          if (
+            current.status === row.status &&
+            row.note === undefined &&
+            current.source === AttendanceMode.MANUAL
+          ) continue;
           const nextNote = row.note !== undefined ? row.note || null : current.note;
           await tx.attendanceRecord.update({
             where: { id: current.id },
@@ -234,7 +238,7 @@ export class AttendanceService {
               recordedById: caller.sub,
             },
           });
-          changes.push({ operation: 'UPDATED', recordId: current.id, enrollmentId, before: { status: current.status, note: current.note }, after: { status: row.status, note: nextNote } });
+          changes.push({ operation: 'UPDATED', recordId: current.id, enrollmentId, before: { status: current.status, note: current.note, source: current.source }, after: { status: row.status, note: nextNote, source: AttendanceMode.MANUAL } });
           updated += 1;
         } else {
           const inserted = await tx.attendanceRecord.create({
@@ -611,6 +615,7 @@ export class AttendanceService {
           enrollmentId: string;
           status: AttendanceStatus;
           note: string | null;
+          source: AttendanceMode;
           createdAt: Date;
         }>,
       );
@@ -622,7 +627,7 @@ export class AttendanceService {
         loadId: scope.loadId,
         subjectId: scope.subjectId,
       },
-      select: { id: true, enrollmentId: true, status: true, note: true, createdAt: true },
+      select: { id: true, enrollmentId: true, status: true, note: true, source: true, createdAt: true },
     });
   }
 
