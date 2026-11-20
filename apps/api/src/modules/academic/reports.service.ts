@@ -333,7 +333,7 @@ export class ReportsService {
       where: { sectionId: enrollment.section.id, termId },
       select: {
         id: true,
-        subject: { select: { id: true, code: true, name: true, units: true } },
+        subject: { select: { id: true, code: true, name: true, units: true, parentSubject: { select: { components: { select: { id: true } } } }, components: { select: { id: true } } } },
         faculty: { select: { name: true } },
       },
     });
@@ -560,7 +560,7 @@ export class ReportsService {
     const loads = termIds.length
       ? await tx.sectionSubject.findMany({
           where: { sectionId: enrollment.section.id, termId: { in: termIds } },
-          select: { id: true, termId: true, subject: { select: { id: true, code: true, name: true } } },
+          select: { id: true, termId: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { components: { select: { id: true } } } }, components: { select: { id: true } } } } },
         })
       : [];
     const grades = termIds.length
@@ -844,6 +844,41 @@ export class ReportsService {
 
   /* -------------------------------- helpers -------------------------------- */
 
+  /** Keep a MAPEH family private until every component load for its term is reviewed. */
+  private fullyReviewedLoadIds(
+    loads: Array<{
+      id: string;
+      termId?: string;
+      subject: {
+        id: string;
+        parentSubject?: { components: Array<{ id: string }> } | null;
+        components?: Array<{ id: string }>;
+      };
+    }>,
+    reviewedKeys: Set<string>,
+  ): Set<string> {
+    const byTermSubject = new Map<string, string>();
+    for (const load of loads) byTermSubject.set(`${load.termId ?? ''}:${load.subject.id}`, load.id);
+    const result = new Set<string>();
+    for (const load of loads) {
+      const required = load.subject.parentSubject?.components ?? load.subject.components ?? [];
+      const termKey = load.termId ?? '';
+      if (!required.length) {
+        if (reviewedKeys.has(`${load.id}:${termKey}`) || reviewedKeys.has(load.id)) result.add(load.id);
+        continue;
+      }
+      const componentLoadIds = required.map((component) => byTermSubject.get(`${termKey}:${component.id}`));
+      if (componentLoadIds.every((id): id is string =>
+        Boolean(id && (reviewedKeys.has(`${id}:${termKey}`) || reviewedKeys.has(id))),
+      )) {
+        componentLoadIds.forEach((id) => result.add(id));
+      }
+    }
+    return result;
+  }
+
+
+
   /**
    * The SF5 matrix for one section + term: subject columns (the section's
    * loads for the term), one row per ENROLLED learner with their quarterly
@@ -856,7 +891,7 @@ export class ReportsService {
   ): Promise<{ subjects: ReportSubject[]; rows: Sf5Row[]; summary: Sf5Report['summary'] }> {
     const loads = await tx.sectionSubject.findMany({
       where: { sectionId: section.id, termId },
-      select: { id: true, subject: { select: { id: true, code: true, name: true } } },
+      select: { id: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { components: { select: { id: true } } } }, components: { select: { id: true } } } } },
     });
     const reviewedLoads = await tx.classRecordReview.findMany({
       where: { sectionSubjectId: { in: loads.map((load) => load.id) }, termId, status: 'REVIEWED' },
