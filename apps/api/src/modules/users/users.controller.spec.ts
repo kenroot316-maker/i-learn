@@ -1,5 +1,6 @@
 import { Role } from '@prisma/client';
 import { UsersController } from './users.controller';
+import { KNOWN_DEFAULT_PASSWORD } from './passwords';
 
 describe('UsersController session generation', () => {
   const admin = {
@@ -106,6 +107,23 @@ describe('UsersController session generation', () => {
     const [input] = prisma.user.update.mock.calls[0];
     expect(input.data).toEqual({ active: true });
     expect(input.data).not.toHaveProperty('sessionGeneration');
+  });
+
+  it('rejects the well-known demo password during account creation', async () => {
+    await expect(
+      controller.create(
+        {
+          email: 'new.user@example.test',
+          name: 'New User',
+          role: Role.FACULTY,
+          campusId: 'campus-main',
+          password: KNOWN_DEFAULT_PASSWORD,
+        },
+        { user: admin } as never,
+      ),
+    ).rejects.toThrow('well-known default');
+
+    expect(prisma.user.create).toBeUndefined();
   });
 
   it('increments the session generation when an administrator resets a password', async () => {
