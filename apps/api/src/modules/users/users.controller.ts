@@ -529,7 +529,12 @@ export class UsersController {
     const passwordHash = await bcrypt.hash(password, 10);
     await this.prisma.user.update({
       where: { id },
-      data: { passwordHash },
+      // A password reset must invalidate sessions issued with the old
+      // credential. The auth guard compares this generation on each request.
+      data: {
+        passwordHash,
+        sessionGeneration: { increment: 1 },
+      },
       select: { id: true },
     });
 
