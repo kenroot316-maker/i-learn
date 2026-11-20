@@ -79,16 +79,27 @@ export function computeCampusReceivables(
     paymentStudentId: string;
     amount: number;
   }>,
+  unlinkedLegacyCredits: Array<{ studentId: string; amount: number }> = [],
 ): number {
   const paid = includeLegacyPaidByAssessment(
     effectivePaidByAssessment(allocatedRows),
     legacyRows,
   );
-  return round2(assessments.reduce(
-    (sum, assessment) =>
-      sum + Math.max(0, round2(assessment.total - (paid.get(assessment.id) ?? 0))),
-    0,
-  ));
+  const receivableByStudent = new Map<string, number>();
+  for (const assessment of assessments) {
+    const balance = Math.max(0, round2(assessment.total - (paid.get(assessment.id) ?? 0)));
+    receivableByStudent.set(
+      assessment.studentId,
+      round2((receivableByStudent.get(assessment.studentId) ?? 0) + balance),
+    );
+  }
+  // An unlinked legacy receipt is account-level credit: net it only against
+  // the same student's combined receivables, never against another learner.
+  for (const credit of unlinkedLegacyCredits) {
+    const current = receivableByStudent.get(credit.studentId) ?? 0;
+    receivableByStudent.set(credit.studentId, Math.max(0, round2(current - credit.amount)));
+  }
+  return round2([...receivableByStudent.values()].reduce((sum, balance) => sum + balance, 0));
 }
 
 /**
