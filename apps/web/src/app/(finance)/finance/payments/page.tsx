@@ -182,7 +182,7 @@ export default function FinancePaymentsPage() {
       });
       setRefund(null);
       setRefundNote('');
-      payments.reload();
+      reloadHistory();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -208,7 +208,7 @@ export default function FinancePaymentsPage() {
       const voided = voiding;
       setVoiding(null);
       setVoidReason('');
-      payments.reload();
+      reloadHistory();
       // H5: right after voiding, offer to re-cut the OR as a replacement.
       openReplacementOffer(voided);
     } catch (e) {
@@ -450,7 +450,7 @@ export default function FinancePaymentsPage() {
             allocations: payment.allocations ?? null,
             unallocated: payment.unallocated ?? 0,
           });
-          payments.reload();
+          reloadHistory();
         }}
         reissue={reissue}
       />
