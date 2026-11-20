@@ -406,3 +406,11 @@ Exact-head execution remains pending.
 - Added guarded migration scripts/db/migrations/20261120-payment-reissue-unique.sql. It aborts before index creation if legacy duplicate non-null reissue links exist; it is retry-safe and must be applied through the coordinated release process, not ad hoc to production.
 - QA branch qa-full-system-functional-2026-11-18 was checked read-only for duplicate non-null reissueOfId values (none found), then the unique index was created on that isolated branch and verified in pg_indexes. Production was not queried or changed.
 - The finance allocation unit suite now includes database-query adapter tests for student ownership, confirmed status, exclusion of the payment being allocated, and the empty-item fast path. These tests are committed but still require exact-head CI execution.
+
+
+### Legacy finance receipt reconciliation (2026-11-20)
+- QA review found confirmed legacy payments linked to assessments but without PaymentAllocation rows. The statement read model now materializes those receipts against fee lines within their linked assessment, oldest receipt first, while preserving any remaining amount as account credit.
+- The FIFO allocator now includes the same legacy coverage before allocating a new confirmed payment and excludes the current payment from the legacy query. This prevents a new receipt from charging fee lines already paid by a pre-allocation receipt.
+- Legacy attribution is read-only: it does not create synthetic PaymentAllocation rows or alter historical receipts. Only CONFIRMED legacy payments are considered; VOIDED, REFUNDED, and PENDING records remain excluded.
+- Regression tests cover ordered legacy attribution, modern confirmed coverage reservation, assessment-year boundaries, overpayment credit, and ensuring subsequent FIFO payments move to the next outstanding fee line.
+- Tests are committed but have not yet run on the current PR head.
