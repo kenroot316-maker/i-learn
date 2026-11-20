@@ -431,3 +431,9 @@ Exact-head execution remains pending.
 - Finance payment register, daily collections report, student statement history, and receivables aging now use explicit secondary sort keys after their primary date/time fields. Equal timestamps therefore produce deterministic ordering rather than database-dependent row order, making capped receipt-history views and report exports stable across refreshes.
 - This is an ordering consistency safeguard only; the existing 500-row finance register and 200-row statement-history limits remain in place and are not represented as complete-history pagination.
 - Exact-head tests/builds remain a release gate; no production data or deployment was changed.
+
+### Cursor-paginated finance receipt history (2026-11-20)
+- Added GET /finance/payments/history as an additive endpoint; legacy GET /finance/payments retains its array response for existing clients.
+- History uses a bounded page size (default 50, maximum 100), stable descending (paidAt, id) ordering, and a paired timestamp/ID cursor. Filters for date range, method, status, and search are applied server-side before pagination.
+- The endpoint returns receipt, student, assessment snapshot, receiver, and allocation details alongside hasMore/nextCursor metadata. Campus scoping remains enforced inside withTenant.
+- Frontend migration, export pagination, and exact-head test/build verification remain outstanding; do not describe the register as fully paginated until the UI consumes this endpoint.
