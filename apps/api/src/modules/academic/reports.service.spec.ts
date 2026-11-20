@@ -53,9 +53,9 @@ const mariaGrades = [
 
 /** The section's Q1 loads: Mathematics 7, Science 7, English 7. */
 const amethystLoads = [
-  { subject: { id: 'sub-eng', code: 'ENG-G7', name: 'English 7' }, faculty: { name: 'Rafael Lim' } },
-  { subject: { id: 'sub-mat', code: 'MAT-G7', name: 'Mathematics 7' }, faculty: { name: 'Liwayway Cruz' } },
-  { subject: { id: 'sub-sci', code: 'SCI-G7', name: 'Science 7' }, faculty: { name: 'Liwayway Cruz' } },
+  { id: 'load-eng', subject: { id: 'sub-eng', code: 'ENG-G7', name: 'English 7' }, faculty: { name: 'Rafael Lim' } },
+  { id: 'load-mat', subject: { id: 'sub-mat', code: 'MAT-G7', name: 'Mathematics 7' }, faculty: { name: 'Liwayway Cruz' } },
+  { id: 'load-sci', subject: { id: 'sub-sci', code: 'SCI-G7', name: 'Science 7' }, faculty: { name: 'Liwayway Cruz' } },
 ];
 
 function buildTx(overrides: Record<string, unknown> = {}) {
@@ -65,6 +65,11 @@ function buildTx(overrides: Record<string, unknown> = {}) {
     enrollment: { findUnique: jest.fn() },
     section: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     sectionSubject: { findMany: jest.fn().mockResolvedValue(amethystLoads) },
+    classRecordReview: { findMany: jest.fn().mockResolvedValue([
+      { sectionSubjectId: 'load-eng' },
+      { sectionSubjectId: 'load-mat' },
+      { sectionSubjectId: 'load-sci' },
+    ]) },
     grade: { findMany: jest.fn().mockResolvedValue(mariaGrades) },
     attendanceRecord: { findMany: jest.fn().mockResolvedValue([]) },
     ...overrides,
@@ -146,6 +151,36 @@ describe('ReportsService — Report card (SF9)', () => {
     expect(report.gwa).toBe(93.5);
     expect(report.attendance).toEqual({ present: 2, late: 1, absent: 1, excused: 1, marked: 5 });
     expect(report.adviser).toBe('Liwayway Cruz');
+  });
+
+  it('keeps saved grades out of the official report card until the class record is reviewed', async () => {
+    const tx = buildTx({
+      grade: { findMany: jest.fn().mockResolvedValue(mariaGrades.slice(0, 8)) },
+      classRecordReview: { findMany: jest.fn().mockResolvedValue([]) },
+      enrollment: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'enr-maria',
+          status: 'ENROLLED',
+          student: {
+            id: 'stu-maria',
+            lrn: null,
+            person: { firstName: 'Maria', lastName: 'Santos', middleName: null, sex: 'F', birthDate: null },
+          },
+          section: {
+            id: 'sec-amethyst',
+            name: 'Amethyst',
+            gradeLevel: 'G7',
+            levelType: AcademicLevelType.JHS,
+            program: null,
+            adviser: null,
+          },
+        }),
+      },
+    });
+    const service = await buildService(tx);
+    const report = await service.sf9(CAMPUS, 'enr-maria', TERM_ID);
+    expect(report.subjects.every((subject) => subject.quarterly === null)).toBe(true);
+    expect(report.gwa).toBeNull();
   });
 
   it('falls back to a subject teacher when the section has no adviser', async () => {
