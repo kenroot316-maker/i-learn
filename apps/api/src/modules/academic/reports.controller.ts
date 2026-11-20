@@ -2,6 +2,7 @@ import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import type { Response } from 'express';
 import { requireTenantCampusId } from '../../common/tenant-context';
+import { escapeCsvCell } from '../../common/csv';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -210,10 +211,10 @@ export class ReportsController {
       `Report card class set (SF9) - ${reports[0]?.school.name ?? ''} (${
         reports[0]?.school.code ?? ''
       })`,
-      `Section,${reports[0]?.section.name ?? ''}`,
-      `Grade level,${reports[0]?.section.gradeLevel ?? ''}`,
-      `School year,${reports[0]?.academicYear.code ?? ''}`,
-      `Term,${reports[0]?.term.code ?? ''}`,
+      `Section,${escape(reports[0]?.section.name ?? '')}`,
+      `Grade level,${escape(reports[0]?.section.gradeLevel ?? '')}`,
+      `School year,${escape(reports[0]?.academicYear.code ?? '')}`,
+      `Term,${escape(reports[0]?.term.code ?? '')}`,
       '',
       [
         'No',
@@ -261,14 +262,14 @@ export class ReportsController {
     const lines: string[] = [
       `Permanent record (SF10 / Form 137) - ${report.school.name} (${report.school.code})`,
       `Learner,${escape(report.learner.name)}`,
-      `LRN,${report.learner.lrn ?? ''}`,
-      `Sex,${report.learner.sex ?? ''}`,
-      `Birth date,${report.learner.birthDate ?? ''}`,
+      `LRN,${escape(report.learner.lrn ?? '')}`,
+      `Sex,${escape(report.learner.sex ?? '')}`,
+      `Birth date,${escape(report.learner.birthDate ?? '')}`,
     ];
     for (const year of report.years) {
       lines.push('');
-      lines.push(`School year,${year.academicYear.code}`);
-      lines.push(`Grade level,${year.section.gradeLevel}`);
+      lines.push(`School year,${escape(year.academicYear.code)}`);
+      lines.push(`Grade level,${escape(year.section.gradeLevel)}`);
       lines.push(`Section,${escape(year.section.name)}`);
       lines.push(`Adviser,${escape(year.section.adviserName ?? '')}`);
       lines.push(
@@ -296,11 +297,11 @@ export class ReportsController {
             .join(','),
         );
       }
-      lines.push(`General average,${year.generalAverage ?? ''}`);
+      lines.push(`General average,${escape(year.generalAverage ?? '')}`);
       lines.push(
         `Attendance,Present ${year.attendance.present},Late ${year.attendance.late},Absent ${year.attendance.absent},Excused ${year.attendance.excused}`,
       );
-      lines.push(`Eligibility,${year.eligibility ?? ''}`);
+      lines.push(`Eligibility,${escape(year.eligibility ?? '')}`);
     }
     return lines.join('\n');
   }
@@ -308,13 +309,13 @@ export class ReportsController {
   private sf9CsvBody(report: Sf9Report): string {
     const escape = csvEscape();
     const lines: string[] = [
-      `Report card (SF9) - ${report.school.name} (${report.school.code})`,
+      escape(`Report card (SF9) - ${report.school.name} (${report.school.code})`),
       `Learner,${escape(report.learner.name)}`,
-      `LRN,${report.learner.lrn ?? ''}`,
-      `Level,${report.section.gradeLevel}`,
+      `LRN,${escape(report.learner.lrn ?? '')}`,
+      `Level,${escape(report.section.gradeLevel)}`,
       `Section,${escape(report.section.name)}`,
-      `School year,${report.academicYear.code}`,
-      `Term,${report.term.code}`,
+      `School year,${escape(report.academicYear.code)}`,
+      `Term,${escape(report.term.code)}`,
       `Adviser,${escape(report.adviser ?? '')}`,
       '',
       'Learning area,Code,Quarterly grade,Remarks',
@@ -327,7 +328,7 @@ export class ReportsController {
       );
     }
     lines.push('');
-    lines.push(`General weighted average (GWA),${report.gwa ?? ''}`);
+    lines.push(`General weighted average (GWA),${escape(report.gwa ?? '')}`);
     lines.push(
       `Attendance,Present ${report.attendance.present},Late ${report.attendance.late},Absent ${report.attendance.absent},Excused ${report.attendance.excused}`,
     );
@@ -337,12 +338,12 @@ export class ReportsController {
   private sf5CsvBody(report: Sf5Report): string {
     const escape = csvEscape();
     const lines: string[] = [
-      `Promotion report (SF5) - ${report.school.name} (${report.school.code})`,
-      `Section,${report.section.name}`,
-      `Grade level,${report.section.gradeLevel}`,
-      `School year,${report.academicYear.code}`,
-      `Term,${report.term.code}`,
-      `Adviser,${report.section.adviserName ?? ''}`,
+      escape(`Promotion report (SF5) - ${report.school.name} (${report.school.code})`),
+      `Section,${escape(report.section.name)}`,
+      `Grade level,${escape(report.section.gradeLevel)}`,
+      `School year,${escape(report.academicYear.code)}`,
+      `Term,${escape(report.term.code)}`,
+      `Adviser,${escape(report.section.adviserName ?? '')}`,
       '',
       [
         'No',
@@ -379,10 +380,10 @@ export class ReportsController {
   private sf6CsvBody(report: Sf6Report): string {
     const escape = csvEscape();
     const lines: string[] = [
-      `Promotion summary (SF6) - ${report.school.name} (${report.school.code})`,
-      `Grade level,${report.gradeLevel}`,
-      `School year,${report.academicYear.code}`,
-      `Term,${report.term.code}`,
+      escape(`Promotion summary (SF6) - ${report.school.name} (${report.school.code})`),
+      `Grade level,${escape(report.gradeLevel)}`,
+      `School year,${escape(report.academicYear.code)}`,
+      `Term,${escape(report.term.code)}`,
       '',
       'Section,Level,Program,Adviser,Enrolled,Promoted,Retained,Incomplete,Repetition rate %',
     ];
@@ -425,10 +426,7 @@ export class ReportsController {
 
 /** Quote anything that could break the CSV grid: comma, quote, newline. */
 function csvEscape(): (value: unknown) => string {
-  return (value: unknown): string => {
-    const text = value === null || value === undefined ? '' : String(value);
-    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-  };
+  return escapeCsvCell;
 }
 
 /** 'Santos, Maria' → 'Santos-Maria' — a filename-safe form of a label. */
