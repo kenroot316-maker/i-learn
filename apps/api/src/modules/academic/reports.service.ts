@@ -440,7 +440,23 @@ export class ReportsService {
       },
       adviser,
       subjects,
-      gwa: gwaOf(subjects.map((subject) => subject.quarterly)),
+      // College portal GWA is unit-weighted when every published subject
+      // has a positive unit value. Keep SF9 in sync with that transcript
+      // calculation; Basic Ed continues to use the plain DepEd learning-area
+      // mean. Incomplete unit metadata falls back to the plain mean, as portal.
+      gwa:
+        enrollment.section.levelType === AcademicLevelType.COLLEGE &&
+        subjects.length > 0 &&
+        subjects.every((subject) => subject.units != null && subject.units > 0)
+          ? Math.round(
+              (subjects.reduce(
+                (sum, subject) => sum + (subject.quarterly ?? 0) * (subject.units ?? 0),
+                0,
+              ) /
+                subjects.reduce((sum, subject) => sum + (subject.units ?? 0), 0)) *
+                100,
+            ) / 100
+          : gwaOf(subjects.map((subject) => subject.quarterly)),
       attendance: {
         present: counts.PRESENT,
         late: counts.LATE,
