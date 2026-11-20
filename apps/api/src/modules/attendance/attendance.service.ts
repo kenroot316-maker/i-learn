@@ -198,23 +198,26 @@ export class AttendanceService {
       const tally = { PRESENT: 0, LATE: 0, ABSENT: 0, EXCUSED: 0 };
       let created = 0;
       let updated = 0;
+      const changes: Array<Record<string, unknown>> = [];
 
       for (const [enrollmentId, row] of wanted) {
         tally[row.status] += 1;
         const current = byEnrollment.get(enrollmentId);
         if (current) {
           if (current.status === row.status && row.note === undefined) continue;
+          const nextNote = row.note !== undefined ? row.note || null : current.note;
           await tx.attendanceRecord.update({
             where: { id: current.id },
             data: {
               status: row.status,
-              ...(row.note !== undefined ? { note: row.note || null } : {}),
+              ...(row.note !== undefined ? { note: nextNote } : {}),
               recordedById: caller.sub,
             },
           });
+          changes.push({ operation: 'UPDATED', recordId: current.id, enrollmentId, before: { status: current.status, note: current.note }, after: { status: row.status, note: nextNote } });
           updated += 1;
         } else {
-          await tx.attendanceRecord.create({
+          const inserted = await tx.attendanceRecord.create({
             data: {
               campusId,
               enrollmentId,
@@ -226,11 +229,13 @@ export class AttendanceService {
               note: row.note || null,
               recordedById: caller.sub,
             },
+            select: { id: true },
           });
+          changes.push({ operation: 'CREATED', recordId: inserted.id, enrollmentId, before: null, after: { status: row.status, note: row.note || null } });
           created += 1;
         }
       }
-      return { scope, created, updated, tally };
+      return { scope, created, updated, tally, changes };
     });
 
     await this.record(campusId, caller, 'attendance.marked', 'AttendanceRecord', null, {
@@ -242,6 +247,7 @@ export class AttendanceService {
       subjectCode: result.scope.subjectCode,
       created: result.created,
       updated: result.updated,
+      changes: result.changes,
       present: result.tally.PRESENT,
       late: result.tally.LATE,
       absent: result.tally.ABSENT,
