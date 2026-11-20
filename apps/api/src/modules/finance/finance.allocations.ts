@@ -359,7 +359,8 @@ export async function allocateConfirmedPayment(
       studentId: payment.studentId,
       ...(payment.assessmentId ? { id: payment.assessmentId } : {}),
     },
-    orderBy: { createdAt: 'asc' },
+    // Match statement and aging FIFO exactly, including a stable ID tie-break.
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: {
       id: true,
       items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
