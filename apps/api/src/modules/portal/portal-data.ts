@@ -237,7 +237,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
     // into a student's official history, even when the load was reviewed.
     const enrollmentYearId = grade.enrollment.academicYearId;
     const sectionYearId = grade.enrollment.section.academicYearId;
-    const termYearId = grade.term.academicYear.id;
+    const termYearId = grade.term.academicYear?.id;
     if (
       (enrollmentYearId && termYearId && enrollmentYearId !== termYearId) ||
       (sectionYearId && termYearId && sectionYearId !== termYearId)
