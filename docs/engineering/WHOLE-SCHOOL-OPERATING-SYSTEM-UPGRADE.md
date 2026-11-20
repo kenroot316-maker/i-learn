@@ -547,3 +547,71 @@ Role names alone are insufficient. Authorization must combine campus scope, case
 #### Decisions required before schema/API implementation
 
 The school must approve: (1) whether this module covers discipline only or both discipline and broader student welfare; (2) the designated reviewer and decision-maker roles, including delegation and conflict rules; (3) which case categories and outcome types are permitted; (4) exactly what students and guardians can see and appeal; (5) emergency escalation and notification rules; (6) evidence types and secure-storage requirements; and (7) retention, legal-hold, and closure rules. Until those decisions are supplied, implement no case tables, case endpoints, student-facing disclosure, or disciplinary actions.
+
+
+### Discipline + Student Welfare scope decision and permission architecture (2026-11-20)
+
+**Product scope decision: approved by the user — B, both Discipline and Student Welfare.** These are two distinct record domains inside one navigation/module. This approves the scope only; it does not approve case categories, sanctions, disclosure rules, retention periods, emergency notifications, or staff role assignments.
+
+#### Separate domains; shared workflow infrastructure only
+
+- **Discipline** is for conduct-related reports and fair review of alleged rule violations. A report remains an allegation until an authorized review reaches a finding. Only approved, policy-defined outcomes may be recorded.
+- **Student Welfare** is for support, safeguarding, wellbeing, and referral concerns. It is not a conduct register and must not inherit discipline outcomes, labels, or sanctions.
+- The two domains may reuse technical primitives (opaque case IDs, state-transition engine, assignment, evidence references, audit events, and access logging), but must have separate case-type discriminators, permission checks, query scopes, evidence classifications, and disclosure rules.
+- A user granted access to Discipline does not thereby gain Student Welfare access, and vice versa. Cross-domain linking is disabled by default. If an approved operational need later requires a link, expose only a minimal reference through a separately authorized action; never copy narratives or evidence between domains.
+- Do not create a single broad case-list endpoint that returns both domains to a caller with generic "case access."
+
+#### Permission matrix — proposed defaults for review
+
+The current application has canonical roles and a role-only `RolesGuard`; that guard is not sufficient for confidential case access. The matrix below is a proposed minimum, not a claim that these permissions already exist.
+
+| Actor / role | Submit a concern | Assigned case access | Decide / close | Network or campus oversight |
+|---|---|---|---|---|
+| Faculty | Yes, limited report form | No by default; only if explicitly assigned and trained | No | No narrative access |
+| Principal | Yes | Only within approved campus scope and only if assigned/authorized | Only if formally designated and not conflicted | No automatic cross-campus access |
+| Campus Admin | Yes, if appropriate | No blanket narrative access | No automatic decision authority | Operational permission administration; metadata-only queue counts if approved |
+| Registrar / Dean | No by default; only with a defined duty | No by default | No | No |
+| HR Officer | No by default | No student-case access by virtue of HR role | No | No |
+| Super Admin | No routine case access | No routine narrative/evidence access | No | Platform configuration only; exceptional break-glass access requires separate authorization |
+| Student | No staff-case access | Only their own approved disclosure view, after policy approval | Appeal/request correction only if approved | No |
+| Parent / Guardian | No staff-case access | Only approved disclosure for a verified linked child | Appeal/request correction only if approved | No |
+| Designated Welfare Officer | Not currently a canonical role | Assigned Student Welfare cases only | Only if separately designated and not conflicted | Campus-limited |
+| Designated Discipline Reviewer | Not currently a canonical role | Assigned Discipline cases only | Only if separately designated and not conflicted | Campus-limited |
+| Designated Decision Maker | Not currently a canonical role | Only cases within delegated decision scope | Yes, with conflict and separation checks | Campus-limited |
+
+Do not silently map the proposed designated roles to Principal, Campus Admin, or another existing role. The school must decide whether these are new canonical roles, explicit permission grants attached to existing staff accounts, or a campus-specific assignment with training and delegation records.
+
+#### Required authorization layers
+
+Every read, write, list, search, export, evidence URL, and transition must enforce all applicable layers on the server:
+
+1. Authenticated active account and explicit module permission.
+2. Exact domain permission: `DISCIPLINE` or `STUDENT_WELFARE`; no implied cross-domain access.
+3. Campus equality derived from the authenticated tenant context, never from an untrusted request body or query parameter.
+4. Case assignment or a documented elevated permission with a narrowly defined purpose.
+5. Field classification: case metadata, narrative, statement, evidence, decision, and disclosure are separately authorized.
+6. Relationship check for student/guardian disclosure, including verified guardian-to-child link and the approved disclosure state.
+7. Conflict-of-interest and separation-of-duties check before review, decision, reassignment, or appeal.
+8. Lifecycle preconditions, required reason/evidence, and append-only audit event.
+
+The existing `RolesGuard` only compares `req.user.role` with route metadata. It cannot enforce assignment, field classification, relationship, conflict, or domain separation. Case services must not treat a passing role guard as sufficient authorization.
+
+#### Tenant isolation and evidence storage findings
+
+- The existing RLS script applies the standard `campusId` policy to listed tenant-owned tables, but new case tables must be deliberately added to the RLS migration and verified with FORCE ROW LEVEL SECURITY. Every child table must either carry `campusId` directly or be protected by a parent-scoped policy that is tested against the actual query shape.
+- The existing media module accepts only general image kinds and currently allows broad staff visibility for coursework attachments. It is **not suitable for confidential welfare or discipline evidence**. Do not add case evidence as a new generic media kind or reuse its current `STAFF_ROLES` visibility rule.
+- Evidence needs a dedicated authorization-aware download path. It must verify domain permission, case assignment/elevated purpose, campus, field classification, and access audit before issuing a short-lived URL or streaming bytes. Storage metadata and general audit logs must not contain sensitive narrative content.
+- The database-backed media driver stores bytes in PostgreSQL, but that fact alone does not make a file confidential; row-level and application-level visibility checks remain mandatory.
+
+#### Implementation gate — decisions still outstanding
+
+Before case schema/API/UI implementation, obtain school approval for:
+1. Whether Discipline and Student Welfare have separate designated reviewers, and who may fill those duties.
+2. Which existing roles may be granted those duties, whether new canonical roles are required, who delegates/revokes assignments, and how conflicts are handled.
+3. Approved discipline categories, welfare categories, urgency levels, decision outcomes, and permitted actions.
+4. Exact student and guardian disclosure fields, timing, appeal/correction process, and guardian verification rules.
+5. Emergency safeguarding escalation, human response expectations, and whether/when notifications may be sent.
+6. Allowed evidence formats, file size limits, retention, access logging, legal hold, and final disposition.
+7. Whether aggregate dashboard metrics may be shown to campus leadership and what minimum group-size/privacy threshold applies.
+
+Until these are approved, safe preparatory work may continue, but do not create case tables, case APIs, evidence uploads, automatic notifications, student/guardian disclosure, or disciplinary/welfare actions.
