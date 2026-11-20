@@ -209,7 +209,7 @@ export class MediaController {
     // without app.tenant_id set (see MediaService.readBytes).
     const found = await withTenant(this.prisma, payload.campusId, async (tx) => {
       const asset = await this.media.findInTenant(tx, id);
-      if (!asset) return null;
+      if (!asset || asset.kind === 'APPLICANT_DOCUMENT') return null;
       return { asset, bytes: await this.media.readBytes(asset, tx) };
     });
     if (!found) throw new NotFoundException('Media not found');
@@ -234,6 +234,8 @@ export class MediaController {
     caller: AuthUser,
     tx: Prisma.TransactionClient,
   ): Promise<void> {
+    // Applicant records have a separate, record-bound download route.
+    if (asset.kind === 'APPLICANT_DOCUMENT') throw new NotFoundException('Media not found');
     if (asset.kind === 'AVATAR' || asset.kind === 'CANDIDATE_PHOTO' || asset.kind === 'ELECTION_BANNER') {
       // Campus members may see these. RLS has already confined us to the campus.
       return;
