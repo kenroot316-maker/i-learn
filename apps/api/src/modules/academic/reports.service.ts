@@ -902,7 +902,7 @@ export class ReportsService {
   ): Promise<{ subjects: ReportSubject[]; rows: Sf5Row[]; summary: Sf5Report['summary'] }> {
     const loads = await tx.sectionSubject.findMany({
       where: { sectionId: section.id, termId },
-      select: { id: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { id: true, code: true, name: true, units: true, components: { select: { id: true } } } }, components: { select: { id: true } } } } },
+      select: { id: true, termId: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { id: true, code: true, name: true, units: true, components: { select: { id: true } } } }, components: { select: { id: true } } } } },
     });
     const reviewedLoads = await tx.classRecordReview.findMany({
       where: { sectionSubjectId: { in: loads.map((load) => load.id) }, termId, status: 'REVIEWED' },
