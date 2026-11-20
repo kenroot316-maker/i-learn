@@ -77,7 +77,7 @@ export default function FinanceOverviewPage() {
           label="Receivables"
           value={overview.loading || overview.error ? '—' : formatPeso(data?.receivables ?? 0)}
           icon="docText"
-          hint="Fee charges less confirmed payments"
+          hint="Unpaid fee lines after confirmed payments and credits"
         />
         <StatCard
           label="Pending confirmations"
