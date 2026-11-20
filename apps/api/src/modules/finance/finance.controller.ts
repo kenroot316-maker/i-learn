@@ -1200,8 +1200,10 @@ export class FinanceController {
             select: { assessmentId: true, studentId: true, amount: true },
           })
         : [];
-      const studentByAssessment = new Map(
-        assessments.map((assessment) => [assessment.id, assessment.studentId]),
+      const studentByAssessment = new Map<string, string>(
+        assessments.map(
+          (assessment): [string, string] => [assessment.id, assessment.studentId],
+        ),
       );
       const paidByAssessment = includeLegacyPaidByAssessment(
         allocatedPaidByAssessment,
