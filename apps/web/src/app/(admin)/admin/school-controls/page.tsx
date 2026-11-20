@@ -190,7 +190,7 @@ export default function SchoolControlsPage() {
               </div>
               {snapshot.terms.length > 0 && (
                 <div className="mt-4">
-                  <p className="mb-2 text-[12px] font-semibold text-ink">Term dates and deadlines</p>
+                  <p className="mb-2 text-[12px] font-semibold text-ink">Term schedule</p>
                   <div className="divide-y divide-hairline rounded-xl border border-hairline px-3">
                     {snapshot.terms.map((term) => (
                       <div key={term.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
