@@ -201,6 +201,7 @@ describe('ReportsService — Report card (SF9)', () => {
     const loads = [
       { id: 'load-major', termId: TERM_ID, subject: { id: 'sub-major', code: 'MAJOR', name: 'Major', units: 3, parentSubject: null, components: [] }, faculty: null },
       { id: 'load-minor', termId: TERM_ID, subject: { id: 'sub-minor', code: 'MINOR', name: 'Minor', units: 1, parentSubject: null, components: [] }, faculty: null },
+      { id: 'load-pending', termId: TERM_ID, subject: { id: 'sub-pending', code: 'PENDING', name: 'Pending course', units: 2, parentSubject: null, components: [] }, faculty: null },
     ];
     const tx = buildTx({
       sectionSubject: { findMany: jest.fn().mockResolvedValue(loads) },
@@ -231,7 +232,8 @@ describe('ReportsService — Report card (SF9)', () => {
     });
     const service = await buildService(tx);
     const report = await service.sf9(CAMPUS, 'enr-college', TERM_ID);
-    // (90 × 3 units + 70 × 1 unit) / 4 units = 85.
+    // The ungraded 2-unit course is excluded, matching portal behavior:
+    // (90 × 3 units + 70 × 1 unit) / 4 graded units = 85.
     expect(report.gwa).toBe(85);
   });
 
