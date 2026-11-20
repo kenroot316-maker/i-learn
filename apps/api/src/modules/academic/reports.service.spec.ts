@@ -476,6 +476,23 @@ describe('ReportsService — Permanent record (SF10)', () => {
     expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
       select: expect.objectContaining({ termId: true }),
     }));
+
+    // If a legacy record has component FINALs but no parent aggregate, SF10
+    // must leave the collapsed MAPEH cell blank rather than choosing one
+    // component's score as the learning-area grade.
+    (tx.grade.findMany as jest.Mock).mockResolvedValue(
+      loads.map((load, index) => ({
+        enrollmentId: 'enr-maria', sectionSubjectId: load.id,
+        subjectId: components[index].id, termId: TERM_ID,
+        component: GradeComponent.FINAL, rawScore: 60 + index, baseScore: 100,
+        transmuted: 60 + index, remarks: 'Failed',
+      })),
+    );
+    const missingAggregate = await service.sf10(CAMPUS, 'stu-maria');
+    expect(missingAggregate.years[0].terms[0].subjects).toEqual([
+      { subjectId: 'sub-mapeh', quarterly: null },
+    ]);
+    expect(missingAggregate.years[0].eligibility).toBe('Incomplete');
   });
 
   it('does not count an unreviewed subject in a term as an incomplete SF10 cell', async () => {
