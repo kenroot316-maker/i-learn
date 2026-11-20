@@ -5,6 +5,7 @@ import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorNote, Skeleton, Toggle } from '@/components/ui';
 import { api } from '@/lib/api';
+import { formatDateTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import type { CampusRow } from '@/components/admin/shared';
 
@@ -19,6 +20,15 @@ function requiresTimeInFirst(campus: CampusRow): boolean {
  * Network-wide School Controls hub. The campus list API is already tenant-scoped:
  * Superadmins see their managed campuses; campus admins see only their own campus.
  */
+interface SchoolControlAuditRow {
+  id: string;
+  campusId: string | null;
+  actorName: string;
+  action: string;
+  meta: Record<string, unknown> | null;
+  createdAt: string;
+}
+
 export default function SchoolControlsPage() {
   const { user } = useSession();
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
@@ -30,6 +40,10 @@ export default function SchoolControlsPage() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [auditRows, setAuditRows] = useState<SchoolControlAuditRow[]>([]);
+  const [auditLoading, setAuditLoading] = useState(true);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditReload, setAuditReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,6 +63,25 @@ export default function SchoolControlsPage() {
     })();
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setAuditLoading(true);
+      setAuditError(null);
+      try {
+        const rows = await api<SchoolControlAuditRow[]>(
+          '/audit?action=campus.school_controls.updated&limit=100',
+        );
+        if (!cancelled) setAuditRows(rows);
+      } catch (error) {
+        if (!cancelled) setAuditError((error as Error).message);
+      } finally {
+        if (!cancelled) setAuditLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [auditReload]);
 
   const changedCount = useMemo(
     () => campuses.filter((campus) => drafts[campus.id] !== requiresTimeInFirst(campus)).length,
@@ -194,8 +227,50 @@ export default function SchoolControlsPage() {
           })}
         </div>
       )}
+      <Card className="mt-6">
+        <CardHeader title="Decision history" sub="A record of who changed a school control and when. The newest 100 matching entries are shown." />
+        <div className="px-5 pb-5">
+          {auditError && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <ErrorNote>{auditError}</ErrorNote>
+              <Button size="sm" variant="secondary" onClick={() => setAuditReload((n) => n + 1)}>
+                <Icon name="refresh" className="h-4 w-4" /> Retry
+              </Button>
+            </div>
+          )}
+          {auditLoading ? (
+            <Skeleton className="h-24 rounded-xl" />
+          ) : auditError ? null : auditRows.length === 0 ? (
+            <EmptyState icon="history" title="No decisions recorded yet" body="Saved school-control changes will appear here." />
+          ) : (
+            <div className="divide-y divide-hairline">
+              {auditRows.map((row) => {
+                const attendance = row.meta?.attendance;
+                const rule = attendance && typeof attendance === 'object'
+                  ? (attendance as Record<string, unknown>).outWithoutIn
+                  : null;
+                const campus = campuses.find((item) => item.id === row.campusId);
+                return (
+                  <div key={row.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-ink">{campus?.name ?? 'Campus'} · Staff time-out rule</p>
+                      <p className="text-[12px] text-ink-3">Changed by {row.actorName}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-2">
+                      <Badge tone={rule === 'BLOCK' ? 'amber' : 'green'}>
+                        {rule === 'BLOCK' ? 'Time-in required' : rule === 'ALLOW_FLAG' ? 'Allow and flag' : 'Rule updated'}
+                      </Badge>
+                      <span>{formatDateTime(row.createdAt)}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Card>
       <p className="mt-5 text-[12px] text-ink-3">
-        More school decisions can be added here over time. Each rule will have its own description, permission checks, and audit record.
+        Attendance is the first active school-control category. Enrollment, grading, finance, discipline, and academic-calendar decisions will be added only when their settings are connected to real application behavior and permission checks.
       </p>
     </>
   );
