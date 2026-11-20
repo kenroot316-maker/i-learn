@@ -107,4 +107,23 @@ describe('UsersController session generation', () => {
     expect(input.data).toEqual({ active: true });
     expect(input.data).not.toHaveProperty('sessionGeneration');
   });
+
+  it('increments the session generation when an administrator resets a password', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce({
+      ...target,
+      campus: { organizationId: 'org-main' },
+    });
+
+    await controller.resetPassword(
+      target.id,
+      { newPassword: 'A-strong-new-password-42' },
+      { user: admin } as never,
+    );
+
+    const [input] = prisma.user.update.mock.calls[0];
+    expect(input.where).toEqual({ id: target.id });
+    expect(input.data.passwordHash).toEqual(expect.any(String));
+    expect(input.data.passwordHash).not.toBe('A-strong-new-password-42');
+    expect(input.data.sessionGeneration).toEqual({ increment: 1 });
+  });
 });
