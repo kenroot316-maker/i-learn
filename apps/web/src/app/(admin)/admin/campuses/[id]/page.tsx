@@ -223,7 +223,7 @@ export default function CampusDetailPage() {
       {!isSuperAdmin && (
         <div className="mb-6">
           <ErrorNote>
-            Read-only — only a network administrator can change campus settings.
+            Campus identity and licensed feature access are read-only here. You can still manage the school rules in the section below for this campus.
           </ErrorNote>
         </div>
       )}
