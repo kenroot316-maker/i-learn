@@ -106,7 +106,7 @@ describe('ReportsService — Report card (SF9)', () => {
       { id: 'sub-health', code: 'HEALTH', name: 'Health' },
     ];
     const parent = { id: 'sub-mapeh', code: 'MAPEH', name: 'MAPEH', units: 1, components };
-    const loads = components.map((component, index) => ({
+    const loads = components.map((component) => ({
       id: `load-${component.id}`,
       termId: TERM_ID,
       subject: { ...component, units: 0.25, parentSubject: parent, components: [] },
