@@ -10,6 +10,7 @@ import {
   effectiveCoverageByItem,
   effectiveCoverageFromDb,
   applyLegacyPaymentsToStatementItems,
+  outstandingByAssessment,
 } from './finance.allocations';
 
 /**
@@ -547,5 +548,51 @@ describe('legacy receipt attribution in student statements', () => {
     const result = applyLegacyPaymentsToStatementItems(items, new Map(), []);
     expect(result.coverage.size).toBe(0);
     expect(result.allocationsByPayment.size).toBe(0);
+  });
+});
+
+
+describe('outstandingByAssessment — fee-line balance parity with statements', () => {
+  it('clamps over-covered fee lines before summing the assessment balance', () => {
+    const items = [
+      { id: 'tuition', assessmentId: 'assessment_a', amount: 100 },
+      { id: 'laboratory', assessmentId: 'assessment_a', amount: 100 },
+    ];
+    const outstanding = outstandingByAssessment(
+      items,
+      new Map([
+        ['tuition', 150],
+        ['laboratory', 0],
+      ]),
+    );
+
+    // The statement shows tuition outstanding = 0 and laboratory = 100.
+    // Assessment-level subtraction (200 - 150) would incorrectly show 50.
+    expect(outstanding.get('assessment_a')).toBe(100);
+  });
+
+  it('sums separate assessment balances without mixing assessment IDs', () => {
+    const outstanding = outstandingByAssessment(
+      [
+        { id: 'item_a', assessmentId: 'assessment_a', amount: 500 },
+        { id: 'item_b', assessmentId: 'assessment_b', amount: 300 },
+      ],
+      new Map([
+        ['item_a', 200],
+        ['item_b', 100],
+      ]),
+    );
+    expect(outstanding).toEqual(new Map([
+      ['assessment_a', 300],
+      ['assessment_b', 200],
+    ]));
+  });
+
+  it('is empty-safe and ignores coverage beyond an item's amount', () => {
+    expect(outstandingByAssessment([], new Map()).size).toBe(0);
+    expect(outstandingByAssessment(
+      [{ id: 'item', assessmentId: 'assessment', amount: 250 }],
+      new Map([['item', 300]]),
+    )).toEqual(new Map([['assessment', 0]]));
   });
 });
