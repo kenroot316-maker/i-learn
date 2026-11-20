@@ -1,6 +1,7 @@
 import { PaymentStatus, Prisma } from '@prisma/client';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { manilaDayOf } from '../academic/academic.util';
+import { computeOutstandingBalance } from '../finance/finance.allocations';
 
 /**
  * Shared tenant-scoped helpers for the community modules (portal, finance,
@@ -153,22 +154,51 @@ export async function outstandingBalance(
   studentId: string,
   assessmentId?: string | null,
 ): Promise<number> {
-  const [assessments, settled] = await Promise.all([
-    tx.assessment.findMany({
-      where: assessmentId ? { id: assessmentId, studentId } : { studentId },
-      select: { total: true },
+  const assessments = await tx.assessment.findMany({
+    where: assessmentId ? { id: assessmentId, studentId } : { studentId },
+    orderBy: { createdAt: 'asc' },
+    select: {
+      id: true,
+      total: true,
+      items: { select: { id: true } },
+    },
+  });
+  const assessmentIds = assessments.map((assessment) => assessment.id);
+  const assessmentItemIds = assessments.flatMap((assessment) =>
+    assessment.items.map((item) => item.id),
+  );
+
+  const [allocations, legacyPayments] = await Promise.all([
+    tx.paymentAllocation.findMany({
+      where: {
+        assessmentItemId: { in: assessmentItemIds },
+        payment: { studentId, status: PaymentStatus.CONFIRMED },
+      },
+      select: { assessmentItemId: true, amount: true },
     }),
-    tx.payment.aggregate({
-      _sum: { amount: true },
+    tx.payment.findMany({
       where: {
         studentId,
-        ...(assessmentId ? { assessmentId } : {}),
         status: PaymentStatus.CONFIRMED,
+        allocations: { none: {} },
+        ...(assessmentId
+          ? { assessmentId }
+          : { OR: [{ assessmentId: { in: assessmentIds } }, { assessmentId: null }] }),
       },
+      select: { assessmentId: true, amount: true },
     }),
   ]);
-  const assessed = assessments.reduce((sum, row) => sum + row.total, 0);
-  return round2(assessed - (settled._sum.amount ?? 0));
+
+  return computeOutstandingBalance(
+    assessments,
+    allocations.map((allocation) => ({
+      assessmentItemId: allocation.assessmentItemId,
+      amount: allocation.amount,
+      paymentStatus: PaymentStatus.CONFIRMED,
+    })),
+    legacyPayments,
+    assessmentId,
+  );
 }
 
 /** Parse a YYYY-MM-DD string as a local-timezone Date, or throw. */
