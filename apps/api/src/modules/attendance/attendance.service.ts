@@ -224,6 +224,11 @@ export class AttendanceService {
             where: { id: current.id },
             data: {
               status: row.status,
+              // A teacher's later correction becomes the current source of the
+              // mark. Keep any scan timestamps and session link as supporting
+              // history, but do not continue labelling the corrected status
+              // as if the scanner made the final decision.
+              source: AttendanceMode.MANUAL,
               ...(row.note !== undefined ? { note: nextNote } : {}),
               recordedById: caller.sub,
             },
