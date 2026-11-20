@@ -549,6 +549,15 @@ export class AttendanceScansService {
     const subjectId = input.session.load?.subjectId ?? null;
     const select = { status: true, minutesLate: true, timeIn: true, timeOut: true } as const;
 
+    // Different sessions can legitimately target the same daily attendance
+    // row (same enrollment, load/homeroom scope, and date). Session row locks
+    // alone do not serialize those requests. Lock the actual record identity
+    // before the read/create sequence to prevent a concurrent unique-key race.
+    const recordScope = input.session.loadId ?? `homeroom:${input.session.id}`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(
+      hashtext(${`student-attendance:${input.campusId}:${input.enrollmentId}:${recordScope}:${isoDay(input.session.date)}`})
+    )`;
+
     const existing = await tx.attendanceRecord.findFirst({
       where: {
         enrollmentId: input.enrollmentId,
