@@ -398,6 +398,7 @@ describe('buildAttendancePayload monthly summary', () => {
   it('counts the complete Manila month independently of the recent activity limit', async () => {
     const monthRows = [
       ...Array.from({ length: 405 }, () => ({ status: 'PRESENT' })),
+      { status: 'LATE' },
       { status: 'ABSENT' },
     ];
     const recentRows = Array.from({ length: 30 }, (_, index) => ({
@@ -418,9 +419,12 @@ describe('buildAttendancePayload monthly summary', () => {
 
     const payload = await buildAttendancePayload(tx, 'student-1');
 
-    expect(payload.summary.total).toBe(406);
+    expect(payload.summary.total).toBe(407);
     expect(payload.summary.PRESENT).toBe(405);
+    expect(payload.summary.LATE).toBe(1);
     expect(payload.summary.ABSENT).toBe(1);
+    // LATE counts as attended, matching the faculty attendance summary.
+    expect(payload.summary.rate).toBe(99.8);
     expect(payload.recent).toHaveLength(30);
     expect(findMany).toHaveBeenCalledTimes(2);
     expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
