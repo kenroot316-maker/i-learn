@@ -157,6 +157,31 @@ describe('computeCampusReceivables — campus overview balance', () => {
       ],
     )).toBe(700);
   });
+
+  it('nets unlinked legacy account credits only against the same student receivables', () => {
+    expect(computeCampusReceivables(
+      [
+        { id: 'assessment_a1', total: 1000, studentId: 'student_a' },
+        { id: 'assessment_a2', total: 500, studentId: 'student_a' },
+        { id: 'assessment_b', total: 800, studentId: 'student_b' },
+      ],
+      [],
+      [],
+      [
+        { studentId: 'student_a', amount: 1200 },
+        { studentId: 'student_b', amount: 100 },
+      ],
+    )).toBe(1000);
+  });
+
+  it('does not let excess account credit create negative campus receivables', () => {
+    expect(computeCampusReceivables(
+      [{ id: 'assessment_a', total: 1000, studentId: 'student_a' }],
+      [],
+      [],
+      [{ studentId: 'student_a', amount: 2500 }],
+    )).toBe(0);
+  });
 });
 
 describe('includeLegacyPaidByAssessment — legacy receipt compatibility', () => {
