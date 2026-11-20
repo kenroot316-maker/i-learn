@@ -158,8 +158,8 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
           parentSubject: { select: { id: true, components: { select: { id: true } } } },
         },
       },
-      term: { select: { id: true, code: true, type: true, startsAt: true, endsAt: true, academicYear: { select: { code: true } } } },
-      enrollment: { select: { section: { select: { id: true, levelType: true } } } },
+      term: { select: { id: true, code: true, type: true, startsAt: true, endsAt: true, academicYear: { select: { id: true, code: true } } } },
+      enrollment: { select: { academicYearId: true, section: { select: { id: true, levelType: true, academicYearId: true } } } },
     },
   });
 
@@ -232,6 +232,16 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
   const validOrdinaryLoadKeys = new Set(ordinaryLoads.map((load) => `${load.sectionId}:${load.termId}:${load.id}`));
 
   const publishedGrades = grades.filter((grade) => {
+    // A grade's term must belong to the same academic year as both its
+    // enrollment and section. Legacy/malformed cross-year rows must not leak
+    // into a student's official history, even when the load was reviewed.
+    const enrollmentYearId = grade.enrollment.academicYearId;
+    const sectionYearId = grade.enrollment.section.academicYearId;
+    const termYearId = grade.term.academicYear.id;
+    if (
+      (enrollmentYearId && termYearId && enrollmentYearId !== termYearId) ||
+      (sectionYearId && termYearId && sectionYearId !== termYearId)
+    ) return false;
     if (grade.subject.components.length > 0 || grade.subject.parentSubject?.components.length) {
       const componentIds = (
         grade.subject.components.length > 0
