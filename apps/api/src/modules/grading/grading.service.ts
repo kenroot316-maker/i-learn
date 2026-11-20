@@ -521,6 +521,23 @@ export class GradingService {
         if (rawScore === null) cleared += 1;
         else saved += 1;
       }
+      if (changes.length) {
+        // Any score mutation makes the prior approval stale. Keep the gradebook
+        // in DRAFT until the teacher finalizes the revised values and leadership
+        // reviews them again; audit events retain the earlier approval history.
+        await tx.classRecordReview.updateMany({
+          where: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          data: {
+            status: ClassRecordReviewStatus.DRAFT,
+            finalizedById: null,
+            finalizedAt: null,
+            finalizedByName: null,
+            reviewedById: null,
+            reviewedAt: null,
+            reviewedByName: null,
+          },
+        });
+      }
       return { scope, saved, cleared, submitted: wanted.size, filledBefore, changes };
     });
 
@@ -1470,6 +1487,23 @@ export class GradingService {
         });
       }
 
+      if (changes.length) {
+        // Any score mutation makes the prior approval stale. Keep the gradebook
+        // in DRAFT until the teacher finalizes the revised values and leadership
+        // reviews them again; audit events retain the earlier approval history.
+        await tx.classRecordReview.updateMany({
+          where: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          data: {
+            status: ClassRecordReviewStatus.DRAFT,
+            finalizedById: null,
+            finalizedAt: null,
+            finalizedByName: null,
+            reviewedById: null,
+            reviewedAt: null,
+            reviewedByName: null,
+          },
+        });
+      }
       return { scope, updated, created, pushed, changes };
     });
 
