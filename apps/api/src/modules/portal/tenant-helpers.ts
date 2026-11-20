@@ -155,7 +155,8 @@ export async function outstandingBalance(
 ): Promise<number> {
   const assessments = await tx.assessment.findMany({
     where: assessmentId ? { id: assessmentId, studentId } : { studentId },
-    orderBy: { createdAt: 'asc' },
+    // Keep account-wide FIFO identical to statements and payment allocation.
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: {
       id: true,
       items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
