@@ -26,7 +26,7 @@ import {
   Textarea,
 } from '@/components/ui';
 import { formatDate, formatPeso } from '@/lib/format';
-import { api } from '@/lib/api';
+import { api, apiText, downloadText } from '@/lib/api';
 import { methodLabel, methodTone, orLabel } from '@/components/finance/status';
 import { paymentLabel, paymentTone } from '@/components/student/status';
 import { RecordPaymentModal, type ReissueContext } from '@/components/finance/RecordPaymentModal';
@@ -63,6 +63,7 @@ export default function FinancePaymentsPage() {
   const [hasMore, setHasMore] = useState(false);
   const [historyReload, setHistoryReload] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
@@ -115,6 +116,24 @@ export default function FinancePaymentsPage() {
       setLoadingMore(false);
     }
   }
+  async function exportAllMatchingPayments() {
+    if (exportLoading) return;
+    setExportLoading(true);
+    setError(null);
+    const params = new URLSearchParams();
+    if (query.trim()) params.set('search', query.trim());
+    if (statusFilter) params.set('status', statusFilter);
+    if (methodFilter) params.set('method', methodFilter);
+    try {
+      const csv = await apiText(`/finance/payments/history.csv?${params.toString()}`);
+      downloadText(`payment-history-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setExportLoading(false);
+    }
+  }
+
   const [recordOpen, setRecordOpen] = useState(false);
   const [reissue, setReissue] = useState<ReissueContext | null>(null);
   const [receipt, setReceipt] = useState<{
@@ -229,7 +248,14 @@ export default function FinancePaymentsPage() {
       <PageHeader
         title="Payments"
         sub="Record collections, confirm pending, issue refunds, and void receipts"
-        actions={<Button onClick={() => { setReissue(null); setRecordOpen(true); }}>Record payment</Button>}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={exportAllMatchingPayments} loading={exportLoading} disabled={exportLoading}>
+              <Icon name="download" size="sm" /> Export all matching
+            </Button>
+            <Button onClick={() => { setReissue(null); setRecordOpen(true); }}>Record payment</Button>
+          </div>
+        }
       />
 
       {error && (
