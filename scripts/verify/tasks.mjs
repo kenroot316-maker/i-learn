@@ -925,6 +925,8 @@ async function main() {
   checkEq('a learner cannot upload staff-only kinds', wrongKind.status, 400);
   const avatar = await upload(maria.token, 'AVATAR', bytesA, 'me.png');
   checkEq('a learner can still upload their own avatar', avatar.status, 201);
+  const staffFile = await upload(faculty.token, 'TASK_SUBMISSION', bytesA, 'staff-file.png');
+  checkEq('staff accounts cannot upload learner-owned submission files', staffFile.status, 400);
 
   const fileTask = await makeTask({
     title: `Verification upload ${Date.now()}`,
