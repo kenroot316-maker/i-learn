@@ -2612,6 +2612,9 @@ export class TasksService {
   ): Promise<void> {
     const unique = [...new Set(assetIds)].filter(Boolean);
     if (!unique.length) return;
+    // Match MediaController.remove's row lock so an upload cannot be deleted
+    // between this validation and the transaction that records its reference.
+    await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" IN (${Prisma.join(unique)}) ORDER BY "id" FOR UPDATE`;
     const found = await tx.mediaAsset.count({
       where: {
         id: { in: unique },
