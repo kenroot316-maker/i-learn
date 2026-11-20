@@ -71,7 +71,7 @@ export default function FinancePaymentsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    const generation = ++historyGenerationRef.current;
+    historyGenerationRef.current += 1;
     setHistoryLoading(true);
     const params = new URLSearchParams();
     params.set('limit', '50');
