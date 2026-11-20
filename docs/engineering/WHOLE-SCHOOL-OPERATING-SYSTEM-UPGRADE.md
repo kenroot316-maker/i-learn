@@ -398,3 +398,11 @@ Exact-head execution remains pending.
 - Regression coverage has been added for MAPEH aggregation in SF9, SF10, and SF5. These tests and the new family-lock behavior still require exact-head CI execution; no successful test run is claimed.
 
 - Official report publication now requires exact `(sectionSubjectId, termId)` approval keys throughout SF9, SF10, and SF5. The report helper no longer accepts legacy load-ID-only approval keys or missing term IDs, preventing a REVIEWED record from another term from publishing the current term's grades. SF5 MAPEH regression coverage now verifies that approvals for the same component loads in a different term leave the current term unpublished. Commit: `052a29096e82af2c44b7cc76b8fe61b4ebb3eb85`. Exact-head CI remains required.
+
+
+### Finance receipt reissue uniqueness (2026-11-20)
+- Reissue requests retain the application-level check that a voided receipt has no existing replacement; a second request returns a conflict with the replacement OR number.
+- The Prisma Payment model now declares a unique nullable reissueOfId key. PostgreSQL's default NULLS DISTINCT behavior permits ordinary payments with no reissue link while enforcing at most one replacement per original receipt.
+- Added guarded migration scripts/db/migrations/20261120-payment-reissue-unique.sql. It aborts before index creation if legacy duplicate non-null reissue links exist; it is retry-safe and must be applied through the coordinated release process, not ad hoc to production.
+- QA branch qa-full-system-functional-2026-11-18 was checked read-only for duplicate non-null reissueOfId values (none found), then the unique index was created on that isolated branch and verified in pg_indexes. Production was not queried or changed.
+- The finance allocation unit suite now includes database-query adapter tests for student ownership, confirmed status, exclusion of the payment being allocated, and the empty-item fast path. These tests are committed but still require exact-head CI execution.
