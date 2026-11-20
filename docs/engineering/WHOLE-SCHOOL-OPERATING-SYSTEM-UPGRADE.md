@@ -422,7 +422,7 @@ Exact-head execution remains pending.
 - Added pure regression coverage for same-student account credit netting, cross-student isolation, and excess-credit clamping. These latest changes still require exact-head test execution.
 
 ### Finance receipt reissue ownership (2026-11-20)
-- Reissue validation now verifies that the replacement receipt remains attached to the same student as the voided original. A reissue cannot silently transfer settled money between student ledgers.
+- Reissue validation now verifies that the replacement receipt retains both the original student and the original assessment scope (including account-level/null scope). A reissue cannot silently transfer settled money between student ledgers or move it to a different academic assessment.
 - The ownership rule is isolated as a pure finance rule and covered by tests for both allowed same-student reissues and rejected cross-student attempts.
 - Refund and void workflows were reviewed: both lock the receipt, re-read its current status, serialize against the student's ledger, retain historical allocations for audit, and rely on CONFIRMED-only coverage to remove refunded/voided money from balances. Collections reporting likewise includes only CONFIRMED receipts.
 - The new ownership guard and regression tests are committed but still require exact-head CI execution.
