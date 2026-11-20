@@ -26,6 +26,28 @@ describe('RateLimiter', () => {
     }
   });
 
+  it('sweeps expired keys on a bounded cadence under high cardinality', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    try {
+      for (let i = 0; i < 5_001; i += 1) {
+        RateLimiter.check(`short-lived:${i}`, 1, 1);
+      }
+      jest.advanceTimersByTime(2);
+      RateLimiter.check('short-lived:new-before-next-sweep', 1, 60_000);
+      // The first key's window expired, but the scan is throttled until its
+      // cadence elapses; after that, a new request triggers cleanup.
+      expect(() => RateLimiter.check('short-lived:0', 1, 60_000)).toThrow(
+        HttpException,
+      );
+      jest.advanceTimersByTime(30_001);
+      RateLimiter.check('short-lived:trigger-sweep', 1, 60_000);
+      expect(() => RateLimiter.check('short-lived:0', 1, 60_000)).not.toThrow();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('bounds memory when callers submit many unique keys', () => {
     for (let i = 0; i < 10_000; i += 1) {
       RateLimiter.check(`attacker-controlled:${i}`, 1, 60_000);
