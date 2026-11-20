@@ -634,10 +634,21 @@ describe('computeCampusReceivablesFromItems — overview parity with student sta
       ],
       [],
       [
-        { id: 'linked', assessmentId: 'assessment_a', amount: 250, paidAt: '2026-01-01T00:00:00.000Z' },
-        { id: 'account_credit', assessmentId: null, amount: 200, paidAt: '2026-01-02T00:00:00.000Z' },
+        { id: 'linked', studentId: 'student_a', assessmentId: 'assessment_a', amount: 250, paidAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'account_credit', studentId: 'student_a', assessmentId: null, amount: 200, paidAt: '2026-01-02T00:00:00.000Z' },
       ],
-    )).toBe(400);
+    )).toBe(450);
+  });
+
+  it('does not apply one student account credit to another student\'s fee items', () => {
+    expect(computeCampusReceivablesFromItems(
+      [
+        { id: 'assessment_a', studentId: 'student_a', items: [{ id: 'a_fee', name: 'A fee', amount: 100 }] },
+        { id: 'assessment_b', studentId: 'student_b', items: [{ id: 'b_fee', name: 'B fee', amount: 100 }] },
+      ],
+      [],
+      [{ id: 'a_credit', studentId: 'student_a', assessmentId: null, amount: 100, paidAt: '2026-01-01T00:00:00.000Z' }],
+    )).toBe(100);
   });
 
   it('does not count non-confirmed allocation rows', () => {
