@@ -1226,12 +1226,26 @@ export class FinanceController {
         where: { id },
         data: { status: PaymentStatus.REFUNDED, note: dto.note },
       });
+      const refundEvent = await tx.paymentRefund.create({
+        data: {
+          campusId,
+          paymentId: payment.id,
+          studentId: payment.studentId,
+          amount: round2(payment.amount),
+          refundedAt: new Date(),
+          actorId: req.user.sub,
+          actorName: req.user.name ?? req.user.sub,
+          reason: dto.note,
+        },
+      });
       await audit(tx, campusId, req.user, 'payment.refunded', 'Payment', id, {
+        refundId: refundEvent.id,
         orNumber: refunded.orNumber,
-        amount: refunded.amount,
+        amount: refundEvent.amount,
+        refundedAt: refundEvent.refundedAt.toISOString(),
         note: dto.note,
       });
-      return refunded;
+      return { ...refunded, refund: refundEvent };
     });
   }
 
@@ -1373,37 +1387,52 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   collectionsReport(@Query() query: CollectionsReportQueryDto) {
     const campusId = requireTenantCampusId();
-    // Manila calendar day for the report heading and the paidAt window.
+    // Manila calendar day for the report heading and all cash events.
     const ref = query.day ? dayOf(query.day) : manilaDayOf(new Date());
     const { start: dayStart, end: dayEnd } = manilaDayWindow(ref);
-    // OR range (H5) narrows the day's rows further — both bounds inclusive, so
-    // "2026-0007 … 2026-0012" shows both endpoint receipts. OR numbers sort
-    // lexicographically within a year because the numeric part is zero-padded.
-    const where: Prisma.PaymentWhereInput = {
-      campusId,
-      status: PaymentStatus.CONFIRMED,
-      paidAt: { gte: dayStart, lt: dayEnd },
-    };
-    if (query.orFrom || query.orTo) {
-      where.orNumber = {
-        ...(query.orFrom ? { gte: query.orFrom } : {}),
-        ...(query.orTo ? { lte: query.orTo } : {}),
-      };
-    }
+    const orNumber = query.orFrom || query.orTo
+      ? {
+          ...(query.orFrom ? { gte: query.orFrom } : {}),
+          ...(query.orTo ? { lte: query.orTo } : {}),
+        }
+      : undefined;
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Gross receipts are attributed to their original paidAt business day.
+      // REFUNDED receipts remain visible here; VOIDED receipts never settled.
       const rows = await tx.payment.findMany({
-        where,
+        where: {
+          campusId,
+          status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] },
+          paidAt: { gte: dayStart, lt: dayEnd },
+          ...(orNumber ? { orNumber } : {}),
+        },
         include: {
           student: { select: { person: { select: { firstName: true, lastName: true } } } },
           receivedBy: { select: { name: true } },
         },
         orderBy: [{ paidAt: 'asc' }, { orNumber: 'asc' }],
       });
+      // Refunds are separate negative cash events, attributed to refundedAt,
+      // not the original receipt date.
+      const refunds = await tx.paymentRefund.findMany({
+        where: {
+          campusId,
+          refundedAt: { gte: dayStart, lt: dayEnd },
+          ...(orNumber ? { payment: { orNumber } } : {}),
+        },
+        include: {
+          payment: { select: { orNumber: true, method: true } },
+          student: { select: { person: { select: { firstName: true, lastName: true } } } },
+        },
+        orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
+      });
       const methodTotals: Record<string, number> = {};
       for (const row of rows) {
         methodTotals[row.method] =
           Math.round(((methodTotals[row.method] ?? 0) + row.amount) * 100) / 100;
       }
+      const grossAmount = round2(rows.reduce((sum, row) => sum + row.amount, 0));
+      const refundedAmount = round2(refunds.reduce((sum, refund) => sum + refund.amount, 0));
       return {
         date: isoDay(ref),
         rows: rows.map((r) => ({
@@ -1414,13 +1443,30 @@ export class FinanceController {
           method: r.method,
           reference: r.reference,
           amount: r.amount,
+          status: r.status,
           receivedByName: r.receivedBy?.name ?? null,
           note: r.note,
         })),
+        refundRows: refunds.map((refund) => ({
+          id: refund.id,
+          paymentId: refund.paymentId,
+          orNumber: refund.payment.orNumber,
+          refundedAt: refund.refundedAt.toISOString(),
+          studentName: `${refund.student.person.firstName} ${refund.student.person.lastName}`,
+          method: refund.payment.method,
+          amount: refund.amount,
+          actorName: refund.actorName,
+          reason: refund.reason,
+        })),
         totals: {
-          amount: Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100,
+          // Keep amount/count/byMethod as gross receipt fields for backwards
+          // compatibility; the explicit net fields expose cash returned.
+          amount: grossAmount,
           count: rows.length,
           byMethod: methodTotals,
+          refundedAmount,
+          refundCount: refunds.length,
+          netAmount: round2(grossAmount - refundedAmount),
         },
       };
     });
