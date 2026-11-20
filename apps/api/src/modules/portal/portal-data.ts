@@ -484,7 +484,15 @@ export async function buildFinancePayload(tx: Tx, studentId: string): Promise<Fi
       include: { items: { orderBy: { name: 'asc' } } },
       orderBy: { createdAt: 'desc' },
     }),
-    tx.payment.findMany({ where: { studentId }, orderBy: { paidAt: 'desc' } }),
+    tx.payment.findMany({
+      where: { studentId },
+      include: {
+        allocations: {
+          select: { amount: true, assessmentItem: { select: { assessmentId: true } } },
+        },
+      },
+      orderBy: { paidAt: 'desc' },
+    }),
   ]);
   // Assessment carries only academicYearId (no relation in the schema) — join AYs in code.
   const ayIds = [...new Set(assessments.map((a) => a.academicYearId))];
@@ -499,29 +507,44 @@ export async function buildFinancePayload(tx: Tx, studentId: string): Promise<Fi
       : [],
   );
 
+  // PaymentAllocation is the ledger source of truth. Unlinked payments can
+  // be FIFO-applied across several academic years, so payment.assessmentId
+  // alone cannot determine which assessment has actually been paid.
+  const paidByAssessment = new Map<string, number>();
+  for (const payment of payments) {
+    if (payment.status !== 'CONFIRMED') continue;
+    for (const allocation of payment.allocations) {
+      const assessmentId = allocation.assessmentItem.assessmentId;
+      paidByAssessment.set(
+        assessmentId,
+        (paidByAssessment.get(assessmentId) ?? 0) + allocation.amount,
+      );
+    }
+  }
   const confirmedTotal = payments
     .filter((p) => p.status === 'CONFIRMED')
     .reduce((sum, p) => sum + p.amount, 0);
   const assessmentTotal = assessments.reduce((sum, a) => sum + a.total, 0);
+  const assessmentRows = assessments.map((a) => {
+    const paid = Math.round((paidByAssessment.get(a.id) ?? 0) * 100) / 100;
+    const ay = ayById.get(a.academicYearId) ?? { id: a.academicYearId, code: '—' };
+    return {
+      id: a.id,
+      academicYear: ay,
+      total: a.total,
+      paid,
+      balance: Math.max(0, Math.round((a.total - paid) * 100) / 100),
+      items: a.items.map((i) => ({ id: i.id, name: i.name, amount: i.amount })),
+    };
+  });
 
   return {
     assessmentTotal,
     paid: confirmedTotal,
-    balance: Math.round((assessmentTotal - confirmedTotal) * 100) / 100,
-    assessments: assessments.map((a) => {
-      const paid = payments
-        .filter((p) => p.assessmentId === a.id && p.status === 'CONFIRMED')
-        .reduce((sum, p) => sum + p.amount, 0);
-      const ay = ayById.get(a.academicYearId) ?? { id: a.academicYearId, code: '—' };
-      return {
-        id: a.id,
-        academicYear: ay,
-        total: a.total,
-        paid,
-        balance: Math.round((a.total - paid) * 100) / 100,
-        items: a.items.map((i) => ({ id: i.id, name: i.name, amount: i.amount })),
-      };
-    }),
+    // Unallocated overpayments remain account credit; they must not create a
+    // negative amount due.
+    balance: Math.round(assessmentRows.reduce((sum, a) => sum + a.balance, 0) * 100) / 100,
+    assessments: assessmentRows,
     payments: payments.map((p) => ({
       id: p.id,
       orNumber: p.orNumber,
