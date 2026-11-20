@@ -73,6 +73,7 @@ import {
   assertStatementAccess,
   buildStudentStatement,
   effectivePaidByAssessment,
+  computeCampusReceivables,
   includeLegacyPaidByAssessment,
 } from './finance.allocations';
 
@@ -367,13 +368,64 @@ export class FinanceController {
           },
           select: { amount: true, method: true },
         }),
-        tx.assessment.findMany({ where: { campusId }, select: { total: true } }),
+        tx.assessment.findMany({
+          where: { campusId },
+          select: { id: true, total: true, studentId: true },
+        }),
         tx.payment.count({ where: { campusId, status: PaymentStatus.PENDING } }),
       ]);
-      const confirmedAll = await tx.payment.aggregate({
-        where: { campusId, status: PaymentStatus.CONFIRMED },
-        _sum: { amount: true },
-      });
+
+      const assessmentIds = assessments.map((assessment) => assessment.id);
+      const [allocationRows, legacyPayments] = assessmentIds.length
+        ? await Promise.all([
+            tx.paymentAllocation.findMany({
+              where: {
+                assessmentItem: { assessmentId: { in: assessmentIds } },
+                payment: { campusId, status: PaymentStatus.CONFIRMED },
+              },
+              select: {
+                amount: true,
+                assessmentItem: {
+                  select: { assessmentId: true, assessment: { select: { studentId: true } } },
+                },
+                payment: { select: { studentId: true, status: true } },
+              },
+            }),
+            tx.payment.findMany({
+              where: {
+                campusId,
+                status: PaymentStatus.CONFIRMED,
+                assessmentId: { in: assessmentIds },
+                allocations: { none: {} },
+              },
+              select: { assessmentId: true, studentId: true, amount: true },
+            }),
+          ])
+        : [[], []];
+
+      const studentByAssessment = new Map<string, string>(
+        assessments.map((assessment): [string, string] => [assessment.id, assessment.studentId]),
+      );
+      const receivables = computeCampusReceivables(
+        assessments,
+        allocationRows.map((allocation) => ({
+          assessmentId: allocation.assessmentItem.assessmentId,
+          assessmentStudentId: allocation.assessmentItem.assessment.studentId,
+          paymentStudentId: allocation.payment.studentId,
+          amount: allocation.amount,
+          paymentStatus: allocation.payment.status,
+        })),
+        legacyPayments.flatMap((payment) =>
+          payment.assessmentId
+            ? [{
+                assessmentId: payment.assessmentId,
+                assessmentStudentId: studentByAssessment.get(payment.assessmentId) ?? '',
+                paymentStudentId: payment.studentId,
+                amount: payment.amount,
+              }]
+            : [],
+        ),
+      );
       const sum = (rows: Array<{ amount: number }>) =>
         Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
       const byMethod: Record<string, number> = {};
@@ -391,12 +443,7 @@ export class FinanceController {
           collected: sum(monthRows),
           byMethod,
         },
-        receivables:
-          Math.round(
-            (assessments.reduce((s, a) => s + a.total, 0) -
-              (confirmedAll._sum.amount ?? 0)) *
-              100,
-          ) / 100,
+        receivables,
         pendingConfirmations: pending,
       };
     });
