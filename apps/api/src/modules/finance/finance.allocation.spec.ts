@@ -586,6 +586,18 @@ describe('legacy receipt attribution in student statements', () => {
     ]);
   });
 
+  it('keeps a linked receipt remainder inside its linked assessment', () => {
+    const linkedRemainder = remainingPaymentCredit(1000, [600]);
+    const result = applyLegacyPaymentsToStatementItems([
+      { id: 'linked_fee', assessmentId: 'ay1', name: 'Linked fee', amount: 600 },
+      { id: 'later_year_fee', assessmentId: 'ay2', name: 'Later year fee', amount: 1000 },
+    ], new Map([['linked_fee', 600]]), [
+      { id: 'linked_receipt', assessmentId: 'ay1', amount: linkedRemainder, paidAt: '2026-01-01T00:00:00.000Z' },
+    ]);
+    expect(result.coverage.get('later_year_fee')).toBeUndefined();
+    expect(result.allocationsByPayment.get('linked_receipt')).toEqual([]);
+  });
+
   it('does not turn an over-allocated receipt into negative credit', () => {
     expect(remainingPaymentCredit(500, [300, 250])).toBe(0);
     expect(remainingPaymentCredit(500, [200, 100])).toBe(200);
