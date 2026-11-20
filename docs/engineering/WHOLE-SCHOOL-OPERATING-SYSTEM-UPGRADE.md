@@ -392,4 +392,5 @@ Exact-head execution remains pending.
 - Gradebook mutations and review transitions now lock all MAPEH component teaching-load rows in stable sorted-ID order before reading or changing family state. This extends the per-load lock to the complete family and prevents sibling operations from racing the parent aggregate or invalidation.
 
 - MAPEH lock authorization now independently verifies the exact four required component teaching loads and their REVIEWED records before any component can be locked. Missing component loads or incomplete family review return a conflict instead of allowing a partial freeze.
+- A successful MAPEH lock now stamps all component grades and the aggregated parent FINAL grade in one transaction; break-glass unlock and approved unlock requests clear the entire family. Any later component edit checks the family lock, so a partial unlock cannot occur.
 - Regression coverage has been added for MAPEH aggregation in SF9, SF10, and SF5. These tests and the new family-lock behavior still require exact-head CI execution; no successful test run is claimed.
