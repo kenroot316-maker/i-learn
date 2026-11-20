@@ -17,7 +17,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import type { Response } from 'express';
 import { requireTenantCampusId } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
@@ -235,7 +235,7 @@ export class MediaController {
   private async assertVisible(
     asset: { id: string; kind: string; uploadedById: string | null },
     caller: AuthUser,
-    tx: import('@prisma/client').Prisma.TransactionClient,
+    tx: Prisma.TransactionClient,
   ): Promise<void> {
     if (asset.kind === 'AVATAR' || asset.kind === 'CANDIDATE_PHOTO' || asset.kind === 'ELECTION_BANNER') {
       // Campus members may see these. RLS has already confined us to the campus.
