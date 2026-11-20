@@ -339,9 +339,10 @@ export class ReportsService {
     });
     const reviewedLoads = await tx.classRecordReview.findMany({
       where: { sectionSubjectId: { in: loads.map((load) => load.id) }, termId, status: 'REVIEWED' },
-      select: { sectionSubjectId: true },
+      select: { sectionSubjectId: true, termId: true },
     });
-    const publishedLoadIds = new Set(reviewedLoads.map((review) => review.sectionSubjectId));
+    const reviewedLoadKeys = new Set(reviewedLoads.map((review) => `${review.sectionSubjectId}:${review.termId}`));
+    const publishedLoadIds = this.fullyReviewedLoadIds(loads, reviewedLoadKeys);
     const grades = await tx.grade.findMany({
       where: { enrollmentId, termId },
       select: {
@@ -587,8 +588,12 @@ export class ReportsService {
     // Approval is scoped to the exact load + term pair. A load ID alone must
     // never authorize a grade from another term, even if malformed legacy data
     // contains a mismatched review row.
-    const publishedLoadKeys = new Set(
+    const reviewedLoadKeys = new Set(
       reviewedLoads.map((review) => `${review.sectionSubjectId}:${review.termId}`),
+    );
+    const fullyReviewedIds = this.fullyReviewedLoadIds(loads, reviewedLoadKeys);
+    const publishedLoadKeys = new Set(
+      loads.filter((load) => fullyReviewedIds.has(load.id)).map((load) => `${load.id}:${load.termId}`),
     );
     const publishedLoads = loads.filter((load) =>
       publishedLoadKeys.has(`${load.id}:${load.termId}`),
@@ -895,9 +900,10 @@ export class ReportsService {
     });
     const reviewedLoads = await tx.classRecordReview.findMany({
       where: { sectionSubjectId: { in: loads.map((load) => load.id) }, termId, status: 'REVIEWED' },
-      select: { sectionSubjectId: true },
+      select: { sectionSubjectId: true, termId: true },
     });
-    const publishedLoadIds = new Set(reviewedLoads.map((review) => review.sectionSubjectId));
+    const reviewedLoadKeys = new Set(reviewedLoads.map((review) => `${review.sectionSubjectId}:${review.termId}`));
+    const publishedLoadIds = this.fullyReviewedLoadIds(loads, reviewedLoadKeys);
     const publishedLoads = loads.filter((load) => publishedLoadIds.has(load.id));
     // A subject may appear twice on a section's schedule set (two loads) — the
     // report card grades the SUBJECT once, so columns are deduplicated by id.
