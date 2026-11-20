@@ -581,7 +581,7 @@ export class ReportsService {
     const reviewedLoads = termIds.length
       ? await tx.classRecordReview.findMany({
           where: { sectionSubjectId: { in: loads.map((load) => load.id) }, termId: { in: termIds }, status: 'REVIEWED' },
-          select: { sectionSubjectId: true },
+          select: { sectionSubjectId: true, termId: true },
         })
       : [];
     // Approval is scoped to the exact load + term pair. A load ID alone must
