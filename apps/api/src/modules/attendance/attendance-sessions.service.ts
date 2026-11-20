@@ -136,8 +136,24 @@ export class AttendanceSessionsService {
         FOR UPDATE`;
       if (!locked) throw new NotFoundException('Attendance session not found');
 
-      const found = await tx.attendanceSession.findUnique({ where: { id: sessionId } });
+      const found = await tx.attendanceSession.findUnique({
+        where: { id: sessionId },
+        include: {
+          load: { select: { facultyId: true } },
+          section: { select: { adviserId: true } },
+        },
+      });
       if (!found) throw new NotFoundException('Attendance session not found');
+      if (
+        caller.role === Role.FACULTY &&
+        (found.loadId
+          ? found.load?.facultyId !== caller.sub
+          : found.section.adviserId !== caller.sub)
+      ) {
+        // Match the ownership rule used when opening a session: a faculty
+        // member may close only their own teaching load or advised homeroom.
+        throw new NotFoundException('Attendance session not found');
+      }
       if (found.status === SessionStatus.CLOSED) {
         throw new ConflictException('That session is already closed.');
       }
@@ -226,24 +242,23 @@ export class AttendanceSessionsService {
       const session = await tx.attendanceSession.findUnique({
         where: { id: sessionId },
         include: {
-          section: { select: { id: true, name: true, gradeLevel: true, levelType: true, program: true } },
+          section: { select: { id: true, name: true, gradeLevel: true, levelType: true, program: true, adviserId: true } },
           load: { include: { subject: { select: { code: true, name: true } } } },
           openedBy: { select: { id: true, name: true } },
         },
       });
       if (!session) throw new NotFoundException('Attendance session not found');
 
-      if (caller && caller.role === Role.FACULTY && session.load?.facultyId !== caller.sub) {
-        // Adviser of a homeroom session is checked too — same rule as resolveScope.
-        const isAdviser = session.section.id
-          ? (await tx.section.findUnique({
-              where: { id: session.section.id },
-              select: { adviserId: true },
-            }))?.adviserId === caller.sub
-          : false;
-        if (!isAdviser) {
-          throw new NotFoundException('Attendance session not found');
-        }
+      if (
+        caller &&
+        caller.role === Role.FACULTY &&
+        (session.loadId
+          ? session.load?.facultyId !== caller.sub
+          : session.section.adviserId !== caller.sub)
+      ) {
+        // Keep board access aligned with resolveScope: owning a section does
+        // not grant access to another teacher's subject-load session.
+        throw new NotFoundException('Attendance session not found');
       }
 
       const enrollments = await tx.enrollment.findMany({
