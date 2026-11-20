@@ -208,9 +208,9 @@ export class ReportsController {
     // subject columns, so the header comes from the first card.
     const subjects = reports[0]?.subjects ?? [];
     const lines: string[] = [
-      `Report card class set (SF9) - ${reports[0]?.school.name ?? ''} (${
+      escape(`Report card class set (SF9) - ${reports[0]?.school.name ?? ''} (${
         reports[0]?.school.code ?? ''
-      })`,
+      })`),
       `Section,${escape(reports[0]?.section.name ?? '')}`,
       `Grade level,${escape(reports[0]?.section.gradeLevel ?? '')}`,
       `School year,${escape(reports[0]?.academicYear.code ?? '')}`,
