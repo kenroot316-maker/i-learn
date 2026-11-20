@@ -288,7 +288,18 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
     .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
     .map((term) => {
       const subjects = [...term.subjects.values()].sort((a, b) => a.code.localeCompare(b.code));
-      const finals = subjects.filter((s) => s.final != null);
+      const parentByComponent = new Map(
+        publishedGrades
+          .filter((grade) => grade.termId === term.id && grade.subject.parentSubjectId)
+          .map((grade) => [grade.subjectId, grade.subject.parentSubjectId as string]),
+      );
+      // When the parent MAPEH aggregate is present, count that learning area
+      // once in the portal GWA just as the SF9 report card does.
+      const finals = subjects.filter((subject) => {
+        if (subject.final == null) return false;
+        const parentId = parentByComponent.get(subject.subjectId);
+        return !parentId || !term.subjects.has(parentId);
+      });
       let gwa: number | null = null;
       if (finals.length) {
         const college = finals.every((s) => s.units != null && s.units > 0);
