@@ -932,6 +932,10 @@ export class FinanceController {
           },
           assessment: { select: { id: true } },
           receivedBy: { select: { name: true } },
+          refunds: {
+            orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
+            select: { amount: true, refundedAt: true, actorName: true, reason: true },
+          },
           allocations: {
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             select: { amount: true, assessmentItem: { select: { name: true } } },
@@ -948,6 +952,7 @@ export class FinanceController {
       const header = [
         'OR Number', 'Paid At', 'Student', 'LRN', 'Status', 'Method',
         'Amount', 'Reference', 'Assessment ID', 'Allocations', 'Received By', 'Note',
+        'Refund Amount', 'Refunded At', 'Refund Reason', 'Refunded By',
       ];
       const lines = [header.map(escape).join(',')];
       for (const row of rows) {
@@ -967,6 +972,10 @@ export class FinanceController {
           allocations,
           row.receivedBy?.name,
           row.note,
+          row.refunds.reduce((total, refund) => total + Number(refund.amount), 0).toFixed(2),
+          row.refunds.map((refund) => refund.refundedAt.toISOString()).join('; '),
+          row.refunds.map((refund) => refund.reason).join('; '),
+          row.refunds.map((refund) => refund.actorName).join('; '),
         ].map(escape).join(','));
       }
       res.set({
