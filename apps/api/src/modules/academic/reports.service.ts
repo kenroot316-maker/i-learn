@@ -635,17 +635,25 @@ export class ReportsService {
       ...publishedLoads.map((load) => load.termId),
       ...publishedGrades.map((grade) => grade.termId),
     ]);
+    const publishedSubjectTermKeys = new Set(
+      publishedLoads.map((load) => `${load.termId}:${load.subject.id}`),
+    );
     const termEntries: Sf10TermEntry[] = terms
       .filter((term) => termsWithData.has(term.id))
       .map((term) => {
         const bucket = byTerm.get(term.id);
-        const cells = subjects.map((subject) => ({
-          subjectId: subject.subjectId,
-          quarterly: quarterlyGrade(
-            enrollment.section.levelType,
-            bucket?.get(subject.subjectId) ?? [],
-          ).quarterly,
-        }));
+        // A subject not approved for this particular term is not a missing
+        // grade. Only approved subject/term pairs become report cells, so a
+        // pending review cannot create a false Incomplete promotion outcome.
+        const cells = subjects
+          .filter((subject) => publishedSubjectTermKeys.has(`${term.id}:${subject.subjectId}`))
+          .map((subject) => ({
+            subjectId: subject.subjectId,
+            quarterly: quarterlyGrade(
+              enrollment.section.levelType,
+              bucket?.get(subject.subjectId) ?? [],
+            ).quarterly,
+          }));
         return {
           termId: term.id,
           code: term.code,
