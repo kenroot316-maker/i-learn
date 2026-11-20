@@ -26,7 +26,7 @@ const GRADE_READ: Role[] = [
   Role.FACULTY,
 ];
 /** Grade entry and the term lock belong to the teacher and the registrar. */
-const GRADE_WRITE: Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR, Role.FACULTY];
+const GRADE_WRITE: Role[] = [Role.SUPER_ADMIN, Role.REGISTRAR, Role.FACULTY];
 
 /**
  * The per-action approval splits (C4). Reading and grading stay coarse; the
