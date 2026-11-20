@@ -453,6 +453,8 @@ describe('buildFinancePayload allocation ledger', () => {
       payment('fifo', 150, 'CONFIRMED', [
         { amount: 100, assessmentItem: { assessmentId: 'assessment-ay1' } },
         { amount: 30, assessmentItem: { assessmentId: 'assessment-ay2' } },
+        // Corrupt/legacy cross-student allocation must not affect this learner's balance.
+        { amount: 500, assessmentItem: { assessmentId: 'another-student-assessment' } },
       ]),
       payment('pending', 20, 'PENDING', [
         { amount: 20, assessmentItem: { assessmentId: 'assessment-ay2' } },
