@@ -135,7 +135,16 @@ export class ProfilesService {
         : await tx.guardian.findUnique({ where: { userId: user.id }, include: { person: true } });
 
       const person = student?.person ?? guardian?.person ?? null;
-      const photoAssetId = person?.photoAssetId ?? user.photoAssetId;
+      const candidatePhotoAssetId = person?.photoAssetId ?? user.photoAssetId;
+      // Validate on reads as well as writes so any legacy/bad reference cannot
+      // keep minting a signed URL after the authorization fix is deployed.
+      const validAvatar = candidatePhotoAssetId
+        ? await tx.mediaAsset.findFirst({
+            where: { id: candidatePhotoAssetId, campusId, kind: 'AVATAR' },
+            select: { id: true },
+          })
+        : null;
+      const photoAssetId = validAvatar?.id ?? null;
 
       return this.view({
         user,
@@ -190,6 +199,13 @@ export class ProfilesService {
         if (!isParent) throw new NotFoundException('Profile not found');
       }
 
+      const validAvatar = person.photoAssetId
+        ? await tx.mediaAsset.findFirst({
+            where: { id: person.photoAssetId, campusId, kind: 'AVATAR' },
+            select: { id: true },
+          })
+        : null;
+
       return this.view({
         user: user
           ? {
@@ -206,7 +222,7 @@ export class ProfilesService {
         guardianId: guardian?.id ?? null,
         lrn: student?.lrn ?? null,
         status: student?.status ?? null,
-        photoAssetId: person.photoAssetId,
+        photoAssetId: validAvatar?.id ?? null,
         campusId,
         isSelf,
         caller,
@@ -364,8 +380,8 @@ export class ProfilesService {
       role: user.role,
       campusId: user.campusId,
       displayName: user.name,
-      photoAssetId,
-      photoUrl: this.photoUrl(photoAssetId, user.campusId),
+      photoAssetId: user.campusId ? photoAssetId : null,
+      photoUrl: this.photoUrl(user.campusId ? photoAssetId : null, user.campusId),
       contact: { email: user.email, phone: null, address: null },
       official: {
         firstName: null,
