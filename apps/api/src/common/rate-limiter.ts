@@ -16,13 +16,23 @@ interface Window {
 const SWEEP_THRESHOLD = 5_000;
 /** Hard ceiling prevents attacker-controlled unique keys from growing memory without bound. */
 const MAX_WINDOWS = 10_000;
+/** Avoid scanning the entire key map on every request during a high-cardinality burst. */
+const SWEEP_INTERVAL_MS = 30_000;
 const windows = new Map<string, Window>();
 
 export class RateLimiter {
+  private static lastSweepAt = 0;
+
   /** Count one request; call before database reads, bcrypt or other expensive work. */
   static check(key: string, limit: number, windowMs: number): void {
     const now = Date.now();
-    if (windows.size > SWEEP_THRESHOLD) RateLimiter.sweep(now);
+    if (
+      windows.size > SWEEP_THRESHOLD &&
+      now - RateLimiter.lastSweepAt >= SWEEP_INTERVAL_MS
+    ) {
+      RateLimiter.sweep(now);
+      RateLimiter.lastSweepAt = now;
+    }
 
     const window = windows.get(key);
     if (!window || now >= window.resetAt) {
@@ -69,5 +79,6 @@ export class RateLimiter {
   /** Deterministic reset for tests. */
   static reset(): void {
     windows.clear();
+    RateLimiter.lastSweepAt = 0;
   }
 }
