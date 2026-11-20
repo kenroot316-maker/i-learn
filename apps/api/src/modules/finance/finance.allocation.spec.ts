@@ -464,6 +464,12 @@ describe('legacy receipt attribution in student statements', () => {
     expect(result.allocationsByPayment.get('later')).toEqual([
       { assessmentItemId: 'misc', itemName: 'Miscellaneous', amount: 1500 },
     ]);
+    // A new receipt must continue after the legacy-paid lines, not charge them again.
+    expect(computeFifoAllocations(
+      items.map((item) => ({ id: item.id, amount: item.amount })),
+      result.coverage,
+      1000,
+    ).allocations).toEqual([{ assessmentItemId: 'next_year', amount: 1000 }]);
   });
 
   it('reserves modern confirmed coverage, never crosses assessment years, and leaves excess as credit', () => {
