@@ -88,6 +88,12 @@ export default function FinanceReportsPage() {
   const [orFrom, setOrFrom] = useState('');
   const [orTo, setOrTo] = useState('');
 
+  const orRangeActive = OR_RE.test(orFrom.trim()) || OR_RE.test(orTo.trim());
+  const orRangeInvalid =
+    (!!orFrom.trim() && !OR_RE.test(orFrom.trim())) ||
+    (!!orTo.trim() && !OR_RE.test(orTo.trim())) ||
+    (OR_RE.test(orFrom.trim()) && OR_RE.test(orTo.trim()) && orFrom.trim() > orTo.trim());
+
   const collectionsPath = useMemo(() => {
     if (tab !== 'collections' || orRangeInvalid) return null;
     const params = new URLSearchParams({ day });
@@ -99,12 +105,6 @@ export default function FinanceReportsPage() {
 
   const collections = useApi<CollectionsReport>(collectionsPath);
   const arrears = useApi<AgingReport>(tab === 'arrears' ? '/finance/reports/aging' : null);
-
-  const orRangeActive = OR_RE.test(orFrom.trim()) || OR_RE.test(orTo.trim());
-  const orRangeInvalid =
-    (!!orFrom.trim() && !OR_RE.test(orFrom.trim())) ||
-    (!!orTo.trim() && !OR_RE.test(orTo.trim())) ||
-    (OR_RE.test(orFrom.trim()) && OR_RE.test(orTo.trim()) && orFrom.trim() > orTo.trim());
 
   const data = collections.data;
   const methods = data ? Object.entries(data.totals.byMethod).sort((a, b) => b[1] - a[1]) : [];
