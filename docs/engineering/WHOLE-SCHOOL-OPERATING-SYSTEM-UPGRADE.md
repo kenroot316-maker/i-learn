@@ -1629,3 +1629,10 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - Tracking codes remain valid for their intended read-only status/claim operations; this change does not revoke them.
 
 **Regression coverage added:** The admissions integration verifier submits a draft, uses its newly issued tracking code against the declaration endpoint, and expects HTTP 409. This scenario has been added but has not executed on the current head because CI runner provisioning is still blocked before job steps.
+
+
+### Finance payment-reference input bound
+
+- `CreatePaymentDto.reference` is limited to 120 characters, matching the bounded treatment of other operator-entered receipt metadata and preventing arbitrarily large client-supplied reference values from being persisted.
+- `scripts/verify/finance.mjs` includes a negative integration case that submits a 121-character reference and expects HTTP 400 before any receipt is created.
+- The verifier has not been executed in this environment; CI/runtime validation remains outstanding.
