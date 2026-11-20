@@ -490,7 +490,21 @@ describe('legacy receipt attribution in student statements', () => {
     expect(result.coverage.has('next_year')).toBe(false);
   });
 
-  it('does not invent fee-line allocations for unlinked legacy payments', () => {
+  it('applies an unlinked legacy account credit FIFO across the oldest outstanding assessments', () => {
+    const result = applyLegacyPaymentsToStatementItems(items, new Map(), [
+      { id: 'account_credit', assessmentId: null, amount: 3500, paidAt: '2025-08-01T00:00:00.000Z' },
+    ]);
+    expect(result.coverage).toEqual(new Map([
+      ['tuition', 3000],
+      ['misc', 500],
+    ]));
+    expect(result.allocationsByPayment.get('account_credit')).toEqual([
+      { assessmentItemId: 'tuition', itemName: 'Tuition', amount: 3000 },
+      { assessmentItemId: 'misc', itemName: 'Miscellaneous', amount: 500 },
+    ]);
+  });
+
+  it('does not invent fee-line allocations when there are no legacy payments', () => {
     const result = applyLegacyPaymentsToStatementItems(items, new Map(), []);
     expect(result.coverage.size).toBe(0);
     expect(result.allocationsByPayment.size).toBe(0);
