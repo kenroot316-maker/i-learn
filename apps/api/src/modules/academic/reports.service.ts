@@ -631,9 +631,22 @@ export class ReportsService {
     }
     const subjects = [...subjectById.values()].sort((a, b) => a.name.localeCompare(b.name));
 
-    // Grade rows bucketed by term + subject, mirroring the sf9 bucketing.
+    // MAPEH component loads collapse to one parent learning area in SF10.
+    // The grading service stores a separate parent FINAL aggregate, while
+    // component grades retain their own subjectIds. Keep only the parent row
+    // for that report column; otherwise an arbitrary component FINAL can win.
+    const mapehComponentIds = new Set(
+      loads
+        .filter((load) => load.subject.parentSubject)
+        .map((load) => load.subject.id),
+    );
+
+    // Grade rows bucketed by term + report subject. Non-MAPEH rows retain their
+    // subjectId; MAPEH component rows are excluded so the parent aggregate is
+    // the sole source for the collapsed learning-area column.
     const byTerm = new Map<string, Map<string, GradeLikeRow[]>>();
     for (const grade of publishedGrades) {
+      if (mapehComponentIds.has(grade.subjectId)) continue;
       const subjectBucket = byTerm.get(grade.termId) ?? new Map<string, GradeLikeRow[]>();
       const rows = subjectBucket.get(grade.subjectId) ?? [];
       rows.push(grade);
