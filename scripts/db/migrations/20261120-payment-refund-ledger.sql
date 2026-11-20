@@ -25,10 +25,39 @@ CREATE TABLE IF NOT EXISTS "PaymentRefund" (
 
 CREATE INDEX IF NOT EXISTS "PaymentRefund_campusId_refundedAt_idx"
   ON "PaymentRefund"("campusId", "refundedAt");
-CREATE INDEX IF NOT EXISTS "PaymentRefund_paymentId_refundedAt_idx"
-  ON "PaymentRefund"("paymentId", "refundedAt");
+CREATE UNIQUE INDEX IF NOT EXISTS "PaymentRefund_paymentId_key"
+  ON "PaymentRefund"("paymentId");
 CREATE INDEX IF NOT EXISTS "PaymentRefund_studentId_refundedAt_idx"
   ON "PaymentRefund"("studentId", "refundedAt");
+
+-- Guard tenant/student attribution and prevent refunds exceeding the receipt.
+CREATE OR REPLACE FUNCTION validate_payment_refund_insert()
+RETURNS trigger LANGUAGE plpgsql AS $
+DECLARE
+  receipt RECORD;
+BEGIN
+  SELECT "campusId", "studentId", "amount"
+    INTO receipt
+    FROM "Payment"
+    WHERE "id" = NEW."paymentId"
+    FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Refund receipt does not exist';
+  END IF;
+  IF receipt."campusId" <> NEW."campusId" OR receipt."studentId" <> NEW."studentId" THEN
+    RAISE EXCEPTION 'Refund tenant/student scope must match its receipt';
+  END IF;
+  IF NEW."amount" <= 0 OR NEW."amount" > receipt."amount" + 0.000001 THEN
+    RAISE EXCEPTION 'Refund amount must be positive and cannot exceed the receipt amount';
+  END IF;
+  RETURN NEW;
+END;
+$;
+
+DROP TRIGGER IF EXISTS "PaymentRefund_validate_insert" ON "PaymentRefund";
+CREATE TRIGGER "PaymentRefund_validate_insert"
+  BEFORE INSERT ON "PaymentRefund"
+  FOR EACH ROW EXECUTE FUNCTION validate_payment_refund_insert();
 
 -- Refund events are append-only. Correct mistakes with a compensating event,
 -- never by editing or deleting the historical record.
