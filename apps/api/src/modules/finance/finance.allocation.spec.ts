@@ -2,6 +2,7 @@ import { PaymentStatus } from '@prisma/client';
 import {
   allocationsForStudentAssessmentItems,
   computeFifoAllocations,
+  computeOutstandingBalance,
   effectivePaidByAssessment,
   CoverageRow,
   effectiveCoverageByItem,
@@ -24,6 +25,48 @@ const ITEMS = [
 ];
 
 const NO_COVERAGE = new Map<string, number>();
+
+describe('computeOutstandingBalance — payment validation', () => {
+  const assessments = [
+    { id: 'ay_2025', total: 2000, items: [{ id: 'a_old' }] },
+    { id: 'ay_2026', total: 3000, items: [{ id: 'a_new' }] },
+  ];
+
+  it('subtracts FIFO allocations from the correct assessment and account total', () => {
+    const allocations = [
+      {
+        assessmentItemId: 'a_old',
+        amount: 1000,
+        paymentStatus: PaymentStatus.CONFIRMED,
+      },
+      {
+        assessmentItemId: 'a_new',
+        amount: 500,
+        paymentStatus: PaymentStatus.CONFIRMED,
+      },
+    ];
+    expect(computeOutstandingBalance(assessments, allocations, [], 'ay_2025')).toBe(1000);
+    expect(computeOutstandingBalance(assessments, allocations, [])).toBe(3500);
+  });
+
+  it('preserves legacy linked receipts and only nets unlinked legacy credit account-wide', () => {
+    const legacy = [
+      { assessmentId: 'ay_2025', amount: 400 },
+      { assessmentId: null, amount: 250 },
+    ];
+    expect(computeOutstandingBalance(assessments, [], legacy, 'ay_2025')).toBe(1600);
+    expect(computeOutstandingBalance(assessments, [], legacy)).toBe(4350);
+  });
+
+  it('does not count pending, refunded, or voided allocation rows as settled', () => {
+    const allocations = [
+      { assessmentItemId: 'a_old', amount: 300, paymentStatus: PaymentStatus.PENDING },
+      { assessmentItemId: 'a_old', amount: 400, paymentStatus: PaymentStatus.REFUNDED },
+      { assessmentItemId: 'a_old', amount: 500, paymentStatus: PaymentStatus.VOIDED },
+    ];
+    expect(computeOutstandingBalance(assessments, allocations, [], 'ay_2025')).toBe(2000);
+  });
+});
 
 describe('effectivePaidByAssessment — FIFO receivables attribution', () => {
   it('attributes one confirmed payment to every assessment its fee items cover', () => {
