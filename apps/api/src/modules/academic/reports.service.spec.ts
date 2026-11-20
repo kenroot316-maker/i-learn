@@ -740,6 +740,24 @@ describe('ReportsService — Promotion report (SF5)', () => {
 });
 
 describe('ReportsService — Promotion summary (SF6)', () => {
+  it('limits the section rollup to sections belonging to the selected term academic year', async () => {
+    const sectionQuery = jest.fn().mockResolvedValue([]);
+    const tx = buildTx({
+      section: { findUnique: jest.fn(), findMany: sectionQuery },
+    });
+    const service = await buildService(tx);
+
+    const report = await service.sf6(CAMPUS, 'G7', TERM_ID);
+
+    expect(report.sections).toEqual([]);
+    expect(sectionQuery).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        academicYearId: 'ay-2026-2027',
+        gradeLevel: 'G7',
+      }),
+    }));
+  });
+
   it('rolls sections of a grade level up with repetition rates and totals', async () => {
     const enrollments = [
       {
