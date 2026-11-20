@@ -466,6 +466,21 @@ export class FinanceController {
     }
   }
 
+  /**
+   * Serialize assessment creation for one campus/student/academic-year tuple.
+   * The unique constraint remains the final invariant; this lock lets callers
+   * re-check and return a controlled conflict/skip instead of racing into P2002.
+   */
+  private async lockAssessmentScope(
+    tx: Prisma.TransactionClient,
+    campusId: string,
+    studentId: string,
+    academicYearId: string,
+  ): Promise<void> {
+    const lockKey = `finance-assessment:${campusId}:${studentId}:${academicYearId}`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+  }
+
   /* --------------------------------- overview -------------------------------- */
 
   @Get('overview')
@@ -715,6 +730,7 @@ export class FinanceController {
       const year = await tx.academicYear.findFirst({ where: { campusId }, orderBy: { startsAt: 'desc' } });
       if (!year) throw new ConflictException('No academic year is configured for this campus');
 
+      await this.lockAssessmentScope(tx, campusId, dto.studentId, year.id);
       const existing = await tx.assessment.findFirst({
         where: { studentId: dto.studentId, academicYearId: year.id, campusId },
       });
@@ -781,8 +797,10 @@ export class FinanceController {
     assertBulkScopeFields(dto.scope, dto.sectionId, dto.gradeLevel);
     return withTenant(this.prisma, campusId, async (tx) => {
       const { enrolledIds, existingIds } = await this.resolveBulkScope(tx, campusId, dto);
-      const { targets, skipped } = pickBulkTargets(enrolledIds, existingIds);
+      const { targets, skipped: initiallySkipped } = pickBulkTargets(enrolledIds, existingIds);
       assertBulkCap(targets.length);
+      let created = 0;
+      let skipped = initiallySkipped;
       if (targets.length) {
         const items = await tx.feeItem.findMany({
           where: { id: { in: dto.feeItemIds }, campusId },
@@ -791,21 +809,34 @@ export class FinanceController {
         if (items.length !== dto.feeItemIds.length) {
           throw new NotFoundException('One or more fee items were not found');
         }
-        for (const studentId of targets) {
+        // Stable lock order avoids deadlocks when overlapping bulk scopes run
+        // concurrently. Re-check each pair after its lock: another bulk or
+        // single-student request may have created the assessment meanwhile.
+        for (const studentId of [...targets].sort()) {
+          await this.lockAssessmentScope(tx, campusId, studentId, dto.academicYearId);
+          const existing = await tx.assessment.findFirst({
+            where: { campusId, studentId, academicYearId: dto.academicYearId },
+            select: { id: true },
+          });
+          if (existing) {
+            skipped += 1;
+            continue;
+          }
           await this.createAssessmentWithItems(tx, campusId, studentId, dto.academicYearId, items);
+          created += 1;
         }
       }
-      const total = targets.length + skipped;
+      const total = created + skipped;
       await audit(tx, campusId, req.user, 'finance.assessment_bulk', 'Assessment', undefined, {
         scope: dto.scope,
         ...(dto.scope === 'SECTION' ? { sectionId: dto.sectionId } : { gradeLevel: dto.gradeLevel }),
         academicYearId: dto.academicYearId,
         feeItems: dto.feeItemIds.length,
-        created: targets.length,
+        created,
         skipped,
         total,
       });
-      return { created: targets.length, skipped };
+      return { created, skipped };
     });
   }
 
