@@ -159,8 +159,7 @@ export async function outstandingBalance(
     orderBy: { createdAt: 'asc' },
     select: {
       id: true,
-      total: true,
-      items: { select: { id: true } },
+      items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
     },
   });
   const assessmentIds = assessments.map((assessment) => assessment.id);
@@ -185,7 +184,8 @@ export async function outstandingBalance(
           ? { assessmentId }
           : { OR: [{ assessmentId: { in: assessmentIds } }, { assessmentId: null }] }),
       },
-      select: { assessmentId: true, amount: true },
+      orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, assessmentId: true, amount: true, paidAt: true },
     }),
   ]);
 
