@@ -1,5 +1,6 @@
 import { PaymentStatus } from '@prisma/client';
 import {
+  allocationsForStudentAssessmentItems,
   computeFifoAllocations,
   CoverageRow,
   effectiveCoverageByItem,
@@ -22,6 +23,29 @@ const ITEMS = [
 ];
 
 const NO_COVERAGE = new Map<string, number>();
+
+describe('allocationsForStudentAssessmentItems — statement ownership', () => {
+  it('excludes fee allocations that do not belong to the statement student', () => {
+    const allocations = [
+      { assessmentItemId: 'student_a_tuition', amount: 1200 },
+      { assessmentItemId: 'student_b_tuition', amount: 9000 },
+    ];
+    const ownItems = new Set(['student_a_tuition']);
+
+    expect(allocationsForStudentAssessmentItems(allocations, ownItems)).toEqual([
+      { assessmentItemId: 'student_a_tuition', amount: 1200 },
+    ]);
+  });
+
+  it('returns no allocations when the student has no assessment items', () => {
+    expect(
+      allocationsForStudentAssessmentItems(
+        [{ assessmentItemId: 'foreign_item', amount: 500 }],
+        new Set<string>(),
+      ),
+    ).toEqual([]);
+  });
+});
 
 describe('computeFifoAllocations — the FIFO split', () => {
   it('splits a payment across fee lines in order, oldest first', () => {
