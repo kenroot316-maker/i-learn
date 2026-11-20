@@ -5,6 +5,7 @@ import {
   computeOutstandingBalance,
   effectivePaidByAssessment,
   computeCampusReceivables,
+  computeCampusReceivablesFromItems,
   includeLegacyPaidByAssessment,
   CoverageRow,
   effectiveCoverageByItem,
@@ -594,5 +595,60 @@ describe('outstandingByAssessment — fee-line balance parity with statements', 
       [{ id: 'item', assessmentId: 'assessment', amount: 250 }],
       new Map([['item', 300]]),
     )).toEqual(new Map([['assessment', 0]]));
+  });
+});
+
+
+describe('computeCampusReceivablesFromItems — overview parity with student statements', () => {
+  it('clamps over-covered fee lines independently instead of subtracting at assessment level', () => {
+    expect(computeCampusReceivablesFromItems(
+      [{
+        id: 'assessment_a',
+        studentId: 'student_a',
+        items: [
+          { id: 'tuition', name: 'Tuition', amount: 100 },
+          { id: 'laboratory', name: 'Laboratory', amount: 100 },
+        ],
+      }],
+      [{ assessmentItemId: 'tuition', amount: 150, paymentStatus: PaymentStatus.CONFIRMED }],
+      [],
+    )).toBe(100);
+  });
+
+  it('attributes legacy linked and account-level receipts FIFO before summing receivables', () => {
+    expect(computeCampusReceivablesFromItems(
+      [
+        {
+          id: 'assessment_a',
+          studentId: 'student_a',
+          items: [
+            { id: 'tuition', name: 'Tuition', amount: 300 },
+            { id: 'misc', name: 'Miscellaneous', amount: 200 },
+          ],
+        },
+        {
+          id: 'assessment_b',
+          studentId: 'student_b',
+          items: [{ id: 'other', name: 'Other fee', amount: 400 }],
+        },
+      ],
+      [],
+      [
+        { id: 'linked', assessmentId: 'assessment_a', amount: 250, paidAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'account_credit', assessmentId: null, amount: 200, paidAt: '2026-01-02T00:00:00.000Z' },
+      ],
+    )).toBe(400);
+  });
+
+  it('does not count non-confirmed allocation rows', () => {
+    expect(computeCampusReceivablesFromItems(
+      [{
+        id: 'assessment_a',
+        studentId: 'student_a',
+        items: [{ id: 'tuition', name: 'Tuition', amount: 500 }],
+      }],
+      [{ assessmentItemId: 'tuition', amount: 500, paymentStatus: PaymentStatus.REFUNDED }],
+      [],
+    )).toBe(500);
   });
 });
