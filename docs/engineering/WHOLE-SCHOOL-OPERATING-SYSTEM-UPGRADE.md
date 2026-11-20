@@ -1579,3 +1579,15 @@ A second gap existed at media URL minting: the media controller treated all staf
 - tenant-less network-wide inserts still succeed.
 
 The verifier is now part of the CI integration job after tenant RLS setup. It has been committed but not executed yet because the current GitHub Actions runner jobs fail before any steps start.
+
+
+### Security audit finding and remediation — admissions document route binding (2026-11-20)
+
+**Finding:** The applicant-document download route accepted any correctly signed media token with a matching asset ID and campus. Because the same token format is used by the generic media route, a token for another media kind could be replayed on the admissions route. The generic media route also did not explicitly exclude APPLICANT_DOCUMENT assets.
+
+**Fix committed:**
+- Admissions downloads now require a live ApplicationDocument row linking the asset in the token's campus and require media kind APPLICANT_DOCUMENT before reading bytes.
+- Generic media signed-URL creation and serving now reject APPLICANT_DOCUMENT assets; admissions files must use the dedicated record-bound route.
+- Existing short-lived signed-token behavior is retained, but each route now enforces its own record type.
+
+**Regression coverage added:** The Tasks integration verifier obtains a valid signed coursework-media URL and confirms its token cannot be replayed against the public admissions-document route. This test is committed but remains unexecuted pending a functioning CI runner.
