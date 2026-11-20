@@ -136,7 +136,12 @@ export default function FinanceReportsPage() {
         csvCell(r.actorName),
       ].join(','),
     );
-    return [header.join(','), ...receiptLines, ...refundLines].join('\\r\\n');
+    const summaryLines = [
+      ['TOTAL GROSS RECEIPTS', '', '', '', '', '', csvCell(data.totals.amount.toFixed(2)), '', ''].join(','),
+      ['TOTAL REFUNDS', '', '', '', '', '', csvCell((-data.totals.refundedAmount).toFixed(2)), '', ''].join(','),
+      ['NET CASH', '', '', '', '', '', csvCell(data.totals.netAmount.toFixed(2)), '', ''].join(','),
+    ];
+    return [header.join(','), ...receiptLines, ...refundLines, '', ...summaryLines].join('\\r\\n');
   }, [data]);
 
   function exportCsv() {
@@ -167,7 +172,7 @@ export default function FinanceReportsPage() {
         title="Collection reports"
         sub={
           tab === 'collections'
-            ? 'Confirmed collections for a given school day'
+            ? 'Gross receipts, refunds, and net cash by Manila business day'
             : 'Who owes how much, and for how long — the PTA follow-up list'
         }
         actions={
@@ -261,7 +266,7 @@ export default function FinanceReportsPage() {
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
-              label="Collected"
+              label="Gross receipts"
               value={collections.loading || collections.error ? '—' : formatPeso(data?.totals.amount ?? 0)}
               icon="banknote"
               hint={data ? formatDate(data.date) : undefined}
@@ -324,6 +329,7 @@ export default function FinanceReportsPage() {
                       <TH>Student</TH>
                       <TH>Method</TH>
                       <TH>Reference</TH>
+                      <TH>Status</TH>
                       <TH align="right">Amount</TH>
                       <TH>Received by</TH>
                     </TR>
@@ -338,12 +344,14 @@ export default function FinanceReportsPage() {
                         <TD>{r.studentName}</TD>
                         <TD className="text-ink-2">{methodLabel(r.method)}</TD>
                         <TD className="tabular-nums text-ink-2">{r.reference ?? '—'}</TD>
+                        <TD className="text-ink-2">{r.status === 'REFUNDED' ? 'Refunded later' : 'Confirmed'}</TD>
                         <TD align="right">{formatPeso(r.amount)}</TD>
                         <TD className="text-ink-2">{r.receivedByName ?? '—'}</TD>
                       </TR>
                     ))}
                     <TR>
                       <TD className="font-medium">Total</TD>
+                      <TD />
                       <TD />
                       <TD />
                       <TD />
