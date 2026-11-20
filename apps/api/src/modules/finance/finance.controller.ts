@@ -765,6 +765,18 @@ export class FinanceController {
             'The original payment to reissue was not found or is not voided.',
           );
         }
+        // A voided OR may be replaced only once. Without this check, two
+        // successive requests could create multiple live receipts for the
+        // same original payment and effectively collect the same debt twice.
+        const existingReplacement = await tx.payment.findFirst({
+          where: { campusId, reissueOfId: original.id },
+          select: { id: true, orNumber: true, status: true },
+        });
+        if (existingReplacement) {
+          throw new ConflictException(
+            `This receipt has already been reissued as OR ${existingReplacement.orNumber}.`,
+          );
+        }
         reissueOf = original;
       }
 
