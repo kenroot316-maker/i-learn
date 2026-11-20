@@ -914,6 +914,8 @@ async function main() {
     first.body.checksum, again.body.checksum);
   check('different files do not',
     first.body.checksum !== different.body.checksum);
+  const deleteUnused = await call(maria.token, `/media/${different.body.id}`, { method: 'DELETE' });
+  checkEq('the uploader can delete an unused coursework file', deleteUnused.status, 204);
 
   const notAnImage = await upload(
     maria.token, 'TASK_SUBMISSION',
@@ -956,6 +958,10 @@ async function main() {
     body: { attachmentIds: [first.body.id, again.body.id] },
   });
   checkEq('the two uploads are carried on the submission', fileSubmit.status, 201);
+  const ownerDeleteAttached = await call(maria.token, `/media/${first.body.id}`, { method: 'DELETE' });
+  checkEq('the learner cannot delete a file already attached to submitted coursework', ownerDeleteAttached.status, 409);
+  const adminDeleteAttached = await call(session.campusadmin.token, `/media/${first.body.id}`, { method: 'DELETE' });
+  checkEq('campus administrators cannot delete linked coursework evidence either', adminDeleteAttached.status, 409);
   const duplicate = (fileSubmit.body.duplicateFiles ?? [])
     .find((flag) => flag.scope === 'same-submission');
   check('the identical file submitted twice is flagged', Boolean(duplicate),
