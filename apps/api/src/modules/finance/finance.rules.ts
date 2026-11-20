@@ -13,6 +13,35 @@ export function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+
+/** Gross receipt and refund cash events are reported on their own business dates. */
+export function summarizeCollectionsCash(
+  receipts: Array<{ amount: number; method: string }>,
+  refunds: Array<{ amount: number }>,
+): {
+  grossAmount: number;
+  refundedAmount: number;
+  netAmount: number;
+  receiptCount: number;
+  refundCount: number;
+  byMethod: Record<string, number>;
+} {
+  const byMethod: Record<string, number> = {};
+  for (const receipt of receipts) {
+    byMethod[receipt.method] = round2((byMethod[receipt.method] ?? 0) + receipt.amount);
+  }
+  const grossAmount = round2(receipts.reduce((sum, receipt) => sum + receipt.amount, 0));
+  const refundedAmount = round2(refunds.reduce((sum, refund) => sum + refund.amount, 0));
+  return {
+    grossAmount,
+    refundedAmount,
+    netAmount: round2(grossAmount - refundedAmount),
+    receiptCount: receipts.length,
+    refundCount: refunds.length,
+    byMethod,
+  };
+}
+
 /**
  * Only CONFIRMED payments can be voided: PENDING money never settled (cancel
  * by refusing it), REFUNDED already handed back, VOIDED already voided.
