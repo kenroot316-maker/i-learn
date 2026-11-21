@@ -30,7 +30,8 @@ function service(tx: Record<string, unknown>) {
 describe('NotificationsService.emit — the fan-out', () => {
   it('writes one row per recipient (N rows for N users)', async () => {
     const createMany = jest.fn().mockResolvedValue({ count: 3 });
-    const tx = { notification: { createMany } };
+    const findMany = jest.fn().mockResolvedValue([{ id: 'u-1' }, { id: 'u-2' }, { id: 'u-3' }]);
+    const tx = { user: { findMany }, notification: { createMany } };
 
     const written = await service(tx).emit(CAMPUS, ['u-1', 'u-2', 'u-3'], {
       type: 'GRADE_FINALIZED',
@@ -40,6 +41,10 @@ describe('NotificationsService.emit — the fan-out', () => {
 
     expect(written).toBe(3);
     expect(createMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['u-1', 'u-2', 'u-3'] }, campusId: CAMPUS, active: true },
+      select: { id: true },
+    });
     const { data } = createMany.mock.calls[0][0];
     expect(data).toHaveLength(3);
     expect(data.map((row: { userId: string }) => row.userId)).toEqual(['u-1', 'u-2', 'u-3']);
@@ -57,7 +62,8 @@ describe('NotificationsService.emit — the fan-out', () => {
 
   it('tolerates an empty recipient list as a no-op', async () => {
     const createMany = jest.fn();
-    const tx = { notification: { createMany } };
+    const findMany = jest.fn();
+    const tx = { user: { findMany }, notification: { createMany } };
 
     const written = await service(tx).emit(CAMPUS, [], {
       type: 'GRADE_FINALIZED',
@@ -68,9 +74,34 @@ describe('NotificationsService.emit — the fan-out', () => {
     expect(createMany).not.toHaveBeenCalled();
   });
 
+  it('excludes inactive and off-campus recipient ids before inserting inbox rows', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ id: 'active-campus-user' }]);
+    const createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = { user: { findMany }, notification: { createMany } };
+
+    const written = await service(tx).emit(
+      CAMPUS,
+      ['active-campus-user', 'inactive-user', 'other-campus-user'],
+      { type: 'ANNOUNCEMENT', title: 'Campus update' },
+    );
+
+    expect(written).toBe(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['active-campus-user', 'inactive-user', 'other-campus-user'] },
+        campusId: CAMPUS,
+        active: true,
+      },
+      select: { id: true },
+    });
+    expect(createMany.mock.calls[0][0].data.map((row: { userId: string }) => row.userId))
+      .toEqual(['active-campus-user']);
+  });
+
   it('deduplicates repeated user ids instead of double-notifying', async () => {
     const createMany = jest.fn().mockResolvedValue({ count: 1 });
-    const tx = { notification: { createMany } };
+    const findMany = jest.fn().mockResolvedValue([{ id: 'u-1' }]);
+    const tx = { user: { findMany }, notification: { createMany } };
 
     const written = await service(tx).emit(CAMPUS, ['u-1', 'u-1', 'u-1'], {
       type: 'ANNOUNCEMENT',
