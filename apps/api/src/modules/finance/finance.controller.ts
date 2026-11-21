@@ -1409,14 +1409,14 @@ export class FinanceController {
       await assertStatementAccess(tx, studentId, campusId, req.user);
       if (cursorDate && query.cursorId) {
         const cursor = await tx.payment.findFirst({
-          where: { id: query.cursorId, studentId },
+          where: { id: query.cursorId, studentId, campusId, student: { campusId } },
           select: { paidAt: true },
         });
         if (!cursor || cursor.paidAt.getTime() !== cursorDate.getTime()) {
           throw new BadRequestException('Payment history cursor is invalid for this student.');
         }
       }
-      const statement = await buildStudentStatement(tx, studentId, {
+      const statement = await buildStudentStatement(tx, studentId, campusId, {
         limit,
         ...(cursorDate && query.cursorId
           ? { cursorPaidAt: cursorDate.toISOString(), cursorId: query.cursorId }
@@ -1442,7 +1442,7 @@ export class FinanceController {
       });
       if (!exists) throw new NotFoundException('Student not found');
       await assertStatementAccess(tx, studentId, campusId, req.user);
-      return buildStudentStatement(tx, studentId);
+      return buildStudentStatement(tx, studentId, campusId);
     });
   }
 
