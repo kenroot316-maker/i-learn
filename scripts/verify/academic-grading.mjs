@@ -6,6 +6,12 @@
  * It uses synthetic seed accounts and the real API with the non-owner runtime
  * role + RLS applied. The workflow reseeds this database after the suite.
  */
+import { execFileSync } from 'node:child_process';
+
+const PSQL = process.env.PSQL ?? 'psql';
+const DB = process.env.DB ?? 'ilearn_test';
+const DB_USER = process.env.DB_USER ?? 'postgres';
+const PGPASSWORD = process.env.PGPASSWORD ?? 'postgres';
 const API = process.env.API_BASE ?? 'http://127.0.0.1:4000/v1';
 const PASSWORD = 'ChangeMe_123';
 let passed = 0;
@@ -19,6 +25,26 @@ function check(name, condition, detail = '') {
     failures.push({ name, detail });
     console.error(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`);
   }
+}
+
+function checkEq(name, actual, expected) {
+  check(name, actual === expected, `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+// Read persisted evidence under the same tenant context used by the API.
+// CI supplies the disposable PostgreSQL connection and psql executable.
+function sql(campusId, statement) {
+  const tenant = String(campusId).replace(/'/g, "''");
+  const out = execFileSync(PSQL, [
+    '-U', DB_USER,
+    '-d', DB,
+    '-h', process.env.DB_HOST ?? 'localhost',
+    '-t', '-A', '-q',
+    '-v', 'ON_ERROR_STOP=1',
+    '-c', `SET app.tenant_id = '${tenant}'; ${statement}`,
+  ], { env: { ...process.env, PGPASSWORD }, encoding: 'utf8' });
+  const values = out.split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean);
+  return values.length ? values[values.length - 1] : '';
 }
 
 function explain(response) {
