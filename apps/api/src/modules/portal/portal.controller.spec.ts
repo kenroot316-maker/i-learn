@@ -2,13 +2,11 @@ import { Role } from '@prisma/client';
 import { PortalController } from './portal.controller';
 
 describe('PortalController parent identity authorization', () => {
-  it('campus-scopes and locks guardian-child links for the full portal transaction', async () => {
-    const queryRaw = jest.fn().mockResolvedValue([{ studentId: 'child-1' }, { studentId: 'child-2' }]);
-    const guardianFindFirst = jest.fn().mockResolvedValue({ id: 'guardian-1', campusId: 'campus-1' });
-    const tx = {
-      guardian: { findFirst: guardianFindFirst },
-      $queryRaw: queryRaw,
-    };
+  it('locks the guardian account identity and campus-scoped child links for the portal transaction', async () => {
+    const queryRaw = jest.fn()
+      .mockResolvedValueOnce([{ id: 'guardian-1' }])
+      .mockResolvedValueOnce([{ studentId: 'child-1' }, { studentId: 'child-2' }]);
+    const tx = { $queryRaw: queryRaw };
     const controller = new PortalController({} as never);
 
     const identity = await (controller as any).resolveIdentity(
@@ -17,15 +15,19 @@ describe('PortalController parent identity authorization', () => {
       'campus-1',
     );
 
-    expect(guardianFindFirst).toHaveBeenCalledWith({
-      where: { userId: 'parent-user-1', campusId: 'campus-1' },
-      select: { id: true, campusId: true },
-    });
-    expect(queryRaw).toHaveBeenCalledTimes(1);
-    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
-    expect(sql).toContain('INNER JOIN "Student"');
-    expect(sql).toContain('s."campusId"');
-    expect(sql).toContain('FOR KEY SHARE OF gs');
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    const guardianSql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(guardianSql).toContain('FROM "Guardian" g');
+    expect(guardianSql).toContain('g."userId"');
+    expect(guardianSql).toContain('g."campusId"');
+    expect(guardianSql).toContain('FOR KEY SHARE OF g');
+    const linksSql = (queryRaw.mock.calls[1][0] as TemplateStringsArray).join('?');
+    expect(linksSql).toContain('INNER JOIN "Guardian"');
+    expect(linksSql).toContain('INNER JOIN "Student"');
+    expect(linksSql).toContain('g."userId"');
+    expect(linksSql).toContain('g."campusId"');
+    expect(linksSql).toContain('s."campusId"');
+    expect(linksSql).toContain('FOR KEY SHARE OF gs, g, s');
     expect(identity).toEqual({
       role: Role.PARENT,
       guardianId: 'guardian-1',
