@@ -307,3 +307,17 @@ describe('paymentHistoryCursorFilter — stable descending keyset pagination', (
     expect(filter.OR[1]).not.toHaveProperty('id.lte');
   });
 });
+
+
+describe('assertFinanceCalendarDay — strict report dates', () => {
+  it.each(['2026-02-28', '2024-02-29', '2000-01-01'])('accepts valid date %s', (value) => {
+    expect(() => assertFinanceCalendarDay(value)).not.toThrow();
+  });
+
+  it.each(['2026-02-29', '2026-02-31', '2026-13-01', '26-02-01', '2026-2-01'])(
+    'rejects impossible or malformed date %s',
+    (value) => {
+      expect(() => assertFinanceCalendarDay(value)).toThrow(BadRequestException);
+    },
+  );
+});
