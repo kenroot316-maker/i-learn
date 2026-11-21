@@ -1644,3 +1644,5 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - Bulk runs acquire locks in stable student-ID order and re-check each student/year pair after acquiring the lock. Overlapping runs skip assessments created by the other transaction rather than surfacing a unique-constraint error or double-charging.
 - The finance integration verifier now races two identical bulk requests and checks that each target assessment is created exactly once across both responses.
 - This integration case is committed but has not been executed against the current PR head; exact-head CI and preview verification remain release gates.
+
+- Manual registrar student creation now trims blank LRN input to `null` and translates the globally unique LRN constraint into a safe `409 Conflict`. This also handles a duplicate held by another campus, whose row is intentionally invisible under tenant RLS, without leaking a raw database error. Commit: `bc6af2054bc6ac4d001fa9d560551bebfc69d0e1`. This change has not yet been executed through CI or local tests.
