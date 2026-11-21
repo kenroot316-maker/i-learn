@@ -169,7 +169,7 @@ export class PortalController {
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user, campusId);
       const assessment = await tx.assessment.findFirst({
-        where: { id: dto.assessmentId, student: { campusId } },
+        where: { id: dto.assessmentId, campusId, student: { campusId } },
         select: { id: true, studentId: true },
       });
       if (!assessment || !identity.childIds.includes(assessment.studentId)) {
@@ -226,9 +226,12 @@ export class PortalController {
       // state, then lock the student's ledger. This prevents two simultaneous
       // parent/student confirmations from allocating the same pending receipt.
       const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT "id" FROM "Payment"
-        WHERE "id" = ${id} AND "campusId" = ${campusId}
-        FOR UPDATE`;
+        SELECT p."id" FROM "Payment" p
+        INNER JOIN "Student" s ON s."id" = p."studentId"
+        WHERE p."id" = ${id}
+          AND p."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR UPDATE OF p`;
       if (!locked) throw new NotFoundException('Pending payment not found');
 
       const payment = await tx.payment.findFirst({
