@@ -40,7 +40,6 @@ export class StudentsController {
     Role.REGISTRAR,
     Role.PRINCIPAL,
     Role.DEAN,
-    Role.FACULTY,
     Role.ACCOUNTING,
   )
   list() {
