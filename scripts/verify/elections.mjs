@@ -818,6 +818,15 @@ async function main() {
       !/voterId|personId|studentId/i.test(liveJson),
     liveJson.slice(0, 300));
 
+  if (offRoll) {
+    const hiddenLive = await call(campus[offRoll].token, `/elections/${future.id}/live`);
+    check('an off-roll account cannot inspect turnout for an unpublished election',
+      hiddenLive.status === 404,
+      `got ${hiddenLive.status}: ${errText(hiddenLive)}`);
+  } else {
+    console.log('  \\x1b[33mSKIP\\x1b[0m  no off-roll account was available to test live visibility');
+  }
+
   const audit = await call(campus.registrar.token, `/elections/${target.id}/audit`);
   check('the audit reports the consistency figures and the residual risk',
     audit.status === 200 &&
