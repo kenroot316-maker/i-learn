@@ -1778,3 +1778,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The aging calculation now uses the shared `ownedAllocationAmounts` helper, filtering allocation amounts by the receipt learner before calculating remaining credit. The dashboard and statement paths already use the same ownership rule. Existing unit coverage for the helper includes own-learner and foreign-learner allocations.
 
 **Validation status:** Controller source was fetched back and verified, including both legacy-credit call sites. The shared helper's unit tests exist but have not been executed in this environment. No local tests/builds have been run; no merge or production deployment was performed.
+
+
+### Finance assessment rejects inactive fee items (2026-11-21)
+
+**Finding:** The assessment UI loads only active fee items, but the single and bulk assessment APIs previously validated submitted fee-item IDs by campus only. A caller could submit a known inactive fee-item ID directly and create a new charge from a deactivated item.
+
+**Fix committed:** Both single-student and bulk assessment fee-item lookups now require `active: true` in addition to campus ownership. The existing count check rejects inactive or unknown items before assessment creation with the existing not-found response. Existing assessments remain unchanged; this affects only new assessment creation.
+
+**Validation status:** Controller source was fetched back and both assessment queries were verified to include the active predicate. The finance integration verifier already covers fee-item deactivation and the active=false listing filter, but does not yet exercise the inactive-item assessment rejection. Local tests/builds have not been run; no merge or production deployment was performed.
