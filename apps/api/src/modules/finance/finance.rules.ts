@@ -14,6 +14,11 @@ export function round2(value: number): number {
 }
 
 
+/** Ignore malformed refund events whose student differs from the original receipt owner. */
+export function filterOwnedRefunds<T extends { studentId: string; payment: { studentId: string } }>(refunds: T[]): T[] {
+  return refunds.filter((refund) => refund.studentId === refund.payment.studentId);
+}
+
 /** Gross receipt and refund cash events are reported on their own business dates. */
 export function summarizeCollectionsCash(
   receipts: Array<{ amount: number; method: string }>,
