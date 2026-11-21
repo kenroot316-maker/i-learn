@@ -1760,3 +1760,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** Both SECTION and GRADE_LEVEL bulk scopes now require the related Section's `academicYearId` to equal the validated selected academic year, in addition to the existing campus, enrollment-year, learner, and status predicates.
 
 **Validation status:** Controller source was fetched back and inspected. Local tests/builds have not been run; exact-head CI is not yet verified. No merge or production deployment was performed.
+
+
+### Finance section-picker enrollment counts by academic year (2026-11-21)
+
+**Finding:** The finance section picker filtered the Section rows by the requested academic year, but its separate active-enrollment groupBy counted every campus enrollment in every academic year. When a learner had historical and current enrollments, the displayed section headcount could therefore disagree with the selected-year scope and the bulk-preview candidate count.
+
+**Fix committed:** When an academicYearId is supplied, the groupBy now constrains both the related Section.academicYearId and Enrollment.academicYear.id to that selected year, while retaining campus, student-campus, and ENROLLED status checks. Unfiltered section listings retain their existing all-year behavior.
+
+**Validation status:** Updated controller source was fetched back and verified. Local tests/builds have not been run; latest exact-head CI failed before any job steps executed (jobs reported steps=null; integration job skipped). No merge or production deployment was performed.
