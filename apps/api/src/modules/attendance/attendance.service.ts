@@ -97,7 +97,7 @@ export class AttendanceService {
 
   async roster(campusId: string, query: RosterQueryDto, caller: AuthUser) {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, query);
+      const scope = await this.resolveScope(tx, campusId, caller, query);
       const date = query.date ? dayOf(query.date) : today();
       const enrollments = await this.loadRoster(tx, scope.sectionId);
       const ids = enrollments.map((row) => row.id);
@@ -173,7 +173,7 @@ export class AttendanceService {
     }
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, dto);
+      const scope = await this.resolveScope(tx, campusId, caller, dto);
       // Homeroom attendance has a nullable loadId, so PostgreSQL's ordinary
       // unique constraint cannot prevent duplicate rows from concurrent saves.
       // Serialize saves for this campus/section/scope/day before reading marks.
@@ -299,7 +299,7 @@ export class AttendanceService {
     }
 
     return withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, query);
+      const scope = await this.resolveScope(tx, campusId, caller, query);
       const enrollments = await this.loadRoster(tx, scope.sectionId);
       const ids = enrollments.map((row) => row.id);
 
@@ -516,6 +516,7 @@ export class AttendanceService {
    */
   async resolveScope(
     tx: Tx,
+    campusId: string,
     caller: AuthUser,
     ref: { loadId?: string; sectionId?: string },
   ): Promise<Scope> {
@@ -524,8 +525,8 @@ export class AttendanceService {
     }
 
     if (ref.loadId) {
-      const load = await tx.sectionSubject.findUnique({
-        where: { id: ref.loadId },
+      const load = await tx.sectionSubject.findFirst({
+        where: { id: ref.loadId, section: { campusId } },
         include: {
           subject: true,
           term: true,
@@ -567,8 +568,8 @@ export class AttendanceService {
       };
     }
 
-    const section = await tx.section.findUnique({
-      where: { id: ref.sectionId! },
+    const section = await tx.section.findFirst({
+      where: { id: ref.sectionId!, campusId },
       include: { adviser: { select: { id: true, name: true } } },
     });
     if (!section) throw new NotFoundException('Section not found');
