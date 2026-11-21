@@ -1796,3 +1796,6 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The decision transaction now takes a campus-scoped `FOR UPDATE` row lock on the excuse letter before reading and validating its current status. Competing decisions serialize; the second reviewer observes the first committed verdict and is rejected by the existing pending-only state machine. A service regression test asserts that the row lock is acquired before the decision read.
 
 **Validation status:** Service and test source were committed and will be fetched back for verification. Local tests/builds have not been run. No merge or production deployment was performed.
+
+
+**Additional excuse submission concurrency guard:** The pending-duplicate check was also a check-then-insert race: simultaneous submissions for the same student/date could both see no pending letter. The submit transaction now locks the campus-owned Student row before checking for a duplicate and creating the letter. This serializes submissions for that student without introducing an unreviewed schema migration. A service regression test asserts the student row lock.
