@@ -200,3 +200,14 @@ export function assertFinanceCalendarDay(value: string): void {
     throw new BadRequestException('Date must be a valid calendar day in YYYY-MM-DD format.');
   }
 }
+
+
+/** Only allocations against the paying student's own assessment reduce receipt credit. */
+export function ownedAllocationAmounts<T extends { amount: number; assessmentItem: { assessment: { studentId: string } } }>(
+  allocations: T[],
+  paymentStudentId: string,
+): number[] {
+  return allocations
+    .filter((allocation) => allocation.assessmentItem.assessment.studentId === paymentStudentId)
+    .map((allocation) => allocation.amount);
+}
