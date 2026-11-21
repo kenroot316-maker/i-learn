@@ -1116,7 +1116,7 @@ export class FinanceController {
 
       if (dto.assessmentId) {
         const assessment = await tx.assessment.findFirst({
-          where: { id: dto.assessmentId, studentId: dto.studentId, campusId },
+          where: { id: dto.assessmentId, studentId: dto.studentId, campusId, student: { campusId } },
         });
         if (!assessment) throw new NotFoundException('Assessment not found for this student');
       }
@@ -1127,6 +1127,16 @@ export class FinanceController {
       // the next one below.
       let reissueOf: { id: string; orNumber: string } | null = null;
       if (dto.reissueOfId) {
+        const [originalLocked] = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT p."id" FROM "Payment" p
+          INNER JOIN "Student" s ON s."id" = p."studentId"
+          WHERE p."id" = ${dto.reissueOfId}
+            AND p."campusId" = ${campusId}
+            AND s."campusId" = ${campusId}
+          FOR UPDATE OF p`;
+        if (!originalLocked) {
+          throw new NotFoundException('The original payment to reissue was not found or is not voided.');
+        }
         const original = await tx.payment.findFirst({
           where: { id: dto.reissueOfId, campusId, status: PaymentStatus.VOIDED, student: { campusId } },
           select: { id: true, orNumber: true, studentId: true, assessmentId: true },
@@ -1222,13 +1232,25 @@ export class FinanceController {
       // can both pass the initial read, then serialize only on the student
       // ledger and each attempt to allocate the same receipt.
       const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT "id" FROM "Payment" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+        SELECT p."id" FROM "Payment" p
+        INNER JOIN "Student" s ON s."id" = p."studentId"
+        WHERE p."id" = ${id}
+          AND p."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR UPDATE OF p`;
       if (!locked) throw new NotFoundException('Pending payment not found');
 
       const payment = await tx.payment.findFirst({
         where: { id, campusId, status: PaymentStatus.PENDING, student: { campusId } },
       });
       if (!payment) throw new NotFoundException('Pending payment not found');
+      if (payment.assessmentId) {
+        const assessment = await tx.assessment.findFirst({
+          where: { id: payment.assessmentId, campusId, studentId: payment.studentId, student: { campusId } },
+          select: { id: true },
+        });
+        if (!assessment) throw new NotFoundException('Pending payment not found');
+      }
 
       // Same serialisation as recordPayment — confirming is the second place
       // money settles, and two confirms in flight would both read the same
@@ -1278,7 +1300,12 @@ export class FinanceController {
     return withTenant(this.prisma, campusId, async (tx) => {
       // Serialize refunds against duplicate refunds, voids, and confirms.
       const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT "id" FROM "Payment" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+        SELECT p."id" FROM "Payment" p
+        INNER JOIN "Student" s ON s."id" = p."studentId"
+        WHERE p."id" = ${id}
+          AND p."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR UPDATE OF p`;
       if (!locked) throw new NotFoundException('Confirmed payment not found');
 
       const payment = await tx.payment.findFirst({
@@ -1340,7 +1367,12 @@ export class FinanceController {
       // Lock and then re-read the receipt state so concurrent void/refund/
       // confirm requests cannot all act on the same previously-read status.
       const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT "id" FROM "Payment" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+        SELECT p."id" FROM "Payment" p
+        INNER JOIN "Student" s ON s."id" = p."studentId"
+        WHERE p."id" = ${id}
+          AND p."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR UPDATE OF p`;
       if (!locked) throw new NotFoundException('Payment not found');
 
       const payment = await tx.payment.findFirst({ where: { id, campusId, student: { campusId } } });
