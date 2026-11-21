@@ -1411,6 +1411,12 @@ export class GradingService {
     return result.value;
   }
 
+  /** Acquire the complete gradebook/MAPEH load lock set before task locks. */
+  async lockComponentAggregateScope(tx: Tx, campusId: string, loadId: string, caller: AuthUser): Promise<void> {
+    const scope = await this.resolveScope(tx, campusId, caller, loadId);
+    await this.lockGradebookScope(tx, scope);
+  }
+
   /** Execute the gradebook write inside a caller-owned tenant transaction. */
   async pushComponentAggregateInTransaction(tx: Tx, campusId: string, input: PushComponentAggregateInput, caller: AuthUser): Promise<{
     value: PushComponentAggregateResult;
