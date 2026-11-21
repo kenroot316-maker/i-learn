@@ -205,6 +205,22 @@ async function main() {
   const targetSection = sections.find((row) => row.name === 'Amethyst');
   check('academic year and Grade 7 section are available for bulk preview',
     Boolean(activeYearId && targetSection));
+  // Unknown/foreign academic-year IDs must be rejected before either
+  // previewing candidates or starting a bulk assessment write.
+  const invalidYearQuery = '?scope=SECTION&sectionId=unknown-section&academicYearId=foreign-or-unknown-year';
+  check('bulk assessment preview rejects an unknown academic year',
+    (await call(accounting, `/finance/assessments/bulk-preview${invalidYearQuery}`)).status === 404);
+  check('bulk assessment creation rejects an unknown academic year',
+    (await call(accounting, '/finance/assessments/bulk', {
+      method: 'POST',
+      body: {
+        scope: 'SECTION',
+        sectionId: 'unknown-section',
+        academicYearId: 'foreign-or-unknown-year',
+        feeItemIds: [feeItem.id],
+      },
+    })).status === 404);
+
   if (activeYearId && targetSection) {
     const query = `?scope=SECTION&sectionId=${encodeURIComponent(targetSection.id)}&academicYearId=${encodeURIComponent(activeYearId)}`;
     const preview = requireStatus('bulk assessment preview returns target/skip counts',
