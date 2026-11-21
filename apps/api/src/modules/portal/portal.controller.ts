@@ -326,8 +326,20 @@ export class PortalController {
     campusId: string,
   ): Promise<PortalIdentity> {
     if (caller.role === Role.STUDENT) {
+      // Hold the account-to-student identity stable for the portal transaction.
+      const students = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT s."id"
+        FROM "Student" s
+        WHERE s."userId" = ${caller.sub}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF s
+      `;
+      const studentId = students[0]?.id;
+      if (!studentId) {
+        throw new NotFoundException('No student record is linked to this account');
+      }
       const student = await resolveStudent(tx, caller.sub, campusId);
-      if (!student) {
+      if (!student || student.id !== studentId) {
         throw new NotFoundException('No student record is linked to this account');
       }
       return { role: Role.STUDENT, studentId: student.id, childIds: [student.id] };
