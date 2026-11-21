@@ -259,3 +259,30 @@ describe('NotificationsService.announce — the campus broadcast', () => {
     );
   });
 });
+
+
+describe('NotificationsService.familyUserIds — relationship isolation', () => {
+  it('campus-scopes student and guardian recipients and locks links during lookup', async () => {
+    const findFirst = jest.fn().mockResolvedValue({ userId: 'student-user' });
+    const queryRaw = jest.fn().mockResolvedValue([
+      { userId: 'parent-user-1' },
+      { userId: 'parent-user-2' },
+    ]);
+    const tx = { student: { findFirst }, $queryRaw: queryRaw };
+
+    const recipients = await service(tx).familyUserIds(CAMPUS, 'student-1');
+
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { id: 'student-1', campusId: CAMPUS },
+      select: { userId: true },
+    });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(sql).toContain('INNER JOIN "Guardian"');
+    expect(sql).toContain('INNER JOIN "Student"');
+    expect(sql).toContain('g."campusId"');
+    expect(sql).toContain('s."campusId"');
+    expect(sql).toContain('FOR KEY SHARE OF gs');
+    expect(recipients).toEqual(['student-user', 'parent-user-1', 'parent-user-2']);
+  });
+});
