@@ -200,7 +200,14 @@ export class ExcusesService {
 
       const [total, rows] = await Promise.all([
         tx.excuseLetter.count({ where }),
-        tx.excuseLetter.findMany({ where, orderBy: { createdAt: 'desc' }, take }),
+        // Apply queue priority in SQL BEFORE take. Sorting after the limit can
+        // hide older PENDING letters behind 100 newer decided letters.
+        // ExcuseStatus enum order is PENDING, APPROVED, REJECTED.
+        tx.excuseLetter.findMany({
+          where,
+          orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+          take,
+        }),
       ]);
 
       const names = await this.studentNameMap(tx, [...new Set(rows.map((r) => r.studentId))]);
