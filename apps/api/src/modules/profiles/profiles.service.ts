@@ -321,19 +321,35 @@ export class ProfilesService {
         });
       });
     } else if (dto.photoAssetId !== undefined) {
-      if (dto.photoAssetId) {
-        const campusId = current.campusId;
-        if (!campusId) {
+      const campusId = current.campusId;
+      if (campusId) {
+        // Keep the asset lock and the User reference write in one transaction.
+        // Releasing the lock after validation but before update would reopen the
+        // delete/attach race this guard is intended to close.
+        await withTenant(this.prisma, campusId, async (tx) => {
+          const account = await tx.user.findFirst({
+            where: { id: caller.sub, campusId, active: true },
+            select: { id: true },
+          });
+          if (!account) throw new NotFoundException('Profile not found');
+          if (dto.photoAssetId) {
+            await this.assertAvatarAsset(tx, campusId, dto.photoAssetId, caller.sub);
+          }
+          await tx.user.update({
+            where: { id: caller.sub },
+            data: { photoAssetId: dto.photoAssetId },
+          });
+        });
+      } else {
+        if (dto.photoAssetId) {
           throw new BadRequestException('A campus-owned avatar is required for this profile.');
         }
-        await withTenant(this.prisma, campusId, (tx) =>
-          this.assertAvatarAsset(tx, campusId, dto.photoAssetId!, caller.sub),
-        );
+        // A campus-less network account can only clear a legacy reference.
+        await this.prisma.user.update({
+          where: { id: caller.sub },
+          data: { photoAssetId: null },
+        });
       }
-      await this.prisma.user.update({
-        where: { id: caller.sub },
-        data: { photoAssetId: dto.photoAssetId },
-      });
     }
 
     return this.findSelf(caller);
