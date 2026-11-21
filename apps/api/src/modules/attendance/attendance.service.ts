@@ -99,7 +99,7 @@ export class AttendanceService {
     return withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, campusId, caller, query);
       const date = query.date ? dayOf(query.date) : today();
-      const enrollments = await this.loadRoster(tx, scope.sectionId);
+      const enrollments = await this.loadRoster(tx, campusId, scope.sectionId);
       const ids = enrollments.map((row) => row.id);
       const existing = await this.findMarks(tx, ids, date, scope);
       const byEnrollment = new Map(existing.map((row) => [row.enrollmentId, row]));
@@ -181,7 +181,12 @@ export class AttendanceService {
       await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
         SELECT pg_advisory_xact_lock(hashtext(${campusId}), hashtext(${lockKey}))`;
       const enrollments = await tx.enrollment.findMany({
-        where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
+        where: {
+          campusId,
+          sectionId: scope.sectionId,
+          status: EnrollmentStatus.ENROLLED,
+          student: { campusId },
+        },
         select: { id: true, studentId: true },
       });
       if (!enrollments.length) {
@@ -300,7 +305,7 @@ export class AttendanceService {
 
     return withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, campusId, caller, query);
-      const enrollments = await this.loadRoster(tx, scope.sectionId);
+      const enrollments = await this.loadRoster(tx, campusId, scope.sectionId);
       const ids = enrollments.map((row) => row.id);
 
       const where: Prisma.AttendanceRecordWhereInput = { loadId: scope.loadId };
@@ -595,9 +600,14 @@ export class AttendanceService {
     };
   }
 
-  private loadRoster(tx: Tx, sectionId: string) {
+  private loadRoster(tx: Tx, campusId: string, sectionId: string) {
     return tx.enrollment.findMany({
-      where: { sectionId, status: EnrollmentStatus.ENROLLED },
+      where: {
+        campusId,
+        sectionId,
+        status: EnrollmentStatus.ENROLLED,
+        student: { campusId },
+      },
       include: { student: { include: { person: true } } },
       orderBy: [{ student: { person: { lastName: 'asc' } } }, { student: { person: { firstName: 'asc' } } }],
     });
