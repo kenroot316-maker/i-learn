@@ -948,6 +948,7 @@ export class FinanceController {
           // across fee lines. Kept for VOIDED/REFUNDED rows too (audit trail);
           // effective balances simply ignore them by payment status.
           allocations: {
+            where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
             orderBy: { createdAt: 'asc' },
             select: {
               assessmentItemId: true,
@@ -962,7 +963,7 @@ export class FinanceController {
     ).then((rows) =>
       rows.map((row) => ({
         ...row,
-        allocations: row.allocations.map((a) => ({
+        allocations: row.allocations.filter((a) => a.assessmentItem.assessment.studentId === row.studentId).map((a) => ({
           assessmentItemId: a.assessmentItemId,
           itemName: a.assessmentItem.name,
           amount: a.amount,
