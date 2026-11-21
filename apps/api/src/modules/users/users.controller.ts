@@ -540,8 +540,8 @@ export class UsersController {
       );
     }
 
-    // Self-service password change does not exist yet; this endpoint administers
-    // other accounts. update() guards its dangerous self-actions the same way.
+    // Self-service password changes use PATCH /auth/password. This endpoint
+    // administers other accounts only, so keep self-reset prohibited here.
     if (id === caller.sub) {
       throw new ForbiddenException(
         'You cannot reset your own password here — ask another admin instead.',
