@@ -517,9 +517,9 @@ export class FinanceController {
           select: { amount: true, payment: { select: { method: true } } },
         }),
         tx.assessment.findMany({
-          where: { campusId },
+          where: { campusId, student: { campusId } },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          select: { id: true, studentId: true, items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } } },
+          select: { id: true, studentId: true, items: { where: { assessment: { campusId } }, orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } } },
         }),
         tx.payment.count({ where: { campusId, status: PaymentStatus.PENDING } }),
       ]);
@@ -529,8 +529,9 @@ export class FinanceController {
         ? await Promise.all([
             tx.paymentAllocation.findMany({
               where: {
-                assessmentItem: { assessmentId: { in: assessmentIds } },
-                payment: { campusId, status: PaymentStatus.CONFIRMED },
+                campusId,
+                assessmentItem: { assessment: { campusId, id: { in: assessmentIds }, student: { campusId } } },
+                payment: { campusId, student: { campusId }, status: PaymentStatus.CONFIRMED },
               },
               select: {
                 amount: true,
@@ -543,13 +544,14 @@ export class FinanceController {
             tx.payment.findMany({
               where: {
                 campusId,
+                student: { campusId },
                 status: PaymentStatus.CONFIRMED,
                 OR: [
                   { assessmentId: { in: assessmentIds } },
                   { assessmentId: null },
                 ],
               },
-              select: { id: true, assessmentId: true, studentId: true, amount: true, paidAt: true, allocations: { select: { amount: true } } },
+              select: { id: true, assessmentId: true, studentId: true, amount: true, paidAt: true, allocations: { where: { campusId }, select: { amount: true } } },
             }),
           ])
         : [[], []];
@@ -1605,10 +1607,10 @@ export class FinanceController {
   private async agingPayload(campusId: string) {
     return withTenant(this.prisma, campusId, async (tx) => {
       const assessments = await tx.assessment.findMany({
-        where: { campusId },
+        where: { campusId, student: { campusId } },
         include: {
           student: { select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } } },
-          items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
+          items: { where: { assessment: { campusId } }, orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
         },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
@@ -1625,7 +1627,8 @@ export class FinanceController {
             where: {
               campusId,
               assessmentItemId: { in: assessmentItemIds },
-              payment: { campusId, status: PaymentStatus.CONFIRMED },
+              assessmentItem: { assessment: { campusId, student: { campusId } } },
+              payment: { campusId, student: { campusId }, status: PaymentStatus.CONFIRMED },
             },
             select: {
               assessmentItemId: true,
@@ -1659,6 +1662,7 @@ export class FinanceController {
         ? await tx.payment.findMany({
             where: {
               campusId,
+              student: { campusId },
               status: PaymentStatus.CONFIRMED,
               OR: [
                 { assessmentId: { in: assessments.map((assessment) => assessment.id) } },
@@ -1671,7 +1675,7 @@ export class FinanceController {
               studentId: true,
               amount: true,
               paidAt: true,
-              allocations: { select: { amount: true } },
+              allocations: { where: { campusId }, select: { amount: true } },
             },
           })
         : [];
@@ -1852,7 +1856,7 @@ export class FinanceController {
     assertBulkScopeFields(scope.scope, scope.sectionId, scope.gradeLevel);
     const enrollmentWhere: Prisma.EnrollmentWhereInput =
       scope.scope === 'SECTION'
-        ? { academicYearId: scope.academicYearId, sectionId: scope.sectionId!, status: EnrollmentStatus.ENROLLED, section: { campusId } }
+        ? { campusId, academicYearId: scope.academicYearId, sectionId: scope.sectionId!, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId }, academicYear: { campusId } }
         : {
             academicYearId: scope.academicYearId,
             status: EnrollmentStatus.ENROLLED,
