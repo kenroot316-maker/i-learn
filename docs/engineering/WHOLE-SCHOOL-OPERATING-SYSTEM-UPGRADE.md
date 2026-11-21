@@ -1861,3 +1861,14 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Regression coverage:** The task integration verifier now grades a learner's written submission, applies and removes an excuse, and asserts the board continues to show the original score and restores the original `GRADED` status.
 
 **Validation status:** Source, verifier, and documentation fetch-back are required. Local tests/builds have not been run; exact-head CI and seeded PostgreSQL verification remain release gates. No merge or production deployment was performed.
+
+
+### Task-specific excuse scope in gradebook aggregation (2026-11-21)
+
+**Finding:** Component aggregation loaded all excused learner overrides for a teaching load, then marked every task row for that learner as excused. An excuse on one task could therefore remove unrelated graded work from the learner's component denominator.
+
+**Fix committed:** Aggregate rows now match overrides by the composite task/learner key. The student-level preview indicator remains a separate summary, while score inclusion/exclusion is task-specific.
+
+**Regression coverage:** Added a unit test proving an excuse key matches the exact task and learner, but does not match another task for the same learner or another learner on the same task.
+
+**Validation status:** Source, unit test, and documentation fetch-back are required. Local tests/builds have not been run; exact-head CI and seeded PostgreSQL verification remain release gates. No merge or production deployment was performed.
