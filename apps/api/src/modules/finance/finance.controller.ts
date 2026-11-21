@@ -556,7 +556,20 @@ export class FinanceController {
                   { assessmentId: null },
                 ],
               },
-              select: { id: true, assessmentId: true, studentId: true, amount: true, paidAt: true, allocations: { where: { campusId }, select: { amount: true } } },
+              select: {
+                id: true,
+                assessmentId: true,
+                studentId: true,
+                amount: true,
+                paidAt: true,
+                allocations: {
+                  where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
+                  select: {
+                    amount: true,
+                    assessmentItem: { select: { assessment: { select: { studentId: true } } } },
+                  },
+                },
+              },
             }),
           ])
         : [[], []];
