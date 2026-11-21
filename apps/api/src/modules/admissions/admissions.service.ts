@@ -920,15 +920,14 @@ export class AdmissionsService {
   /**
    * The ACCEPT provisioning, inside the decision transaction.
    *
-   *   Person  — the cross-campus identity, written ONLY now (docs/08 §4.2).
+   *   Person  — the learner's identity, written ONLY now (docs/08 §4.2).
    *   Student — campus-scoped, carrying the LRN when the family gave one; an
    *             LRN that already belongs to another learner is a 409, not a
    *             silent overwrite.
-   *   Login   — only when the application carries an email to invite. There is
-   *             no email delivery in this product yet (docs/08 §5), so the
-   *             invite is an account with an unguessable password the office
-   *             resets on first contact — and no email means no login, which
-   *             the desk sees in the audit trail, not as a failure.
+   *   Account — deliberately NOT provisioned from guardian contact details.
+   *             A guardian email is not proof of the learner's identity and
+   *             must never be attached to Student.userId. A verified account
+   *             linking workflow is required before portal access is granted.
    *   Enrollment — a DRAFT seat only when a section for this level and grade
    *             already exists in the window's school year with room. Section
    *             assignment is the registrar's act (M6); this never invents one.
@@ -963,8 +962,8 @@ export class AdmissionsService {
         middleName: application.middleName,
         sex: application.sex,
         birthDate: application.birthDate,
-        email: application.guardianEmail?.trim() || null,
-        phone: application.guardianPhone?.trim() || null,
+        // Guardian contact fields belong to the application/guardian record,
+        // never to the learner's own Person identity.
         address:
           [application.addressStreet, application.addressBarangay, application.addressCity, application.addressProvince]
             .map((part) => part?.trim())
@@ -988,36 +987,7 @@ export class AdmissionsService {
       throw error;
     }
 
-    // The login invite — best-effort by design, and every outcome is recorded.
-    let userId: string | null = null;
-    const email = application.guardianEmail?.trim().toLowerCase() ?? '';
-    if (email) {
-      const existing = await tx.user.findUnique({ where: { email }, select: { id: true } });
-      if (existing) {
-        userId = existing.id; // a family login already exists — link, don't duplicate
-      } else {
-        // 32 random bytes, hashed and never surfaced: the office resets it on
-        // first contact, which is what "no invite flow yet" makes honest.
-        const temporary = randomBytes(32).toString('base64url');
-        const user = await tx.user.create({
-          data: {
-            email,
-            passwordHash: bcrypt.hashSync(temporary, 10),
-            name:
-              [application.firstName, application.lastName].filter(Boolean).join(' ') ||
-              application.guardianName ||
-              'Admitted learner',
-            role: Role.STUDENT,
-            campusId,
-          },
-          select: { id: true },
-        });
-        userId = user.id;
-      }
-      await tx.student.update({ where: { id: student.id }, data: { userId } });
-    }
-
-    // The draft enrollment — only into a section that already fits.
+lready fits.
     const window_ = await tx.admissionWindow.findFirstOrThrow({
       where: { id: application.windowId },
       select: { academicYearId: true },
