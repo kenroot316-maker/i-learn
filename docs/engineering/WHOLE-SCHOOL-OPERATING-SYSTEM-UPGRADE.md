@@ -1658,3 +1658,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - The academic integration verifier now logs in as the seeded second-campus administrator, obtains that campus’s real academic-year ID, and confirms that the first-campus registrar cannot use it to create a section.
 
 **Validation status:** Source and verifier changes were fetched back from the feature branch and checked. The integration case has not run because GitHub Actions jobs continue to fail before any workflow steps start. No production schema or data was changed; no merge or deployment was performed.
+
+
+### Academic integration verifier SQL harness repair (2026-11-21)
+
+**Finding:** The academic/grading integration matrix called `sql()` and `checkEq()` for persisted gradebook audit and review-state assertions, but neither helper was defined in that script. The first such assertion would stop the matrix with a `ReferenceError` instead of validating the database state.
+
+**Fix committed:** Added the same CI-provided `psql` execution pattern used by the attendance integration verifier, with connection settings supplied by the disposable CI PostgreSQL environment, explicit tenant context, quiet/tuples-only output, and a defined equality assertion helper. No new dependency or production database access was introduced.
+
+**Validation status:** The updated verifier was fetched back and its helper definitions and call sites checked. It has not been executed locally or in CI; GitHub Actions still fails before workflow steps start. No merge or deployment was performed.
