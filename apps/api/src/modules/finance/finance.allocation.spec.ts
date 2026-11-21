@@ -13,6 +13,7 @@ import {
   allocateConfirmedPayment,
   applyLegacyPaymentsToStatementItems,
   remainingPaymentCredit,
+  ownedAllocationAmounts,
   statementUnallocatedCredit,
   outstandingByAssessment,
   assertStatementAccess,
@@ -840,5 +841,23 @@ describe('allocateConfirmedPayment tenant boundary', () => {
       select: { id: true },
     });
     expect(assessmentFindMany).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('ownedAllocationAmounts — receipt credit reconciliation', () => {
+  it('subtracts only allocations against the receipt student assessments', () => {
+    expect(ownedAllocationAmounts([
+      { amount: 100, assessmentItem: { assessment: { studentId: 'student_a' } } },
+      { amount: 900, assessmentItem: { assessment: { studentId: 'student_b' } } },
+      { amount: 50, assessmentItem: { assessment: { studentId: 'student_a' } } },
+    ], 'student_a')).toEqual([100, 50]);
+  });
+
+  it('does not subtract foreign allocations or assume missing allocations', () => {
+    expect(ownedAllocationAmounts([
+      { amount: 900, assessmentItem: { assessment: { studentId: 'student_b' } } },
+    ], 'student_a')).toEqual([]);
+    expect(ownedAllocationAmounts([], 'student_a')).toEqual([]);
   });
 });
