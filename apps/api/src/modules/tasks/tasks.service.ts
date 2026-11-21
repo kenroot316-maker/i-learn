@@ -432,7 +432,7 @@ export class TasksService {
   async updateTask(campusId: string, caller: AuthUser, taskId: string, dto: UpdateTaskInput) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const existing = await this.loadTask(tx, taskId);
       const load = await this.loadOf(tx, caller, existing.sectionSubjectId);
       if (existing.status === TaskStatus.ARCHIVED) {
@@ -512,7 +512,7 @@ export class TasksService {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       // Serialize publication with edits so validation and the published
       // transition apply to one stable task configuration.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       if (task.status === TaskStatus.PUBLISHED) {
@@ -545,7 +545,7 @@ export class TasksService {
   async archive(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       const updated = await tx.task.update({
@@ -561,7 +561,7 @@ export class TasksService {
   async unarchive(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await tx.task.update({
@@ -583,7 +583,7 @@ export class TasksService {
   async removeTask(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       if (task.status !== TaskStatus.DRAFT) {
@@ -615,7 +615,7 @@ export class TasksService {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       // Keep the source stable while copying its questions and options.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       const load = await this.loadOf(tx, caller, task.sectionSubjectId);
       if (task.kind === TaskKind.QUIZ) {
@@ -692,7 +692,7 @@ export class TasksService {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       // Keep question/option edits in the same serialization order as publish,
       // archive, and task configuration changes.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -750,7 +750,7 @@ export class TasksService {
     await withTenant(this.prisma, campusId, async (tx) => {
       // Keep question/option edits in the same serialization order as publish,
       // archive, and task configuration changes.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -787,7 +787,7 @@ export class TasksService {
     await withTenant(this.prisma, campusId, async (tx) => {
       // Keep question/option edits in the same serialization order as publish,
       // archive, and task configuration changes.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -822,7 +822,7 @@ export class TasksService {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       // Keep question/option edits in the same serialization order as publish,
       // archive, and task configuration changes.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -882,7 +882,7 @@ export class TasksService {
     await withTenant(this.prisma, campusId, async (tx) => {
       // Keep question/option edits in the same serialization order as publish,
       // archive, and task configuration changes.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -927,7 +927,7 @@ export class TasksService {
     await withTenant(this.prisma, campusId, async (tx) => {
       // Keep question/option edits in the same serialization order as publish,
       // archive, and task configuration changes.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -1111,7 +1111,7 @@ export class TasksService {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       // Stabilize the question structure before applying question-level marks.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       // Serialize faculty grading and regrading for this attempt. Without a
@@ -1199,7 +1199,7 @@ export class TasksService {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       // Serialize individual accommodations with task lifecycle and bulk overrides.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       const enrolled = await tx.enrollment.findFirst({
@@ -1270,7 +1270,7 @@ export class TasksService {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
       // Keep override removal in the same lock order as setOverride and bulk actions.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await tx.taskStudentOverride.deleteMany({ where: { taskId, studentId } });
@@ -1307,7 +1307,7 @@ export class TasksService {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       // Serialize bulk overrides/submission changes with the task lifecycle.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       const loadId = task.sectionSubjectId;
@@ -1521,49 +1521,35 @@ export class TasksService {
    * `GradingService.pushComponentAggregate()` — this method only decides *what*
    * to send, which is the part that needs the task data.
    */
-  async pushToGradebook(
-    campusId: string,
-    caller: AuthUser,
-    taskId: string,
-    options: { dropLowest?: boolean; includeTaskIds?: string[] } = {},
-  ) {
+  async pushToGradebook(campusId: string, caller: AuthUser, taskId: string, options: { dropLowest?: boolean; includeTaskIds?: string[] } = {}) {
     await this.assertTasksEnabled(campusId);
     const prepared = await withTenant(this.prisma, campusId, async (tx) => {
-      const task = await this.loadTask(tx, taskId);
-      await this.loadOf(tx, caller, task.sectionSubjectId);
-      const computed = await this.computeComponent(tx, task.sectionSubjectId, task.component, options);
-      return { task, computed };
+      const initial = await this.loadTask(tx, taskId);
+      await this.loadOf(tx, caller, initial.sectionSubjectId);
+      await tx.$queryRaw`SELECT "id" FROM "SectionSubject" WHERE "id" = ${initial.sectionSubjectId} AND "campusId" = ${campusId} FOR UPDATE`;
+      const candidates = await tx.task.findMany({
+        where: { sectionSubjectId: initial.sectionSubjectId, component: initial.component, status: TaskStatus.PUBLISHED, archivedAt: null, ...(options.includeTaskIds?.length ? { id: { in: options.includeTaskIds } } : {}) },
+        select: { id: true }, orderBy: { id: 'asc' },
+      });
+      if (!candidates.some((row) => row.id === taskId)) throw new ConflictException('This task is no longer part of the published component aggregate.');
+      for (const row of candidates) await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${row.id} FOR UPDATE`;
+      const stable = await tx.task.findMany({
+        where: { id: { in: candidates.map((row) => row.id) }, sectionSubjectId: initial.sectionSubjectId, component: initial.component, status: TaskStatus.PUBLISHED, archivedAt: null },
+        select: { id: true }, orderBy: { id: 'asc' },
+      });
+      const stableIds = stable.map((row) => row.id);
+      if (!stableIds.includes(taskId)) throw new ConflictException('This task is no longer part of the published component aggregate.');
+      const submissions = await tx.taskSubmission.findMany({ where: { taskId: { in: stableIds } }, select: { id: true }, orderBy: { id: 'asc' } });
+      for (const row of submissions) await tx.$queryRaw`SELECT "id" FROM "TaskSubmission" WHERE "id" = ${row.id} FOR UPDATE`;
+      const computed = await this.computeComponent(tx, initial.sectionSubjectId, initial.component, { ...options, includeTaskIds: stableIds });
+      const entries = computed.students.filter((student) => student.baseScore > 0).map((student) => ({ enrollmentId: student.enrollmentId, rawScore: student.rawScore, baseScore: student.baseScore }));
+      if (!entries.length) throw new BadRequestException('There is nothing to push yet — no learner has a graded score for this component.');
+      const input = { loadId: initial.sectionSubjectId, component: initial.component, entries, sourceTaskId: taskId };
+      const gradebook = await this.grading.pushComponentAggregateInTransaction(tx, campusId, input, caller);
+      return { ...gradebook, computed, input };
     });
-
-    const entries = prepared.computed.students
-      .filter((student) => student.baseScore > 0)
-      .map((student) => ({
-        enrollmentId: student.enrollmentId,
-        rawScore: student.rawScore,
-        baseScore: student.baseScore,
-      }));
-    if (!entries.length) {
-      throw new BadRequestException(
-        'There is nothing to push yet — no learner has a graded score for this component.',
-      );
-    }
-
-    const pushed = await this.grading.pushComponentAggregate(
-      campusId,
-      {
-        loadId: prepared.task.sectionSubjectId,
-        component: prepared.task.component,
-        entries,
-        sourceTaskId: taskId,
-      },
-      caller,
-    );
-
-    return {
-      ...pushed,
-      settled: prepared.computed.students.filter((student) => student.baseScore === 0).length,
-      includedTasks: prepared.computed.includedTasks,
-    };
+    await this.grading.recordComponentAggregatePush(campusId, caller, prepared.input, prepared.audit);
+    return { ...prepared.value, settled: prepared.computed.students.filter((student) => student.baseScore === 0).length, includedTasks: prepared.computed.includedTasks };
   }
 
   private async computeComponent(
@@ -1902,7 +1888,7 @@ export class TasksService {
     return withTenant(this.prisma, campusId, async (tx) => {
       // Serialize opening a learner attempt with publish/archive transitions.
       // The learner must observe the committed lifecycle state before allocating.
-      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+      await this.lockTaskAndLoad(tx, taskId);
       const student = await this.requireStudent(tx, caller);
       const task = await this.loadTask(tx, taskId);
       const enrolled = await tx.enrollment.findFirst({
@@ -2216,6 +2202,15 @@ export class TasksService {
 
   /* ------------------------------ internals ------------------------------ */
 
+  /** Canonical task mutation lock order: teaching load, then task. */
+  private async lockTaskAndLoad(tx: Tx, taskId: string): Promise<void> {
+    const task = await tx.task.findUnique({ where: { id: taskId }, select: { id: true, sectionSubjectId: true } });
+    if (!task) throw new NotFoundException('Task not found');
+    const load = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "SectionSubject" WHERE "id" = ${task.sectionSubjectId} FOR UPDATE`;
+    if (!load.length) throw new NotFoundException('Teaching load not found');
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+    if (!locked.length) throw new NotFoundException('Task not found');
+  }
   private async loadTask(tx: Tx, taskId: string) {
     const task = await tx.task.findUnique({
       where: { id: taskId },
