@@ -143,6 +143,7 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
       decisionNote: null,
     });
     const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'ex-1' }]),
       excuseLetter: {
         findFirst: jest.fn().mockResolvedValue(pendingLetter),
         update,
@@ -166,6 +167,9 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
 
     // The decision transaction locks the campus-owned letter before reading
     // its status, so competing reviewers cannot both decide a PENDING row.
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const lockSql = (tx.$queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(lockSql).toContain('FOR UPDATE');
     expect(tx.excuseLetter.findFirst).toHaveBeenCalledWith({
       where: { id: 'ex-1', campusId: CAMPUS },
     });
