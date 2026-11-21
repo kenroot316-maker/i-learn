@@ -284,7 +284,7 @@ model Person {
   /// Only the registrar/campus admin may change it on a student; anyone may set
   /// their own (see modules/profiles).
   photoAssetId     String?             @unique
-  photo            MediaAsset?         @relation("PersonPhoto", fields: [photoAssetId], references: [id])
+  photo            MediaAsset?         @relation("PersonPhoto", fields: [photoAssetId], references: [id], onDelete: Restrict)
   student          Student?
   guardian         Guardian?
   candidateEntries ElectionCandidate[] @relation("CandidatePerson")
@@ -377,7 +377,7 @@ model User {
   /// guardians carry theirs on Person instead — see modules/profiles, which
   /// resolves "my photo" as person.photo ?? user.photo.
   photoAssetId         String?             @unique
-  photo                MediaAsset?         @relation("UserPhoto", fields: [photoAssetId], references: [id])
+  photo                MediaAsset?         @relation("UserPhoto", fields: [photoAssetId], references: [id], onDelete: Restrict)
   student              Student?            @relation("UserStudent")
   guardian             Guardian?           @relation("UserGuardian")
   advisedSections      Section[]           @relation("SectionAdviser")
@@ -1013,7 +1013,7 @@ model Election {
   /// Campus-uploaded branding image. Served only through the guarded media
   /// route (signed, 15-minute URL) — never as a public path.
   bannerAssetId String?
-  banner        MediaAsset? @relation("ElectionBanner", fields: [bannerAssetId], references: [id])
+  banner        MediaAsset? @relation("ElectionBanner", fields: [bannerAssetId], references: [id], onDelete: Restrict)
 
   /// The voting window, enforced SERVER-SIDE on every cast. The page countdown
   /// is cosmetic and authoritative for nothing.
@@ -1122,7 +1122,7 @@ model ElectionCandidate {
   slogan       String?
   bio          String?
   photoAssetId String?
-  photo        MediaAsset?     @relation("CandidatePhoto", fields: [photoAssetId], references: [id])
+  photo        MediaAsset?     @relation("CandidatePhoto", fields: [photoAssetId], references: [id], onDelete: Restrict)
   order        Int             @default(0)
   status       CandidateStatus @default(ACTIVE)
   createdAt    DateTime        @default(now())
@@ -1615,7 +1615,7 @@ model AdmissionWindow {
   /// Blurb on the public landing card. Rendered as text, never as HTML.
   blurb                    String?
   bannerAssetId            String?
-  banner                   MediaAsset?            @relation("WindowBanner", fields: [bannerAssetId], references: [id])
+  banner                   MediaAsset?            @relation("WindowBanner", fields: [bannerAssetId], references: [id], onDelete: Restrict)
   /// Version of the privacy notice shown and acknowledged at intake (RA 10173).
   /// Bumping it does NOT retroactively rewrite a stored acknowledgement —
   /// `Application.consentVersion` records what was actually agreed to.
@@ -1803,7 +1803,7 @@ model ApplicationDocument {
   /// The uploaded file. Null for DECLARE / SCHOOL_REQUESTS items, and for an
   /// item the applicant deferred — all three are legitimate, not missing data.
   assetId       String?
-  asset         MediaAsset?             @relation("ApplicationDocumentAsset", fields: [assetId], references: [id])
+  asset         MediaAsset?             @relation("ApplicationDocumentAsset", fields: [assetId], references: [id], onDelete: Restrict)
   /// Set when the applicant chose "bring it later", carrying the date the
   /// school committed to. This is the conditional-enrollment deficiency the
   /// registrar can then track, not a silent gap in the form.
