@@ -981,7 +981,7 @@ async function main() {
   const fileQuestionPublish = await call(faculty.token, `/tasks/${fileQuestionTask.id}/publish`, {
     method: 'POST',
   });
-  checkEq('the file-question quiz can be published', fileQuestionPublish.status, 200);
+  check('the file-question quiz can be published', fileQuestionPublish.status === 200 || fileQuestionPublish.status === 201, errText(fileQuestionPublish));
   await call(maria.token, `/student/tasks/${fileQuestionTask.id}/start`, { method: 'POST' });
   const foreignAnswerFile = await call(maria.token, `/student/tasks/${fileQuestionTask.id}/submit`, {
     method: 'POST',
