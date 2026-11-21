@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { BadRequestException, Body, ConflictException, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Prisma, Role } from '@prisma/client';
 import { IsOptional, IsString } from 'class-validator';
 import { requireTenantCampusId } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
@@ -61,10 +61,21 @@ export class StudentsController {
       const person = await tx.person.create({
         data: { firstName: dto.firstName, lastName: dto.lastName },
       });
-      return tx.student.create({
-        data: { personId: person.id, campusId, lrn: dto.lrn },
-        include: { person: true },
-      });
+      // LRN is globally unique. A collision can originate in another campus,
+      // where RLS intentionally hides the existing learner; translate the DB
+      // constraint into a safe conflict instead of leaking a raw 500.
+      const lrn = dto.lrn?.trim() || null;
+      try {
+        return await tx.student.create({
+          data: { personId: person.id, campusId, lrn },
+          include: { person: true },
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          throw new ConflictException('That LRN already belongs to another learner.');
+        }
+        throw error;
+      }
     });
   }
 }
