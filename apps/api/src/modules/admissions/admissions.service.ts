@@ -1023,7 +1023,7 @@ export class AdmissionsService {
       select: { academicYearId: true },
     });
     if (window_.academicYearId) {
-      const section = await tx.section.findFirst({
+      const candidate = await tx.section.findFirst({
         where: {
           campusId,
           academicYearId: window_.academicYearId,
@@ -1031,21 +1031,37 @@ export class AdmissionsService {
           gradeLevel: application.gradeLevel,
         },
         orderBy: { name: 'asc' },
-        select: { id: true, capacity: true },
+        select: { id: true },
       });
-      if (section) {
-        const enrolled = await tx.enrollment.count({
-          where: { sectionId: section.id, status: 'ENROLLED' },
-        });
-        if (enrolled < section.capacity) {
-          await tx.enrollment.create({
-            data: {
-              campusId,
-              studentId: student.id,
-              sectionId: section.id,
-              academicYearId: window_.academicYearId,
-            },
+      if (candidate) {
+        // Share the exact section-row lock used by registrar create/batch/move.
+        // Re-read capacity only after acquiring it so concurrent admissions and
+        // registrar enrollment cannot both consume the final seat.
+        const locked = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+          'SELECT "id" FROM "Section" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE',
+          candidate.id,
+          campusId,
+        );
+        if (locked.length) {
+          const section = await tx.section.findFirst({
+            where: { id: candidate.id, campusId },
+            select: { id: true, capacity: true },
           });
+          if (section) {
+            const enrolled = await tx.enrollment.count({
+              where: { sectionId: section.id, status: 'ENROLLED' },
+            });
+            if (enrolled < section.capacity) {
+              await tx.enrollment.create({
+                data: {
+                  campusId,
+                  studentId: student.id,
+                  sectionId: section.id,
+                  academicYearId: window_.academicYearId,
+                },
+              });
+            }
+          }
         }
       }
     }
