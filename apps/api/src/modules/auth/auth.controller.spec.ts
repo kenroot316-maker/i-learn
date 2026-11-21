@@ -116,6 +116,7 @@ describe('AuthController self-service password change', () => {
         campusId: true,
         active: true,
         passwordHash: true,
+        sessionGeneration: true,
       },
     });
     const update = prisma.user.updateMany.mock.calls[0][0];
@@ -123,6 +124,7 @@ describe('AuthController self-service password change', () => {
       id: request.user.sub,
       active: true,
       passwordHash: user.passwordHash,
+      sessionGeneration: user.sessionGeneration,
     });
     expect(await bcrypt.compare(newPassword, update.data.passwordHash)).toBe(true);
     expect(update.data.passwordHash).not.toBe(newPassword);
@@ -148,7 +150,12 @@ describe('AuthController self-service password change', () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(prisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: user.id, active: true, passwordHash: user.passwordHash },
+      where: {
+        id: user.id,
+        active: true,
+        passwordHash: user.passwordHash,
+        sessionGeneration: user.sessionGeneration,
+      },
     }));
     expect(audit.write).not.toHaveBeenCalled();
   });
