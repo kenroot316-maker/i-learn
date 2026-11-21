@@ -1826,3 +1826,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The endpoint now reads `sessionGeneration` with the account and includes that exact generation in its compare-and-swap update predicate. Any intervening account transition that increments the generation causes the stale request to return Conflict rather than write. The controller regression assertions verify the generation is read and included in the update predicate.
 
 **Validation status:** Source and spec were committed and are being fetched back for verification. Local tests/builds have not been run; CI status will be checked at the latest branch head. No merge or production deployment was performed.
+
+
+### Task submission validates FILE_UPLOAD answer ownership (2026-11-21)
+
+**Finding:** Autosave validated every FILE_UPLOAD answer asset against the submitting learner, but final submit validated only submission-level attachmentIds. A client could therefore bypass the uploader-ownership check by placing another learner's TASK_SUBMISSION asset ID inside an answer's fileAssetIds. The submit path also called the shared validator without its required uploader identity.
+
+**Fix committed:** Final submission now reloads the persisted answers after applying any last-minute answer payload, combines all answer file IDs with submission-level attachment IDs, and validates every asset as a TASK_SUBMISSION upload owned by the authenticated learner before the submission can commit. The verifier now exercises both rejection of another learner's file in a FILE_UPLOAD answer and acceptance of the learner's own upload.
+
+**Validation status:** Source and integration verifier are being fetched back for verification. Local tests/builds have not been run; CI status will be checked at the latest branch head. No merge or production deployment was performed.
