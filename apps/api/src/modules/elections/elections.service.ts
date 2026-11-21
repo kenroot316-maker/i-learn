@@ -159,6 +159,26 @@ export class ElectionsService {
   }
 
   /**
+   * Image relations are not authorization. Validate the tenant and intended
+   * media kind before attaching an asset to an election record.
+   */
+  private async assertElectionImageAsset(
+    tx: Prisma.TransactionClient,
+    campusId: string,
+    assetId: string | null | undefined,
+    kind: 'ELECTION_BANNER' | 'CANDIDATE_PHOTO',
+  ): Promise<void> {
+    if (!assetId) return;
+    const asset = await tx.mediaAsset.findFirst({
+      where: { id: assetId, campusId, kind },
+      select: { id: true },
+    });
+    if (!asset) {
+      throw new NotFoundException('Image asset not found for this campus and media type');
+    }
+  }
+
+  /**
    * Row-level administration check.
    *
    * @Roles() is static metadata and cannot express "is an officer of THIS
@@ -417,6 +437,7 @@ export class ElectionsService {
     }
 
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.assertElectionImageAsset(tx, campusId, input.bannerAssetId, 'ELECTION_BANNER');
       const election = await tx.election.create({
         data: {
           campusId,
@@ -487,6 +508,9 @@ export class ElectionsService {
       }
 
       const data: Prisma.ElectionUpdateInput = {};
+      if (input.bannerAssetId !== undefined) {
+        await this.assertElectionImageAsset(tx, campusId, input.bannerAssetId, 'ELECTION_BANNER');
+      }
       if (input.title !== undefined) data.title = input.title.trim();
       if (input.description !== undefined) data.description = input.description?.trim() || null;
       if (input.kind !== undefined) data.kind = input.kind;
@@ -819,6 +843,7 @@ export class ElectionsService {
       if (!position) throw new NotFoundException('Position not found on this election');
 
       const identity = await this.resolveCandidateIdentity(tx, campusId, input);
+      await this.assertElectionImageAsset(tx, campusId, input.photoAssetId, 'CANDIDATE_PHOTO');
 
       try {
         const candidate = await tx.electionCandidate.create({
@@ -923,6 +948,7 @@ export class ElectionsService {
       if (input.bio !== undefined) data.bio = input.bio?.trim() || null;
       if (input.order !== undefined) data.order = input.order;
       if (input.photoAssetId !== undefined) {
+        await this.assertElectionImageAsset(tx, campusId, input.photoAssetId, 'CANDIDATE_PHOTO');
         data.photo = input.photoAssetId
           ? { connect: { id: input.photoAssetId } }
           : { disconnect: true };
