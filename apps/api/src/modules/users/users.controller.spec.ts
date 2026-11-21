@@ -243,4 +243,44 @@ describe('UsersController session generation', () => {
     expect(input.data.passwordHash).not.toBe('A-strong-new-password-42');
     expect(input.data.sessionGeneration).toEqual({ increment: 1 });
   });
+  it('blocks generic creation of student and parent accounts without verified record linking', async () => {
+    await expect(
+      controller.create(
+        {
+          email: 'new.parent@example.test',
+          name: 'New Parent',
+          role: Role.PARENT,
+          campusId: 'campus-main',
+          password: 'A-strong-new-password-42',
+        },
+        { user: admin } as never,
+      ),
+    ).rejects.toThrow('verified school-record linking workflow');
+
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('blocks changing an existing linked student account to a staff role', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce({
+      ...target,
+      role: Role.STUDENT,
+    });
+
+    await expect(
+      controller.update(target.id, { role: Role.FACULTY }, { user: admin } as never),
+    ).rejects.toThrow('verified school-record linking workflow');
+
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it('blocks assigning the student role through generic account management', async () => {
+    await expect(
+      controller.update(target.id, { role: Role.STUDENT }, { user: admin } as never),
+    ).rejects.toThrow('verified school-record linking workflow');
+
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
 });
