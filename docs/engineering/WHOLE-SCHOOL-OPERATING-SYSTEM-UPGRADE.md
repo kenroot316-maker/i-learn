@@ -1731,3 +1731,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The nested payment projection now requires the active campus and a campus-owned Student, selects payment.studentId, and filters the returned payment summaries against the parent assessment's studentId. This mirrors the receipt-to-allocation ownership checks in payment history.
 
 **Validation status:** Source was fetched back and verified. No local tests/builds have been run; CI job execution remains blocked before steps. No merge or production deployment was performed.
+
+
+### Finance receipt-to-assessment ownership in history views (2026-11-21)
+
+**Finding:** Payment list, paginated history, and CSV history followed the optional Payment.assessmentId relation without independently checking that the linked Assessment belonged to the same learner as the receipt. A malformed legacy link could expose another learner's assessment ID or fee-line summary alongside a receipt.
+
+**Fix committed:** These projections now fetch the assessment's campusId and studentId, constrain its fee-line query to campus-owned assessment relationships, and expose assessment details only when both campus and learner match the payment. The CSV emits no assessment ID for a mismatched relationship. Existing allocation ownership filtering remains in place.
+
+**Validation status:** Updated source was fetched back and inspected. Local tests/builds have not been run; CI job steps have not executed. No merge or production deployment was performed.
