@@ -1858,9 +1858,12 @@ export class FinanceController {
       scope.scope === 'SECTION'
         ? { campusId, academicYearId: scope.academicYearId, sectionId: scope.sectionId!, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId }, academicYear: { campusId } }
         : {
+            campusId,
             academicYearId: scope.academicYearId,
             status: EnrollmentStatus.ENROLLED,
+            student: { campusId },
             section: { campusId, gradeLevel: scope.gradeLevel! },
+            academicYear: { campusId },
           };
     const [enrollments, existing] = await Promise.all([
       tx.enrollment.findMany({ where: enrollmentWhere, select: { studentId: true } }),
