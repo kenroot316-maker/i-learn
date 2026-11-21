@@ -172,7 +172,7 @@ export class ElectionsService {
     // Deletion takes FOR UPDATE before checking references; this key-share
     // lock prevents a concurrent election update from attaching an asset
     // after the deletion check has already passed.
-    await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${assetId} FOR KEY SHARE`;
+    await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${assetId} AND "campusId" = ${campusId} FOR KEY SHARE`;
     const asset = await tx.mediaAsset.findFirst({
       where: { id: assetId, campusId, kind },
       select: { id: true },
