@@ -206,7 +206,7 @@ function buildPaymentHistoryWhere(
   campusId: string,
   query: Pick<PaymentHistoryQueryDto, 'from' | 'to' | 'method' | 'status' | 'search'>,
 ): Prisma.PaymentWhereInput {
-  const where: Prisma.PaymentWhereInput = { campusId };
+  const where: Prisma.PaymentWhereInput = { campusId, student: { campusId } };
   if (query.method) where.method = query.method;
   if (query.status) where.status = query.status;
   applyPaymentHistoryDateRange(where, query.from, query.to);
@@ -970,10 +970,12 @@ export class FinanceController {
           assessment: { select: { id: true } },
           receivedBy: { select: { name: true } },
           refunds: {
+            where: { campusId, student: { campusId } },
             orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
             select: { amount: true, refundedAt: true, actorName: true, reason: true },
           },
           allocations: {
+            where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             select: { amount: true, assessmentItem: { select: { name: true } } },
           },
@@ -1503,6 +1505,7 @@ export class FinanceController {
       const rows = await tx.payment.findMany({
         where: {
           campusId,
+          student: { campusId },
           status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] },
           paidAt: { gte: dayStart, lt: dayEnd },
           ...(orNumber ? { orNumber } : {}),
@@ -1518,8 +1521,9 @@ export class FinanceController {
       const refunds = await tx.paymentRefund.findMany({
         where: {
           campusId,
+          student: { campusId },
           refundedAt: { gte: dayStart, lt: dayEnd },
-          ...(orNumber ? { payment: { orNumber } } : {}),
+          payment: { campusId, student: { campusId }, ...(orNumber ? { orNumber } : {}) },
         },
         include: {
           payment: { select: { orNumber: true, method: true } },
@@ -1696,7 +1700,7 @@ export class FinanceController {
               student: { campusId },
               status: PaymentStatus.CONFIRMED,
               OR: [
-                { assessmentId: { in: assessments.map((assessment) => assessment.id) } },
+                { assessmentId: { in: assessments.map((assessment) => assessment.id) }, assessment: { campusId, student: { campusId } } },
                 { assessmentId: null },
               ],
             },
