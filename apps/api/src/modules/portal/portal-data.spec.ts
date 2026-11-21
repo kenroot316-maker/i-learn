@@ -1,4 +1,4 @@
-import { buildAttendancePayload, buildFaithPayload, buildFinancePayload, buildGradesPayload, currentEnrollment } from './portal-data';
+import { buildAttendancePayload, buildChildDetail, buildChildrenPayload, buildFaithPayload, buildFinancePayload, buildGradesPayload, currentEnrollment } from './portal-data';
 
 describe('buildGradesPayload MAPEH publication', () => {
   it('keeps parent and component grades private until every component load is reviewed', async () => {
@@ -549,6 +549,31 @@ describe('buildFaithPayload campus isolation', () => {
     }));
     expect(tx.retreatAttendance.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { studentId: 'student-1', campusId: 'campus-1', eventId: { in: [] } },
+    }));
+  });
+});
+
+
+describe('portal child tenant scoping', () => {
+  it('filters parent child links by guardian and student campus', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const tx = { guardianStudent: { findMany } } as any;
+
+    await expect(buildChildrenPayload(tx, 'guardian-1', 'campus-1')).resolves.toEqual({ children: [] });
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { guardianId: 'guardian-1', campusId: 'campus-1', student: { campusId: 'campus-1' } },
+    }));
+  });
+
+  it('scopes child detail identity lookup to the active campus', async () => {
+    const findFirst = jest.fn().mockResolvedValue(null);
+    const tx = { student: { findFirst } } as any;
+
+    await expect(buildChildDetail(tx, 'student-1', 'campus-1')).resolves.toBeNull();
+
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'student-1', campusId: 'campus-1' },
     }));
   });
 });
