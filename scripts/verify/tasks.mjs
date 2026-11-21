@@ -987,6 +987,13 @@ async function main() {
     `/admissions/public/documents/${first.body.id}?token=${encodeURIComponent(mediaToken ?? '')}`);
   checkEq('a coursework media token cannot be replayed on the admissions document route',
     crossDomainMediaToken.status, 404);
+
+  const servedWithSignedToken = await call(null, ownerMediaUrl.body.url);
+  checkEq('the signed media token serves only its intended asset', servedWithSignedToken.status, 200);
+  const tokenOnDifferentAsset = await call(null,
+    `/media/${again.body.id}?token=${encodeURIComponent(mediaToken ?? '')}`);
+  checkEq('a signed media token cannot be replayed against a different media id',
+    tokenOnDifferentAsset.status, 404);
   const assignedFacultyMediaUrl = await call(faculty.token, `/media/${first.body.id}/url`);
   checkEq('the faculty member assigned to the task can retrieve its coursework file', assignedFacultyMediaUrl.status, 200);
   const colleagueMediaUrl = await call(faculty2.token, `/media/${first.body.id}/url`);
