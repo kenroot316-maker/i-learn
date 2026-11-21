@@ -939,7 +939,7 @@ export class FinanceController {
             select: {
               assessmentItemId: true,
               amount: true,
-              assessmentItem: { select: { name: true } },
+              assessmentItem: { select: { name: true, assessment: { select: { studentId: true } } } },
             },
           },
         },
@@ -987,7 +987,10 @@ export class FinanceController {
           allocations: {
             where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-            select: { amount: true, assessmentItem: { select: { name: true } } },
+            select: {
+              amount: true,
+              assessmentItem: { select: { name: true, assessment: { select: { studentId: true } } } },
+            },
           },
         },
         orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
@@ -1000,6 +1003,7 @@ export class FinanceController {
       const lines = [header.map(escapeCsvCell).join(',')];
       for (const row of rows) {
         const allocations = row.allocations
+          .filter((allocation) => allocation.assessmentItem.assessment.studentId === row.studentId)
           .map((allocation) => `${allocation.assessmentItem.name}: ${Number(allocation.amount).toFixed(2)}`)
           .join('; ');
         lines.push([
@@ -1094,11 +1098,13 @@ export class FinanceController {
         items: page.map((row) => ({
           ...row,
           refunds: row.refunds.filter((refund) => refund.studentId === row.studentId),
-          allocations: row.allocations.map((allocation) => ({
-            assessmentItemId: allocation.assessmentItemId,
-            itemName: allocation.assessmentItem.name,
-            amount: allocation.amount,
-          })),
+          allocations: row.allocations
+            .filter((allocation) => allocation.assessmentItem.assessment.studentId === row.studentId)
+            .map((allocation) => ({
+              assessmentItemId: allocation.assessmentItemId,
+              itemName: allocation.assessmentItem.name,
+              amount: allocation.amount,
+            })),
         })),
         page: {
           limit,
