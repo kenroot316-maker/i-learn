@@ -10,6 +10,7 @@ import {
   CoverageRow,
   effectiveCoverageByItem,
   effectiveCoverageFromDb,
+  allocateConfirmedPayment,
   applyLegacyPaymentsToStatementItems,
   remainingPaymentCredit,
   outstandingByAssessment,
@@ -790,5 +791,36 @@ describe('assertStatementAccess — parent relationship isolation', () => {
       'campus-1',
       { sub: 'parent-user-1', role: Role.PARENT },
     )).rejects.toThrow('This student is not linked to your guardian account.');
+  });
+});
+
+
+describe('allocateConfirmedPayment tenant boundary', () => {
+  it('refuses to allocate a payment that is not owned by the supplied campus and student', async () => {
+    const paymentFindFirst = jest.fn().mockResolvedValue(null);
+    const assessmentFindMany = jest.fn();
+    const tx = {
+      payment: { findFirst: paymentFindFirst },
+      assessment: { findMany: assessmentFindMany },
+    } as unknown as import('@prisma/client').Prisma.TransactionClient;
+
+    await expect(allocateConfirmedPayment(tx, 'campus_a', {
+      id: 'payment_foreign',
+      studentId: 'student_a',
+      amount: 500,
+      assessmentId: null,
+    })).rejects.toThrow('Confirmed payment not found for this student and campus');
+
+    expect(paymentFindFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'payment_foreign',
+        campusId: 'campus_a',
+        studentId: 'student_a',
+        student: { campusId: 'campus_a' },
+        status: PaymentStatus.CONFIRMED,
+      },
+      select: { id: true },
+    });
+    expect(assessmentFindMany).not.toHaveBeenCalled();
   });
 });
