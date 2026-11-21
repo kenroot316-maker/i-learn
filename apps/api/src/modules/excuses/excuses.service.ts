@@ -376,11 +376,11 @@ export class ExcusesService {
     if (!guardian) {
       throw new ForbiddenException('No guardian record is linked to this account.');
     }
-    const link = await tx.guardianStudent.findFirst({
-      where: { guardianId: guardian.id, studentId },
-      select: { studentId: true },
-    });
-    if (!link) {
+    // Hold the relationship row until the excuse letter commits. This
+    // serializes submission against a concurrent guardian-child unlink:
+    // if unlink wins, no row is found; if this lock wins, unlink waits.
+    const links = await tx.$queryRaw<Array<{ studentId: string }>>`SELECT "studentId" FROM "GuardianStudent" WHERE "guardianId" = ${guardian.id} AND "studentId" = ${studentId} FOR KEY SHARE`;
+    if (!links.length) {
       throw new ForbiddenException('You can only submit excuse letters for your own child.');
     }
   }
