@@ -151,6 +151,16 @@ export class EnrollmentService {
     return withTenant(this.prisma, campusId, async (tx) => {
       const academicYearId = query.academicYearId ?? (await this.activeYearId(tx));
       if (!academicYearId) return { academicYearId: null, candidates: [] };
+
+      // A caller-supplied year must belong to this campus. Without this
+      // check, a foreign year ID makes every local learner appear unenrolled.
+      if (query.academicYearId) {
+        const year = await tx.academicYear.findFirst({
+          where: { id: academicYearId, campusId },
+          select: { id: true },
+        });
+        if (!year) throw new NotFoundException('Academic year not found');
+      }
       const where: Prisma.StudentWhereInput = {
         enrollments: { none: { academicYearId } },
       };
