@@ -232,7 +232,10 @@ describe('NotificationsService.announce — the campus broadcast', () => {
 
     expect(result).toEqual({ delivered: 3 });
     // Organization-level accounts (no campusId) can never match this query.
-    expect(findMany).toHaveBeenCalledWith({ where: { campusId: CAMPUS }, select: { id: true } });
+    expect(findMany).toHaveBeenCalledWith({
+      where: { campusId: CAMPUS, active: true },
+      select: { id: true },
+    });
     const { data } = createMany.mock.calls[0][0];
     expect(data).toHaveLength(3);
     for (const row of data) {
