@@ -414,7 +414,7 @@ describe('aggregateForEnrollment', () => {
     expect(result.excluded.map((entry) => entry.reason)).toEqual(['not-graded', 'not-graded']);
   });
 
-  it('uses the latest attempt for a task regardless of row order', () => {
+  it('uses the latest graded attempt regardless of row order', () => {
     const older = row('t1', 'e1', 45, { attempt: 1 });
     const latest = row('t1', 'e1', 12, { attempt: 2 });
     const firstOrder = aggregateForEnrollment(TASKS, [older, latest], 'e1');
@@ -423,6 +423,17 @@ describe('aggregateForEnrollment', () => {
     expect(reverseOrder.rawScore).toBe(12);
     expect(firstOrder.baseScore).toBe(50);
     expect(reverseOrder.baseScore).toBe(50);
+  });
+
+  it('does not let a newer ungraded resubmission erase the latest graded score', () => {
+    const graded = row('t1', 'e1', 45, { attempt: 1 });
+    const inProgress = row('t1', 'e1', null, {
+      attempt: 2,
+      status: SubmissionStatus.IN_PROGRESS,
+    });
+    const result = aggregateForEnrollment(TASKS, [inProgress, graded], 'e1');
+    expect(result.rawScore).toBe(45);
+    expect(result.baseScore).toBe(50);
   });
 
   it('counts a graded zero as a real zero', () => {
