@@ -918,7 +918,19 @@ export class FinanceController {
       });
       const enrolled = await tx.enrollment.groupBy({
         by: ['sectionId'],
-        where: { status: EnrollmentStatus.ENROLLED, campusId, student: { campusId }, section: { campusId }, academicYear: { campusId } }, 
+        where: {
+          status: EnrollmentStatus.ENROLLED,
+          campusId,
+          student: { campusId },
+          section: {
+            campusId,
+            ...(query.academicYearId ? { academicYearId: query.academicYearId } : {}),
+          },
+          academicYear: {
+            campusId,
+            ...(query.academicYearId ? { id: query.academicYearId } : {}),
+          },
+        },
         _count: { _all: true },
       });
       const countBySection = new Map(enrolled.map((row) => [row.sectionId, row._count._all]));
