@@ -144,6 +144,9 @@ jobs:
       - name: Prepare schema in disposable CI database
         run: npm run db:push --workspace apps/api
 
+      - name: Enforce media asset reference delete restrictions
+        run: psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261121-media-asset-delete-restrict.sql
+
       - name: Apply immutable refund ledger and full-refund database guards
         run: |
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120-payment-refund-ledger.sql
