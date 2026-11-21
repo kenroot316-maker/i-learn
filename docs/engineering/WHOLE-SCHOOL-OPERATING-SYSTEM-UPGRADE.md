@@ -1681,3 +1681,8 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 ### SF10 school-year attendance scope (2026-11-21)
 - Permanent-record attendance is now filtered by both the enrollment ID and that enrollment's academic-year start/end dates. This prevents malformed or out-of-year homeroom marks from being counted in the wrong SF10 school-year block.
 - Added a regression assertion for the exact academic-year date bounds. The change is committed on the feature branch; local tests/build have not been run, and the latest exact-head GitHub Actions run failed before exposing any job steps (runner/step metadata unavailable), with the seeded integration/browser job skipped. This is not a passing verification result.
+
+### Enrollment candidate academic-year ownership (2026-11-21)
+- The registrar's "learners without an enrollment" query now validates a supplied academic-year ID against the current campus before searching local students. A foreign or unknown year returns 404 instead of incorrectly presenting all local learners as candidates.
+- Added a regression test asserting the campus-scoped year lookup and that the student query is not executed for a foreign year.
+- Tests/builds remain unverified locally; GitHub Actions currently reports infrastructure-level failure before exposing job steps, and the seeded integration/browser job is skipped.
