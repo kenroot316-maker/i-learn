@@ -192,8 +192,10 @@ class PaymentHistoryQueryDto {
   cursorPaidAt?: string;
 
   @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\\S+$/, { message: 'cursorId must not contain whitespace.' })
   @MaxLength(128)
   cursorId?: string;
 }
