@@ -68,6 +68,7 @@ import {
   assertBulkScopeFields,
   assertReissueScope,
   assertVoidable,
+  filterOwnedRefunds,
   pickBulkTargets,
   round2,
   summarizeCollectionsCash,
@@ -578,14 +579,16 @@ export class FinanceController {
       );
       const sum = (rows: Array<{ amount: number }>) =>
         round2(rows.reduce((s, r) => s + r.amount, 0));
+      const ownedDayRefunds = filterOwnedRefunds(dayRefunds);
+      const ownedMonthRefunds = filterOwnedRefunds(monthRefunds);
       const methodTotals = summarizeCollectionsByMethod(
         monthRows,
-        monthRefunds.map((refund) => ({ amount: refund.amount, method: refund.payment.method })),
+        ownedMonthRefunds.map((refund) => ({ amount: refund.amount, method: refund.payment.method })),
       );
       const dayGross = sum(dayRows);
-      const dayRefunded = sum(dayRefunds);
+      const dayRefunded = sum(ownedDayRefunds);
       const monthGross = sum(monthRows);
-      const monthRefunded = sum(monthRefunds);
+      const monthRefunded = sum(ownedMonthRefunds);
       return {
         day: {
           date: isoDay(ref),
