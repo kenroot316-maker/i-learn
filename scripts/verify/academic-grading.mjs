@@ -77,14 +77,35 @@ function query(params) {
 async function main() {
   console.log('\nI-LEARN academic, enrollment and gradebook integration verification');
 
-  const [registrar, faculty, campusAdmin, maria] = await Promise.all([
+  const [registrar, faculty, campusAdmin, maria, northAdmin] = await Promise.all([
     login('registrar'),
     login('faculty'),
     login('campusadmin'),
     login('maria'),
+    login('northadmin'),
   ]);
 
   const campusId = faculty.user.campusId;
+
+  // A valid academic-year ID from another seeded tenant must not be accepted
+  // when the main-campus registrar creates a section.
+  const northYearsResponse = await call(northAdmin.token, '/academic/years');
+  const northYears = requireStatus('second campus academic years load for tenant-boundary verification',
+    northYearsResponse, [200]);
+  const foreignAcademicYearId = northYears.years?.[0]?.id;
+  if (!foreignAcademicYearId) throw new Error('Second-campus academic-year fixture is missing.');
+  const crossCampusSection = await call(registrar.token, '/academic/sections', {
+    method: 'POST',
+    body: {
+      name: 'CI-Cross-Campus-Year-Forbidden',
+      gradeLevel: 'G7',
+      levelType: 'JHS',
+      academicYearId: foreignAcademicYearId,
+    },
+  });
+  check('registrar cannot create a campus section linked to another campus academic year',
+    crossCampusSection.status === 404,
+    `expected 404 got ${crossCampusSection.status}: ${explain(crossCampusSection)}`);
 
   // Read model smoke: every major academic/registrar directory is served from
   // the same campus tenant and provides the current school-year context.
