@@ -1722,3 +1722,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The allocation include now constrains allocation campus and assessment/student campus; response mapping additionally keeps only allocations whose assessment studentId matches the payment studentId.
 
 **Validation status:** Source fetched back and inspected. No local tests/builds have been run; CI job execution remains blocked before steps. No merge or production deployment was performed.
+
+
+### Finance assessment receipt relationship ownership (2026-11-21)
+
+**Finding:** The assessment list included related Payment rows using the Prisma relation from Payment.assessmentId, but did not verify that each payment's own studentId matched the parent Assessment.studentId. A malformed legacy relationship could therefore display another learner's receipt summary inside an assessment row.
+
+**Fix committed:** The nested payment projection now requires the active campus and a campus-owned Student, selects payment.studentId, and filters the returned payment summaries against the parent assessment's studentId. This mirrors the receipt-to-allocation ownership checks in payment history.
+
+**Validation status:** Source was fetched back and verified. No local tests/builds have been run; CI job execution remains blocked before steps. No merge or production deployment was performed.
