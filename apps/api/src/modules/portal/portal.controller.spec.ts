@@ -35,12 +35,11 @@ describe('PortalController parent identity authorization', () => {
     });
   });
 
-  it('does not query guardian-child links for a student identity', async () => {
-    const queryRaw = jest.fn();
+  it('locks the campus-scoped student account identity before resolving portal details', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([{ id: 'student-1' }]);
     const student = { id: 'student-1', campusId: 'campus-1' };
     const resolveStudent = jest.fn().mockResolvedValue(student);
     const tx = {
-      guardian: { findFirst: jest.fn() },
       student: { findFirst: resolveStudent },
       $queryRaw: queryRaw,
     };
@@ -50,7 +49,13 @@ describe('PortalController parent identity authorization', () => {
       { sub: 'student-user-1', role: Role.STUDENT } as never,
       'campus-1',
     );
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(sql).toContain('FROM "Student" s');
+    expect(sql).toContain('s."userId"');
+    expect(sql).toContain('s."campusId"');
+    expect(sql).toContain('FOR KEY SHARE OF s');
+    expect(resolveStudent).toHaveBeenCalledWith(tx, 'student-user-1', 'campus-1');
     expect(identity).toEqual({ role: Role.STUDENT, studentId: 'student-1', childIds: ['student-1'] });
-    expect(queryRaw).not.toHaveBeenCalled();
   });
 });
