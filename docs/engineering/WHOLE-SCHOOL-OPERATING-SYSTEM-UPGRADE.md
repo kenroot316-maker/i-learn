@@ -1892,3 +1892,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** Aggregate rows now carry the attempt number, and the aggregation helper explicitly selects the newest scored attempt for each task/enrollment pair, independent of query order. A newer in-progress/ungraded resubmission does not erase the learner's last graded mark; if no attempt has been graded, the newest unscored attempt remains excluded as not graded. Unit regressions cover both row orders and the ungraded-resubmission case.
 
 **Validation status:** Source and regression spec are committed and require fetch-back review. Local typecheck/build/tests have not been run; exact-head CI and seeded PostgreSQL/browser verification remain release gates. No merge or production deployment was performed.
+
+
+### Confirmed payment allocation retry safety (2026-11-21)
+
+**Finding:** The FIFO allocator excluded the current payment's allocation rows from effective coverage, which is correct for the initial allocation pass but insufficient for a retry. The schema does not enforce uniqueness on `(paymentId, assessmentItemId)`, so a repeated call could write duplicate rows despite the helper's documented retry-safe contract.
+
+**Fix committed:** The allocator now loads existing rows for the receipt, restores only rows whose fee item belongs to the same campus/student into effective coverage, and subtracts all existing allocation amounts from the receipt's remaining allocatable credit. It returns prior owned allocations alongside any newly created rows. This keeps malformed foreign-item rows from affecting another student's coverage while still ensuring they cannot cause the same receipt to be allocated beyond its amount. Added pure regression coverage for partial, complete, and malformed-existing-allocation cases.
+
+**Validation status:** Source/spec/documentation are committed and require fetch-back review. Local typecheck/build/tests have not been run; exact-head CI and seeded PostgreSQL/browser verification remain release gates. No merge or production deployment was performed.
