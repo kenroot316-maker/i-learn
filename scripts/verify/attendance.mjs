@@ -253,6 +253,22 @@ async function main() {
   }
   ctx.sectionId = ctx.open.sectionId;
   ctx.loadId = ctx.open.loadId;
+
+  const northSessions = await call(north.token, '/attendance/sessions');
+  const foreignClass = (northSessions.body.sessions ?? []).find((row) => row.loadId && row.sectionId);
+  check('the second campus has a class fixture for tenant-boundary testing', Boolean(foreignClass));
+  if (foreignClass) {
+    const foreignLoadOpen = await call(faculty.token, '/attendance/sessions', {
+      method: 'POST',
+      body: { loadId: foreignClass.loadId, date: manilaDay(3), ...BELL },
+    });
+    checkEq('a faculty member cannot resolve a teaching load from another campus', foreignLoadOpen.status, 404);
+    const foreignSectionOpen = await call(faculty.token, '/attendance/sessions', {
+      method: 'POST',
+      body: { sectionId: foreignClass.sectionId, date: manilaDay(3), ...BELL },
+    });
+    checkEq('a faculty member cannot resolve a homeroom section from another campus', foreignSectionOpen.status, 404);
+  }
   const campusAdminManualMark = await call(campusAdmin.token, '/attendance/mark', {
     method: 'POST',
     body: { loadId: ctx.loadId, date: manilaDay(), records: [] },
