@@ -1104,16 +1104,6 @@ export class FinanceController {
       const student = await tx.student.findFirst({ where: { id: dto.studentId, campusId } });
       if (!student) throw new NotFoundException('Student not found');
 
-      // Serialise money movement per student BEFORE reading the balance: two
-      // concurrent payments must not both pass the outstanding check (both
-      // would read the same settled total before either commits).
-      await lockStudentLedger(tx, dto.studentId);
-
-      // Serialise OR minting per campus: nextOrNumber is a read-then-mint and
-      // Payment.orNumber is @unique — without the lock a concurrent payment
-      // mints the same number and the loser dies with a raw P2002 500.
-      await lockOrSeries(tx, campusId);
-
       if (dto.assessmentId) {
         const assessment = await tx.assessment.findFirst({
           where: { id: dto.assessmentId, studentId: dto.studentId, campusId, student: { campusId } },
@@ -1161,6 +1151,15 @@ export class FinanceController {
         }
         reissueOf = original;
       }
+
+      // Keep the lock order consistent with void/refund: for reissues, lock
+      // the original receipt first (above), then the student ledger. This
+      // avoids a receipt↔ledger deadlock with a concurrent void.
+      // Serialise money movement per student before reading the balance.
+      await lockStudentLedger(tx, dto.studentId);
+
+      // Serialise OR minting per campus before minting the replacement receipt.
+      await lockOrSeries(tx, campusId);
 
       // This records money as settled immediately, so the balance has to hold:
       // paying more than is owed drives it negative, which is nearly always a
