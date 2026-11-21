@@ -953,6 +953,49 @@ async function main() {
   checkEq('a learner cannot attach another learner\'s upload to their submission',
     foreignOwnerSubmission.status, 400);
 
+  // FILE_UPLOAD question answers use the same ownership boundary as the
+  // submission-level attachment list. A foreign learner's valid upload must
+  // be rejected even when supplied inside an answer rather than attachments.
+  const fileQuestionCreate = await call(faculty.token, '/tasks', {
+    method: 'POST',
+    body: taskBody({
+      loadId: ctx.loads['MAT-G7'],
+      kind: 'QUIZ',
+      title: `Verification file question ${Date.now()}`,
+      component: 'PT',
+      submissionMode: 'ONLINE',
+      availableFrom: ISO(-HOUR),
+      dueAt: ISO(DAY),
+      maxScore: 5,
+    }),
+  });
+  checkEq('a FILE_UPLOAD question quiz can be created', fileQuestionCreate.status, 201);
+  const fileQuestionTask = fileQuestionCreate.body;
+  const fileQuestion = await call(faculty.token, `/tasks/${fileQuestionTask.id}/questions`, {
+    method: 'POST',
+    body: { type: 'FILE_UPLOAD', prompt: 'Upload your work', points: 5 },
+  });
+  checkEq('the FILE_UPLOAD question can be added', fileQuestion.status, 201);
+  const fileQuestionDetail = await call(faculty.token, `/tasks/${fileQuestionTask.id}`);
+  const fileQuestionId = fileQuestionDetail.body.task.questions[0]?.id;
+  const fileQuestionPublish = await call(faculty.token, `/tasks/${fileQuestionTask.id}/publish`, {
+    method: 'POST',
+  });
+  checkEq('the file-question quiz can be published', fileQuestionPublish.status, 200);
+  await call(maria.token, `/student/tasks/${fileQuestionTask.id}/start`, { method: 'POST' });
+  const foreignAnswerFile = await call(maria.token, `/student/tasks/${fileQuestionTask.id}/submit`, {
+    method: 'POST',
+    body: { answers: [{ questionId: fileQuestionId, fileAssetIds: [juanUpload.body.id] }] },
+  });
+  checkEq('a FILE_UPLOAD answer cannot reference another learner\'s file', foreignAnswerFile.status, 400);
+  const ownAnswerFile = await call(maria.token, `/student/tasks/${fileQuestionTask.id}/submit`, {
+    method: 'POST',
+    body: { answers: [{ questionId: fileQuestionId, fileAssetIds: [first.body.id] }] },
+  });
+  check('a FILE_UPLOAD answer accepts its own learner\'s file', ownAnswerFile.status === 200 || ownAnswerFile.status === 201,
+    errText(ownAnswerFile));
+
+
   const fileSubmit = await call(maria.token, `/student/tasks/${fileTask.id}/submit`, {
     method: 'POST',
     body: { attachmentIds: [first.body.id, again.body.id] },
