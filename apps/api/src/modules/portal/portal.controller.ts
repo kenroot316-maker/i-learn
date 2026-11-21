@@ -340,11 +340,18 @@ export class PortalController {
       if (!guardian) {
         throw new NotFoundException('No guardian record is linked to this account');
       }
-      const links = await tx.guardianStudent.findMany({
-        where: { guardianId: guardian.id, student: { campusId } },
-        select: { studentId: true },
-      });
-      return { role: Role.PARENT, guardianId: guardian.id, childIds: links.map((l) => l.studentId) };
+      // GuardianStudent has no RLS policy. Resolve links with an explicit
+      // student-campus join and hold KEY SHARE locks for this transaction.
+      // This protects every parent portal operation (including payment create
+      // and confirmation) from a concurrent guardian-child unlink.
+      const links = await tx.$queryRaw<Array<{ studentId: string }>>`
+        SELECT gs."studentId"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."guardianId" = ${guardian.id}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs`;
+      return { role: Role.PARENT, guardianId: guardian.id, childIds: links.map((link) => link.studentId) };
     }
     throw new ForbiddenException('Portal access requires a student or parent account');
   }
