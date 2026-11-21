@@ -2053,7 +2053,7 @@ export class TasksService {
       });
 
       // Fold in any answers sent with the submit, then grade from stored state.
-      if (dto.answers?.length) await this.writeAnswers(tx, campusId, task, submission.id, caller.sub, dto.answers);
+      if (dto.answers?.length) await this.writeAnswers(tx, campusId, task, submission.id, dto.answers);
       const answers = await tx.taskAnswer.findMany({ where: { submissionId: submission.id } });
       await this.assertAssetsExist(
         tx,
