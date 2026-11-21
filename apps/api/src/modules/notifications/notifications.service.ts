@@ -147,7 +147,7 @@ export class NotificationsService {
         WHERE gs."studentId" = ${studentId}
           AND g."campusId" = ${campusId}
           AND s."campusId" = ${campusId}
-        FOR KEY SHARE OF gs`;
+        FOR KEY SHARE OF gs, g, s`;
       return [students[0]?.userId ?? null, ...links.map((link) => link.userId)].filter(
         (id): id is string => !!id,
       );
