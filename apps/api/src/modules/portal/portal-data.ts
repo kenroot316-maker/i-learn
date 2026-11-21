@@ -631,7 +631,7 @@ export async function buildFaithPayload(tx: Tx, studentId: string, campusId: str
 
 export async function buildChildrenPayload(tx: Tx, guardianId: string, campusId: string) {
   const links = await tx.guardianStudent.findMany({
-    where: { guardianId, student: { campusId } },
+    where: { guardianId, campusId, student: { campusId } },
     include: { student: { select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } } } },
   });
 
@@ -667,9 +667,9 @@ export async function buildChildrenPayload(tx: Tx, guardianId: string, campusId:
 }
 
 /** Child detail = profile + grades + attendance + finance (same shapes as /me). */
-export async function buildChildDetail(tx: Tx, studentId: string) {
-  const student = await tx.student.findUnique({
-    where: { id: studentId },
+export async function buildChildDetail(tx: Tx, studentId: string, campusId: string) {
+  const student = await tx.student.findFirst({
+    where: { id: studentId, campusId },
     select: { id: true, lrn: true, campusId: true, person: { select: { firstName: true, lastName: true } } },
   });
   if (!student) return null;
