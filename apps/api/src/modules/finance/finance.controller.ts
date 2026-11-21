@@ -1128,7 +1128,7 @@ export class FinanceController {
       let reissueOf: { id: string; orNumber: string } | null = null;
       if (dto.reissueOfId) {
         const original = await tx.payment.findFirst({
-          where: { id: dto.reissueOfId, campusId, status: PaymentStatus.VOIDED },
+          where: { id: dto.reissueOfId, campusId, status: PaymentStatus.VOIDED, student: { campusId } },
           select: { id: true, orNumber: true, studentId: true, assessmentId: true },
         });
         if (!original) {
@@ -1226,7 +1226,7 @@ export class FinanceController {
       if (!locked) throw new NotFoundException('Pending payment not found');
 
       const payment = await tx.payment.findFirst({
-        where: { id, campusId, status: PaymentStatus.PENDING },
+        where: { id, campusId, status: PaymentStatus.PENDING, student: { campusId } },
       });
       if (!payment) throw new NotFoundException('Pending payment not found');
 
@@ -1282,7 +1282,7 @@ export class FinanceController {
       if (!locked) throw new NotFoundException('Confirmed payment not found');
 
       const payment = await tx.payment.findFirst({
-        where: { id, campusId, status: PaymentStatus.CONFIRMED },
+        where: { id, campusId, status: PaymentStatus.CONFIRMED, student: { campusId } },
       });
       if (!payment) throw new NotFoundException('Confirmed payment not found');
       // A refund removes settled money from the student's ledger. Serialize it
@@ -1343,7 +1343,7 @@ export class FinanceController {
         SELECT "id" FROM "Payment" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
       if (!locked) throw new NotFoundException('Payment not found');
 
-      const payment = await tx.payment.findFirst({ where: { id, campusId } });
+      const payment = await tx.payment.findFirst({ where: { id, campusId, student: { campusId } } });
       if (!payment) throw new NotFoundException('Payment not found');
       assertVoidable(payment.status);
 
