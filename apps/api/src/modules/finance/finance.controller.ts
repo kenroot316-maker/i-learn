@@ -778,7 +778,7 @@ export class FinanceController {
       }
 
       const items = await tx.feeItem.findMany({
-        where: { id: { in: dto.feeItemIds }, campusId },
+        where: { id: { in: dto.feeItemIds }, campusId, active: true },
         orderBy: { name: 'asc' },
       });
       if (items.length !== dto.feeItemIds.length) {
@@ -840,7 +840,7 @@ export class FinanceController {
       let skipped = initiallySkipped;
       if (targets.length) {
         const items = await tx.feeItem.findMany({
-          where: { id: { in: dto.feeItemIds }, campusId },
+          where: { id: { in: dto.feeItemIds }, campusId, active: true },
           orderBy: { name: 'asc' },
         });
         if (items.length !== dto.feeItemIds.length) {
