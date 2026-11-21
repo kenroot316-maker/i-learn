@@ -13,6 +13,7 @@ import {
   allocateConfirmedPayment,
   applyLegacyPaymentsToStatementItems,
   remainingPaymentCredit,
+  statementUnallocatedCredit,
   outstandingByAssessment,
   assertStatementAccess,
 } from './finance.allocations';
@@ -25,6 +26,23 @@ import {
  * adapters over these two functions: what the specs prove is what production
  * runs (same discipline as finance.rules.spec.ts).
  */
+
+describe('statementUnallocatedCredit — reversed receipts are not available credit', () => {
+  it('shows only the confirmed receipt remainder as credit', () => {
+    expect(statementUnallocatedCredit(PaymentStatus.CONFIRMED, 1000, [600])).toBe(400);
+  });
+
+  it.each([PaymentStatus.PENDING, PaymentStatus.REFUNDED, PaymentStatus.VOIDED])(
+    'does not expose %s receipt remainder as credit',
+    (status) => {
+      expect(statementUnallocatedCredit(status, 1000, [600])).toBe(0);
+    },
+  );
+
+  it('does not create a negative credit when legacy allocations exceed the receipt', () => {
+    expect(statementUnallocatedCredit(PaymentStatus.CONFIRMED, 500, [300, 250])).toBe(0);
+  });
+});
 
 /** Fixture: three fee lines in allocation (creation) order. */
 const ITEMS = [
