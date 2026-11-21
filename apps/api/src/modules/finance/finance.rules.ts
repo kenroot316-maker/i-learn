@@ -192,7 +192,7 @@ export function paymentHistoryCursorFilter(cursorPaidAt: Date, cursorId: string)
 
 /** Reject impossible calendar dates instead of allowing JavaScript date rollover. */
 export function assertFinanceCalendarDay(value: string): void {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new BadRequestException('Date must be a valid calendar day in YYYY-MM-DD format.');
   }
   const parsed = new Date(`${value}T00:00:00.000Z`);
