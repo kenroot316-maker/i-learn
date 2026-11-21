@@ -1883,3 +1883,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Regression coverage:** The seeded task integration matrix now issues two concurrent aggregate pushes and checks both succeed, the existing Grade row remains singular, and the persisted component total remains correct.
 
 **Validation status:** Changes and verifier are committed and must be fetched back for review. Local typecheck/build/tests have not been run. Exact-head CI and seeded PostgreSQL/browser integration remain release gates; no merge or production deployment was performed.
+
+
+### Task component aggregate uses the learner's latest attempt (2026-11-21)
+
+**Finding:** The learner board and attempt-history endpoint select the newest attempt, but component aggregation received every attempt and built a task-keyed map without an ordering rule. When a learner had multiple attempts, the score reaching the gradebook could therefore depend on database row order and disagree with the board.
+
+**Fix committed:** Aggregate rows now carry the attempt number, and the aggregation helper explicitly selects the highest attempt number for each task/enrollment pair. The decision is independent of query order and matches the board's latest-attempt rule. A unit regression supplies the same two attempts in both row orders and asserts the newer score is always selected.
+
+**Validation status:** Source and regression spec are committed and require fetch-back review. Local typecheck/build/tests have not been run; exact-head CI and seeded PostgreSQL/browser verification remain release gates. No merge or production deployment was performed.
