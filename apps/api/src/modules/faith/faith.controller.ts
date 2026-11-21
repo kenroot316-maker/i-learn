@@ -339,7 +339,7 @@ export class FaithController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const existing = await tx.sacramentRecord.findFirst({ where: { id } });
+      const existing = await tx.sacramentRecord.findFirst({ where: { id, campusId, student: { campusId } } });
       if (!existing) throw new NotFoundException('Sacrament record not found');
       await tx.sacramentRecord.delete({ where: { id } });
       await audit(tx, campusId, req.user, 'sacrament.deleted', 'SacramentRecord', id, {});
@@ -406,7 +406,7 @@ export class FaithController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const existing = await tx.formationEvent.findFirst({ where: { id } });
+      const existing = await tx.formationEvent.findFirst({ where: { id, campusId } });
       if (!existing) throw new NotFoundException('Event not found');
       const event = await tx.formationEvent.update({
         where: { id },
