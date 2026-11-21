@@ -1749,3 +1749,5 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The shared bulk-scope resolver now verifies the academic year with an explicit id-and-campus lookup before querying enrollments or existing assessments. Both preview and creation use this resolver, so a foreign or unknown year returns 404 and no bulk assessment writes begin.
 
 **Validation status:** Controller source and documentation are being fetched back for verification. Local tests/builds have not been run; exact-head CI remains unverified. No merge or production deployment was performed.
+
+**Regression coverage added:** The disposable finance integration verifier now asserts that both bulk preview and bulk creation reject an unknown academic-year ID with 404 before the existing valid-year concurrency/retry checks. This assertion is added to CI but has not yet executed.
