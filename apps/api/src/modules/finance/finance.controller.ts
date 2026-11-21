@@ -972,7 +972,7 @@ export class FinanceController {
           refunds: {
             where: { campusId, student: { campusId } },
             orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
-            select: { amount: true, refundedAt: true, actorName: true, reason: true },
+            select: { amount: true, refundedAt: true, actorName: true, reason: true, studentId: true },
           },
           allocations: {
             where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
@@ -1005,10 +1005,10 @@ export class FinanceController {
           allocations,
           row.receivedBy?.name,
           row.note,
-          row.refunds.reduce((total, refund) => total + Number(refund.amount), 0).toFixed(2),
-          row.refunds.map((refund) => refund.refundedAt.toISOString()).join('; '),
-          row.refunds.map((refund) => refund.reason).join('; '),
-          row.refunds.map((refund) => refund.actorName).join('; '),
+          row.refunds.filter((refund) => refund.studentId === row.studentId).reduce((total, refund) => total + Number(refund.amount), 0).toFixed(2),
+          row.refunds.filter((refund) => refund.studentId === row.studentId).map((refund) => refund.refundedAt.toISOString()).join('; '),
+          row.refunds.filter((refund) => refund.studentId === row.studentId).map((refund) => refund.reason).join('; '),
+          row.refunds.filter((refund) => refund.studentId === row.studentId).map((refund) => refund.actorName).join('; '),
         ].map(escapeCsvCell).join(','));
       }
       res.set({
@@ -1526,12 +1526,15 @@ export class FinanceController {
           payment: { campusId, student: { campusId }, ...(orNumber ? { orNumber } : {}) },
         },
         include: {
-          payment: { select: { orNumber: true, method: true } },
+          payment: { select: { orNumber: true, method: true, studentId: true } },
           student: { select: { person: { select: { firstName: true, lastName: true } } } },
         },
         orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
       });
-      const cash = summarizeCollectionsCash(rows, refunds);
+      // A refund event is only attributable to the learner on its receipt.
+      // Ignore malformed legacy rows that cross student ownership boundaries.
+      const ownedRefunds = refunds.filter((refund) => refund.studentId === refund.payment.studentId);
+      const cash = summarizeCollectionsCash(rows, ownedRefunds);
       return {
         date: isoDay(ref),
         rows: rows.map((r) => ({
@@ -1546,7 +1549,7 @@ export class FinanceController {
           receivedByName: r.receivedBy?.name ?? null,
           note: r.note,
         })),
-        refundRows: refunds.map((refund) => ({
+        refundRows: ownedRefunds.map((refund) => ({
           id: refund.id,
           paymentId: refund.paymentId,
           orNumber: refund.payment.orNumber,
