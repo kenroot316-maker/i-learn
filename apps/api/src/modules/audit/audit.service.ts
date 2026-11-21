@@ -30,6 +30,12 @@ const MAX_LIMIT = 500;
 /** Ceiling on a single CSV export — a spreadsheet, not a data-warehouse dump. */
 export const EXPORT_LIMIT = 5000;
 
+/** Stable newest-first ordering, including rows with identical timestamps. */
+export function compareAuditRows<T extends { createdAt: Date; id: string }>(a: T, b: T): number {
+  const byTime = b.createdAt.getTime() - a.createdAt.getTime();
+  return byTime || b.id.localeCompare(a.id);
+}
+
 /**
  * Governance audit trail (docs/04 M-governance). Writes are RLS-aware:
  * network rows (campusId null) are written outside tenant scope, campus rows
@@ -109,7 +115,7 @@ export class AuditService {
         { entity: { contains: filters.q, mode: 'insensitive' } },
       ];
     }
-    const orderBy = [{ createdAt: 'desc' as const }];
+    const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
 
     if (caller.role === 'CAMPUS_ADMIN' || caller.role === 'PRINCIPAL') {
       const own = tenantStorage.getStore()?.campusId ?? caller.campusId ?? null;
@@ -163,7 +169,7 @@ export class AuditService {
       take,
     });
     return [...network, ...perCampus.flat()]
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .sort(compareAuditRows)
       .slice(0, take);
   }
 }
