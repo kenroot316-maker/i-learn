@@ -57,7 +57,7 @@ export class AttendanceSessionsService {
     const date = dto.date ? dayOf(dto.date) : today();
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.attendance.resolveScope(tx, caller, dto);
+      const scope = await this.attendance.resolveScope(tx, campusId, caller, dto);
 
       // A hand-set window wins; otherwise derive it from the timetable rows
       // that actually meet this weekday. A homeroom has no timetable, so it
