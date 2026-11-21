@@ -1,5 +1,6 @@
 import { AttendanceStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { manilaDayOf, manilaMonthWindow } from '../academic/academic.util';
+import { applyLegacyPaymentsToStatementItems, ownedAllocationAmounts, remainingPaymentCredit } from '../finance/finance.allocations';
 
 type Tx = Prisma.TransactionClient;
 
@@ -503,7 +504,16 @@ export async function buildFinancePayload(tx: Tx, studentId: string, campusId: s
       include: {
         allocations: {
           where: { campusId, assessmentItem: { assessment: { campusId, studentId } } },
-          select: { amount: true, assessmentItem: { select: { assessmentId: true } } },
+          select: {
+            amount: true,
+            assessmentItemId: true,
+            assessmentItem: {
+              select: {
+                assessmentId: true,
+                assessment: { select: { studentId: true } },
+              },
+            },
+          },
         },
       },
       orderBy: { paidAt: 'desc' },
@@ -522,25 +532,55 @@ export async function buildFinancePayload(tx: Tx, studentId: string, campusId: s
       : [],
   );
 
-  // PaymentAllocation is the ledger source of truth. Unlinked payments can
-  // be FIFO-applied across several academic years, so payment.assessmentId
-  // alone cannot determine which assessment has actually been paid.
+  // Match the canonical finance statement: reserve persisted allocation
+  // coverage first, then reconstruct legacy confirmed receipt credit that has
+  // no allocation rows. Otherwise the family portal can show a larger balance
+  // than the finance desk for the exact same student ledger.
+  const statementItems = assessments.flatMap((assessment) =>
+    assessment.items.map((item) => ({
+      id: item.id,
+      assessmentId: assessment.id,
+      name: item.name,
+      amount: item.amount,
+    })),
+  );
   const studentAssessmentIds = new Set(assessments.map((assessment) => assessment.id));
-  const paidByAssessment = new Map<string, number>();
+  const confirmedCoverage = new Map<string, number>();
   for (const payment of payments) {
     if (payment.status !== 'CONFIRMED') continue;
     for (const allocation of payment.allocations) {
       const assessmentId = allocation.assessmentItem.assessmentId;
-      // Defensive ownership check: an allocation row must never let one
-      // student's payment reduce another assessment, even if legacy data was
-      // incorrectly linked within the same campus.
       if (!studentAssessmentIds.has(assessmentId)) continue;
-      paidByAssessment.set(
-        assessmentId,
-        (paidByAssessment.get(assessmentId) ?? 0) + allocation.amount,
+      confirmedCoverage.set(
+        allocation.assessmentItemId,
+        Math.round(((confirmedCoverage.get(allocation.assessmentItemId) ?? 0) + allocation.amount) * 100) / 100,
       );
     }
   }
+  const legacyAttribution = applyLegacyPaymentsToStatementItems(
+    statementItems,
+    confirmedCoverage,
+    payments
+      .filter((payment) => payment.status === 'CONFIRMED')
+      .map((payment) => ({
+        id: payment.id,
+        assessmentId: payment.assessmentId,
+        amount: remainingPaymentCredit(
+          payment.amount,
+          ownedAllocationAmounts(payment.allocations, studentId),
+        ),
+        paidAt: payment.paidAt,
+      }))
+      .filter((payment) => payment.amount > 0.000001),
+  );
+  const paidByAssessment = new Map<string, number>();
+  for (const item of statementItems) {
+    paidByAssessment.set(
+      item.assessmentId,
+      Math.round(((paidByAssessment.get(item.assessmentId) ?? 0) + (legacyAttribution.coverage.get(item.id) ?? 0)) * 100) / 100,
+    );
+  }
+
   const confirmedTotal = payments
     .filter((p) => p.status === 'CONFIRMED')
     .reduce((sum, p) => sum + p.amount, 0);
