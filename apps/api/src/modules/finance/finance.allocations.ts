@@ -807,10 +807,13 @@ export async function assertStatementAccess(
   caller: { sub: string; role: string },
 ): Promise<void> {
   if (caller.role === Role.STUDENT) {
-    const own = await tx.student.findFirst({
-      where: { id: studentId, userId: caller.sub, campusId },
-      select: { id: true },
-    });
+    const [own] = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT s."id"
+      FROM "Student" s
+      WHERE s."id" = ${studentId}
+        AND s."userId" = ${caller.sub}
+        AND s."campusId" = ${campusId}
+      FOR KEY SHARE OF s`;
     if (!own) throw new ForbiddenException('You can only view your own statement.');
     return;
   }
