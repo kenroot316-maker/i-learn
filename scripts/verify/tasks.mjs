@@ -598,6 +598,30 @@ async function main() {
   checkEq('the teacher can record a mark', graded.status, 201);
   checkEq('the mark is stored', graded.body?.score, 17);
 
+  // Excusing a learner after grading must not overwrite the completed attempt.
+  const excuseAfterGrade = await call(
+    faculty.token,
+    `/tasks/${flow.id}/students/${ctx.students.Maria.id}/override`,
+    { method: 'POST', body: { excused: true, note: 'Post-grading preservation regression.' } },
+  );
+  check('a graded learner can receive an excuse override',
+    excuseAfterGrade.status === 200 || excuseAfterGrade.status === 201, errText(excuseAfterGrade));
+  const excusedGradedBoard = await call(faculty.token, `/tasks/${flow.id}/board`);
+  const excusedGradedRow = excusedGradedBoard.body.rows.find((row) => row.studentId === ctx.students.Maria.id);
+  checkEq('the board marks the learner excused', excusedGradedRow?.status, 'EXCUSED');
+  checkEq('the original score remains visible while excused', excusedGradedRow?.score, 17);
+
+  const unexcusedAfterGrade = await call(
+    faculty.token,
+    `/tasks/${flow.id}/students/${ctx.students.Maria.id}/override`,
+    { method: 'DELETE' },
+  );
+  checkEq('the post-grading excuse can be removed', unexcusedAfterGrade.status, 200);
+  const restoredGradedBoard = await call(faculty.token, `/tasks/${flow.id}/board`);
+  const restoredGradedRow = restoredGradedBoard.body.rows.find((row) => row.studentId === ctx.students.Maria.id);
+  checkEq('removing the excuse restores the original graded status', restoredGradedRow?.status, 'GRADED');
+  checkEq('removing the excuse preserves the original score', restoredGradedRow?.score, 17);
+
   const queueAfter = await call(faculty.token, `/tasks/${flow.id}/grading`);
   checkEq('and the submission leaves the queue', queueAfter.body.queued, 0);
 
