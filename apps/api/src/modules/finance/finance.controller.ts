@@ -1047,7 +1047,9 @@ export class FinanceController {
           row.method,
           Number(row.amount).toFixed(2),
           row.reference,
-          row.assessment?.id,
+          row.assessment?.campusId === campusId && row.assessment.studentId === row.studentId
+            ? row.assessment.id
+            : null,
           allocations,
           row.receivedBy?.name,
           row.note,
