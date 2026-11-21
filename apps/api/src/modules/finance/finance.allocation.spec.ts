@@ -459,16 +459,20 @@ describe('effectiveCoverageFromDb — payment ownership filter', () => {
       paymentAllocation: { findMany },
     } as unknown as import('@prisma/client').Prisma.TransactionClient;
 
-    const covered = await effectiveCoverageFromDb(tx, ['own_item', 'foreign_item'], 'student_a', 'payment_current');
+    const covered = await effectiveCoverageFromDb(tx, ['own_item', 'foreign_item'], 'campus_a', 'student_a', 'payment_current');
 
     expect(findMany).toHaveBeenCalledWith({
       where: {
+        campusId: 'campus_a',
         assessmentItemId: { in: ['own_item', 'foreign_item'] },
         payment: {
+          campusId: 'campus_a',
           studentId: 'student_a',
+          student: { campusId: 'campus_a' },
           status: PaymentStatus.CONFIRMED,
           id: { not: 'payment_current' },
         },
+        assessmentItem: { assessment: { campusId: 'campus_a', studentId: 'student_a', student: { campusId: 'campus_a' } } },
       },
       select: {
         assessmentItemId: true,
@@ -482,7 +486,7 @@ describe('effectiveCoverageFromDb — payment ownership filter', () => {
   it('does not query when there are no assessment items', async () => {
     const findMany = jest.fn();
     const tx = { paymentAllocation: { findMany } } as unknown as import('@prisma/client').Prisma.TransactionClient;
-    await expect(effectiveCoverageFromDb(tx, [], 'student_a')).resolves.toEqual(new Map());
+    await expect(effectiveCoverageFromDb(tx, [], 'campus_a', 'student_a')).resolves.toEqual(new Map());
     expect(findMany).not.toHaveBeenCalled();
   });
 });
