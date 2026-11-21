@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { EnrollmentStatus } from '@prisma/client';
 import { EnrollmentService } from './enrollment.service';
 
@@ -76,5 +76,37 @@ describe('EnrollmentService capacity enforcement', () => {
     });
     expect(enrollmentUpdate).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('EnrollmentService candidate year ownership', () => {
+  it('rejects a candidate search for an academic year outside the campus', async () => {
+    const studentFindMany = jest.fn();
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      academicYear: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      student: {
+        findMany: studentFindMany,
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) =>
+        callback(tx),
+      ),
+    };
+    const service = new EnrollmentService(prisma as never, {} as never);
+
+    await expect(
+      service.candidates('campus-local', { academicYearId: 'year-from-another-campus' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(tx.academicYear.findFirst).toHaveBeenCalledWith({
+      where: { id: 'year-from-another-campus', campusId: 'campus-local' },
+      select: { id: true },
+    });
+    expect(studentFindMany).not.toHaveBeenCalled();
   });
 });
