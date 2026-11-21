@@ -136,6 +136,7 @@ export class AuthController {
         campusId: true,
         active: true,
         passwordHash: true,
+        sessionGeneration: true,
       },
     });
     if (!user || !user.active) {
@@ -153,7 +154,12 @@ export class AuthController {
     // overlapping password changes, an administrator reset, or deactivation
     // from being silently overwritten by a request that started earlier.
     const changed = await this.prisma.user.updateMany({
-      where: { id: user.id, active: true, passwordHash: user.passwordHash },
+      where: {
+        id: user.id,
+        active: true,
+        passwordHash: user.passwordHash,
+        sessionGeneration: user.sessionGeneration,
+      },
       data: {
         passwordHash,
         sessionGeneration: { increment: 1 },
