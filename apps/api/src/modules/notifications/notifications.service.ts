@@ -79,11 +79,21 @@ export class NotificationsService {
     const recipients = [...new Set(userIds.filter((id) => !!id && id.trim() !== ''))];
     if (recipients.length === 0) return 0;
 
-    return withTenant(this.prisma, campusId, (tx) =>
-      tx.notification
-        .createMany({ data: recipients.map((userId) => this.row(campusId, userId, payload)) })
-        .then((result) => result.count),
-    );
+    return withTenant(this.prisma, campusId, async (tx) => {
+      // Defense in depth for every internal emitter: never create an inbox row
+      // for an inactive account or an account outside this campus, even if a
+      // caller accidentally supplies a stale or malformed recipient id.
+      const activeUsers = await tx.user.findMany({
+        where: { id: { in: recipients }, campusId, active: true },
+        select: { id: true },
+      });
+      if (activeUsers.length === 0) return 0;
+      const validRecipients = activeUsers.map((user) => user.id);
+      const result = await tx.notification.createMany({
+        data: validRecipients.map((userId) => this.row(campusId, userId, payload)),
+      });
+      return result.count;
+    });
   }
 
   /* -------------------------------- inbox ---------------------------------- */
