@@ -1441,7 +1441,7 @@ export class FinanceController {
         select: { id: true },
       });
       if (!exists) throw new NotFoundException('Student not found');
-      await assertStatementAccess(tx, studentId, req.user);
+      await assertStatementAccess(tx, studentId, campusId, req.user);
       return buildStudentStatement(tx, studentId);
     });
   }
