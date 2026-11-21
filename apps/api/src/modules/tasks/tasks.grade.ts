@@ -472,6 +472,14 @@ export function aggregateAll(
   );
 }
 
+/**
+ * Stable composite key for a learner accommodation. Excuses are task-specific:
+ * the same learner may be excused from one task but still owe other tasks.
+ */
+export function taskStudentOverrideKey(taskId: string, studentId: string): string {
+  return `${taskId}:${studentId}`;
+}
+
 /* ------------------------------- board counts ------------------------------ */
 
 export interface BoardCounts {
