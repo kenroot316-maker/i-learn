@@ -226,6 +226,17 @@ async function main() {
     noActiveCandidateOpen.status === 400,
     `got ${noActiveCandidateOpen.status}: ${errText(noActiveCandidateOpen)}`);
 
+  const invalidBanner = await call(admin.token, '/elections', {
+    method: 'POST',
+    body: electionBody({
+      title: 'Verification election — invalid banner asset',
+      bannerAssetId: '00000000-0000-4000-8000-000000000001',
+    }),
+  });
+  check('an election cannot attach a nonexistent or wrong-kind banner asset',
+    invalidBanner.status === 404,
+    `got ${invalidBanner.status}: ${errText(invalidBanner)}`);
+
   const wrongRoleElection = await createElection(
     admin,
     { title: 'Verification election — faculty candidate role guard' },
@@ -251,6 +262,23 @@ async function main() {
   check('an administrator account cannot be registered as a faculty candidate',
     nonFacultyCandidate.status === 404,
     `got ${nonFacultyCandidate.status}: ${errText(nonFacultyCandidate)}`);
+
+  const invalidCandidatePhoto = await call(
+    admin.token,
+    `/elections/${wrongRoleElection.id}/candidates`,
+    {
+      method: 'POST',
+      body: {
+        positionId,
+        personId: personIds[0],
+        displayName: 'Candidate with invalid photo asset',
+        photoAssetId: '00000000-0000-4000-8000-000000000002',
+      },
+    },
+  );
+  check('a candidate cannot attach a nonexistent or wrong-kind photo asset',
+    invalidCandidatePhoto.status === 404,
+    `got ${invalidCandidatePhoto.status}: ${errText(invalidCandidatePhoto)}`);
 
   /* ------------------------- 1. cross-tenant -------------------------- */
 
