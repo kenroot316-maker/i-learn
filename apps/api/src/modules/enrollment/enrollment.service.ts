@@ -409,7 +409,7 @@ export class EnrollmentService {
           orderBy: { academicYear: { startsAt: 'desc' } },
         }),
         tx.guardianStudent.findMany({
-          where: { studentId },
+          where: { studentId, guardian: { campusId } },
           include: { guardian: { include: { person: true } } },
         }),
         buildAttendancePayload(tx, studentId),
@@ -510,12 +510,12 @@ export class EnrollmentService {
       `;
 
       const enrollments = await tx.enrollment.findMany({
-        where: { sectionId, status: EnrollmentStatus.ENROLLED },
+        where: { sectionId, campusId, status: EnrollmentStatus.ENROLLED },
         include: {
           student: {
             include: {
               person: true,
-              guardians: { include: { guardian: { include: { person: true } } } },
+              guardians: { where: { guardian: { campusId } }, include: { guardian: { include: { person: true } } } },
             },
           },
         },
