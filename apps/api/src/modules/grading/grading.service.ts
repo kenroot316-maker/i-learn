@@ -275,9 +275,11 @@ export class GradingService {
 
       // The approval state (C3) rides along with the sheet so the gradebook
       // can badge DRAFT/FINALIZED/REVIEWED/LOCKED from one read.
-      const review = await tx.classRecordReview.findUnique({
+      const review = await tx.classRecordReview.findFirst({
         where: {
-          sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          campusId: scope.campusId,
+          sectionSubjectId: scope.loadId,
+          termId: scope.termId,
         },
       });
       const isLocked = lockStamps.length > 0;
@@ -576,7 +578,7 @@ export class GradingService {
       });
 
       // C3 audit context — what the record looked like before the transmute.
-      const reviewBefore = await tx.classRecordReview.findUnique({
+      const reviewBefore = await tx.classRecordReview.findFirst({
         where: {
           sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
         },
@@ -711,6 +713,7 @@ export class GradingService {
         const componentIds = family.components.map((component) => component.subjectId);
         const componentFinals = await tx.grade.findMany({
           where: {
+            campusId: scope.campusId,
             subjectId: { in: componentIds },
             termId: scope.termId,
             enrollmentId: { in: ids },
@@ -877,7 +880,7 @@ export class GradingService {
       await this.assertMapehFamilyReviewed(tx, scope);
       // C3: the freeze is authorized by a REVIEWED record — finalize alone only
       // submits the record for the principal/registrar review.
-      const review = await tx.classRecordReview.findUnique({
+      const review = await tx.classRecordReview.findFirst({
         where: {
           sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
         },
@@ -977,7 +980,7 @@ export class GradingService {
       if (dto.termId !== scope.termId) {
         throw new BadRequestException('That teaching load does not belong to this term.');
       }
-      const existing = await tx.classRecordReview.findUnique({
+      const existing = await tx.classRecordReview.findFirst({
         where: {
           sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
         },
@@ -1109,6 +1112,7 @@ export class GradingService {
       }
       const duplicate = await tx.gradeUnlockRequest.findFirst({
         where: {
+          campusId: scope.campusId,
           sectionSubjectId: scope.loadId,
           termId: scope.termId,
           status: GradeUnlockStatus.PENDING,
@@ -1705,7 +1709,7 @@ export class GradingService {
       throw new ConflictException('The MAPEH record cannot be locked until every component has a teaching load.');
     }
     const reviews = await tx.classRecordReview.findMany({
-      where: { sectionSubjectId: { in: requiredLoadIds as string[] }, termId: scope.termId },
+      where: { campusId: scope.campusId, sectionSubjectId: { in: requiredLoadIds as string[] }, termId: scope.termId },
       select: { sectionSubjectId: true, status: true },
     });
     const reviewedIds = new Set(
