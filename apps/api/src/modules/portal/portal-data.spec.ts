@@ -480,7 +480,7 @@ describe('buildFinancePayload allocation ledger', () => {
       },
     } as any;
 
-    const payload = await buildFinancePayload(tx, 'student-1');
+    const payload = await buildFinancePayload(tx, 'student-1', 'campus-1');
 
     expect(payload.assessmentTotal).toBe(200);
     expect(payload.paid).toBe(150);
@@ -490,8 +490,10 @@ describe('buildFinancePayload allocation ledger', () => {
       { id: 'assessment-ay2', paid: 30, balance: 70 },
     ]);
     expect(tx.payment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { studentId: 'student-1', campusId: 'campus-1', student: { campusId: 'campus-1' } },
       include: {
         allocations: {
+          where: { campusId: 'campus-1', assessmentItem: { assessment: { campusId: 'campus-1', studentId: 'student-1' } } },
           select: { amount: true, assessmentItem: { select: { assessmentId: true } } },
         },
       },
