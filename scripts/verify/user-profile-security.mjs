@@ -392,6 +392,12 @@ async function main() {
     acceptedOwnAvatar.photoAssetId === mariaAvatar.id &&
     typeof acceptedOwnAvatar.photoUrl === 'string');
 
+  const deleteAssignedAvatar = await call(maria.token, `/media/${mariaAvatar.id}`, {
+    method: 'DELETE',
+  });
+  check('an avatar currently referenced by a person profile cannot be deleted',
+    deleteAssignedAvatar.status === 409);
+
   const forgedTenantSelfEdit = expectStatus('self profile edit stays bound to the account campus despite a foreign tenant header',
     await call(maria.token, '/profiles/me', {
       method: 'PATCH',
