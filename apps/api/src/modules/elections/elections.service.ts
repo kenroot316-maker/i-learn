@@ -1759,6 +1759,15 @@ export class ElectionsService {
     return withTenant(this.prisma, campusId, async (tx) => {
       const election = await this.requireElection(tx, electionId);
       const manager = await this.canManage(tx, electionId, caller);
+      const entry = await tx.electionVoter.findFirst({
+        where: { electionId, voterUserId: caller.sub },
+        select: { id: true },
+      });
+      if (!manager && !entry && election.status !== ElectionStatus.PUBLISHED) {
+        // Keep live turnout visibility aligned with the election page: an
+        // unpublished election is visible only to its sealed roll and managers.
+        throw new NotFoundException('Election not found');
+      }
 
       const [eligible, voted, byRole, byLevel, recent, reactions] = await Promise.all([
         tx.electionVoter.count({ where: { electionId } }),
