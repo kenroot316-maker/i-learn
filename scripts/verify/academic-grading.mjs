@@ -521,6 +521,26 @@ async function main() {
       `only ${capacityCandidates.length} candidate(s) were available`);
   }
 
+  const crossYear = requireStatus('registrar can create an isolated second academic year',
+    await call(registrar.token, '/academic/years', {
+      method: 'POST',
+      body: {
+        code: 'CI-CROSS-TERM-YEAR',
+        startsAt: '2090-01-01',
+        endsAt: '2090-12-31',
+      },
+    }), [201]);
+  const crossYearTerm = requireStatus('registrar can create a term in the second academic year',
+    await call(registrar.token, `/academic/years/${crossYear.id}/terms`, {
+      method: 'POST',
+      body: {
+        type: 'SEMESTER',
+        code: 'CI-CROSS-TERM',
+        startsAt: '2090-01-01',
+        endsAt: '2090-05-31',
+      },
+    }), [201]);
+
   const newSubject = requireStatus('registrar can create a new subject',
     await call(registrar.token, '/academic/subjects', {
       method: 'POST',
@@ -531,6 +551,21 @@ async function main() {
         gradeLevel: 'G7',
       },
     }), [201]);
+
+  const crossAcademicYearLoad = await call(registrar.token, '/academic/loads', {
+    method: 'POST',
+    body: {
+      sectionId: newSection.id,
+      subjectId: newSubject.id,
+      termId: crossYearTerm.id,
+      facultyId: faculty.user.id,
+      schedule: [{ day: 'F', start: '17:00', end: '17:30', room: 'CI Cross-Year Room' }],
+    },
+  });
+  check('registrar cannot attach a section to a term from another academic year',
+    crossAcademicYearLoad.status === 400,
+    `expected 400 got ${crossAcademicYearLoad.status}: ${explain(crossAcademicYearLoad)}`);
+
   const newLoad = requireStatus('registrar can assign a faculty load with a valid timetable',
     await call(registrar.token, '/academic/loads', {
       method: 'POST',
