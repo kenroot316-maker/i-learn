@@ -168,6 +168,27 @@ export function remainingPaymentCredit(paymentAmount: number, allocatedAmounts: 
   return Math.max(0, round2(paymentAmount - allocated));
 }
 
+/**
+ * Reconstruct a receipt's already-persisted coverage before retrying FIFO.
+ * This keeps retries idempotent without deleting or rewriting ledger rows.
+ */
+export function existingAllocationCoverage(
+  rows: Array<{ assessmentItemId: string; amount: number }>,
+  paymentAmount: number,
+): { coverage: Map<string, number>; remainingAmount: number } {
+  const coverage = new Map<string, number>();
+  for (const row of rows) {
+    coverage.set(
+      row.assessmentItemId,
+      round2((coverage.get(row.assessmentItemId) ?? 0) + row.amount),
+    );
+  }
+  return {
+    coverage,
+    remainingAmount: remainingPaymentCredit(paymentAmount, rows.map((row) => row.amount)),
+  };
+}
+
 /** Only settled receipts can expose an unallocated account credit in statements. */
 export function statementUnallocatedCredit(
   status: PaymentStatus,
@@ -450,13 +471,8 @@ export async function allocateConfirmedPayment(
       row.assessmentItem.assessment.campusId === campusId &&
       row.assessmentItem.assessment.studentId === payment.studentId,
   );
-  const existingCoverage = new Map<string, number>();
-  for (const row of ownedExistingRows) {
-    existingCoverage.set(
-      row.assessmentItemId,
-      round2((existingCoverage.get(row.assessmentItemId) ?? 0) + row.amount),
-    );
-  }
+  const existing = existingAllocationCoverage(ownedExistingRows, payment.amount);
+  const existingCoverage = existing.coverage;
   const confirmedCoverage = await effectiveCoverageFromDb(
     tx,
     items.map((item) => item.id),
