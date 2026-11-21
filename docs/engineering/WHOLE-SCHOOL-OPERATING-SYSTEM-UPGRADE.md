@@ -1835,3 +1835,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** Final submission now reloads the persisted answers after applying any last-minute answer payload, combines all answer file IDs with submission-level attachment IDs, and validates every asset as a TASK_SUBMISSION upload owned by the authenticated learner before the submission can commit. The verifier now exercises both rejection of another learner's file in a FILE_UPLOAD answer and acceptance of the learner's own upload.
 
 **Validation status:** Source and integration verifier are being fetched back for verification. Local tests/builds have not been run; CI status will be checked at the latest branch head. No merge or production deployment was performed.
+
+
+### Audit feed deterministic ordering (2026-11-21)
+
+**Finding:** Audit queries ordered only by `createdAt DESC`. Rows sharing the same timestamp had no defined relative order, so repeated reads and the network-level merge could return tied entries in inconsistent order.
+
+**Fix committed:** Campus and network database queries now order by `createdAt DESC, id DESC`; the merged network feed uses the same timestamp-then-ID comparator. A focused unit spec covers newest-first ordering and deterministic equal-timestamp tie-breaking.
+
+**Validation status:** Source, test, and documentation will be fetched back and checked. Local tests/builds have not been run. No merge or production deployment was performed.
