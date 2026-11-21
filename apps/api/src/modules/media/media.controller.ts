@@ -174,6 +174,27 @@ export class MediaController {
         }
       }
 
+      // A media row may be referenced by profile, election, or admissions
+      // configuration records as well as coursework. Never leave those
+      // records pointing at deleted bytes. Applicant documents are already
+      // denied above because their lifecycle is managed by admissions.
+      const [
+        personAvatar,
+        userAvatar,
+        electionBanner,
+        candidatePhoto,
+        admissionWindowBanner,
+      ] = await Promise.all([
+        tx.person.findFirst({ where: { photoAssetId: found.id }, select: { id: true } }),
+        tx.user.findFirst({ where: { photoAssetId: found.id }, select: { id: true } }),
+        tx.election.findFirst({ where: { bannerAssetId: found.id }, select: { id: true } }),
+        tx.electionCandidate.findFirst({ where: { photoAssetId: found.id }, select: { id: true } }),
+        tx.admissionWindow.findFirst({ where: { bannerAssetId: found.id }, select: { id: true } }),
+      ]);
+      if (personAvatar || userAvatar || electionBanner || candidatePhoto || admissionWindowBanner) {
+        throw new ConflictException('This media file is in use and cannot be deleted.');
+      }
+
       await tx.mediaAsset.delete({ where: { id: found.id } });
       return found;
     });
