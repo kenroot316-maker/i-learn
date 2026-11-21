@@ -371,6 +371,21 @@ async function main() {
     (await call(accounting, `/finance/payments?status=VOIDED`)).body
       .some((row) => row.id === voidCandidate.id));
 
+  const duplicateReissue = await call(accounting, '/finance/payments', {
+    method: 'POST',
+    body: {
+      studentId: juanId,
+      assessmentId: juanAssessment.id,
+      amount: 500,
+      method: 'CASH',
+      reissueOfId: voidCandidate.id,
+      note: 'CI duplicate replacement must be rejected',
+    },
+  });
+  check('a voided receipt cannot be reissued more than once',
+    duplicateReissue.status === 409,
+    `status ${duplicateReissue.status}: ${message(duplicateReissue)}`);
+
   // Refund is a separate reversal path: allocations stay for audit, but the
   // statement must immediately stop counting them as paid/covered.
   const juanBeforeRefund = requireStatus('read Juan statement before refund',
