@@ -1695,3 +1695,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** Faith queries now include the active campus on student lookups, sacrament and service-log records, formation-event lookups, roster reads, and retreat-attendance reads. Relationship reads additionally constrain the related student to the same campus. Submitted retreat-attendance student IDs are validated with both the ID set and active campus before any upsert.
 
 **Validation status:** Updated controller source was fetched back and checked after each commit. Automated tests/builds have not run locally; exact-head CI verification remains outstanding because the current workflow run failed before job steps were exposed. No merge or production deployment was performed.
+
+
+### Finance list/report campus relationship predicates (2026-11-21)
+
+**Finding:** Several finance read paths filtered a campus-owned parent row but relied on row-level security alone for the related learner or child rows. In particular, fee-item listing did not express campus ownership in its predicate; assessment and payment lists did not explicitly constrain the related Student; pending-confirmation counts did not assert Student campus ownership; and finance section enrollment counts did not constrain the Enrollment and AcademicYear campus fields.
+
+**Fix committed:** Added explicit active-campus predicates to fee-item, assessment, and payment listing queries; pending payment counts now require a campus-owned Student; finance section headcounts now require campus ownership on Enrollment, Student, Section, and AcademicYear. Existing campus scoping remains in place.
+
+**Validation status:** Controller changes were fetched back and inspected. Local tests/builds have not been run. CI remains blocked before job steps; this change is not yet test-verified. No merge or production deployment was performed.
