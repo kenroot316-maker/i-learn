@@ -412,8 +412,8 @@ export class AdmissionsService {
   /**
    * The four decisions. ACCEPT is the big one: it marks the application
    * APPROVED and provisions the learner in the SAME transaction — Person,
-   * Student, a login when there is an email to invite, and a draft Enrollment
-   * when a section for this level already has room (docs/08 §1, decision 4).
+   * Student, and a draft Enrollment when a section for this level already has
+   * room. Guardian contact details never create or attach a student login.
    */
   async decide(campusId: string, id: string, dto: DecisionDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
