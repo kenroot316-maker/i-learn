@@ -497,24 +497,25 @@ export class FinanceController {
     return withTenant(this.prisma, campusId, async (tx) => {
       const [dayRows, monthRows, dayRefunds, monthRefunds, assessments, pending] = await Promise.all([
         tx.payment.findMany({
-          where: { campusId, status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] }, paidAt: { gte: dayStart, lt: dayEnd } },
+          where: { campusId, student: { campusId }, status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] }, paidAt: { gte: dayStart, lt: dayEnd } },
           select: { amount: true },
         }),
         tx.payment.findMany({
           where: {
             campusId,
+            student: { campusId },
             status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] },
             paidAt: { gte: monthStart, lt: monthEnd },
           },
           select: { amount: true, method: true },
         }),
         tx.paymentRefund.findMany({
-          where: { campusId, refundedAt: { gte: dayStart, lt: dayEnd } },
-          select: { amount: true },
+          where: { campusId, student: { campusId }, payment: { campusId, student: { campusId } }, refundedAt: { gte: dayStart, lt: dayEnd } },
+          select: { amount: true, studentId: true, payment: { select: { studentId: true } } },
         }),
         tx.paymentRefund.findMany({
-          where: { campusId, refundedAt: { gte: monthStart, lt: monthEnd } },
-          select: { amount: true, payment: { select: { method: true } } },
+          where: { campusId, student: { campusId }, payment: { campusId, student: { campusId } }, refundedAt: { gte: monthStart, lt: monthEnd } },
+          select: { amount: true, studentId: true, payment: { select: { studentId: true, method: true } } },
         }),
         tx.assessment.findMany({
           where: { campusId, student: { campusId } },
@@ -592,7 +593,7 @@ export class FinanceController {
           refunded: dayRefunded,
           netCollected: round2(dayGross - dayRefunded),
           count: dayRows.length,
-          refundCount: dayRefunds.length,
+          refundCount: ownedDayRefunds.length,
         },
         month: {
           label: `${ref.getUTCFullYear()}-${String(ref.getUTCMonth() + 1).padStart(2, '0')}`,
