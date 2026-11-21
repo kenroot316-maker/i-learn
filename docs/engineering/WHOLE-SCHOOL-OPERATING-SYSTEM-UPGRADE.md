@@ -1740,3 +1740,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** These projections now fetch the assessment's campusId and studentId, constrain its fee-line query to campus-owned assessment relationships, and expose assessment details only when both campus and learner match the payment. The CSV emits no assessment ID for a mismatched relationship. Existing allocation ownership filtering remains in place.
 
 **Validation status:** Updated source was fetched back and inspected. Local tests/builds have not been run; CI job steps have not executed. No merge or production deployment was performed.
+
+
+### Finance bulk-assessment academic-year ownership (2026-11-21)
+
+**Finding:** Bulk assessment preview and creation accepted an academicYearId but did not first verify that the referenced year belonged to the active campus. Campus-scoped enrollment queries would generally yield no candidates for a foreign year, but the endpoint could silently present a misleading empty preview/result rather than reject the invalid cross-campus reference explicitly.
+
+**Fix committed:** The shared bulk-scope resolver now verifies the academic year with an explicit id-and-campus lookup before querying enrollments or existing assessments. Both preview and creation use this resolver, so a foreign or unknown year returns 404 and no bulk assessment writes begin.
+
+**Validation status:** Controller source and documentation are being fetched back for verification. Local tests/builds have not been run; exact-head CI remains unverified. No merge or production deployment was performed.
