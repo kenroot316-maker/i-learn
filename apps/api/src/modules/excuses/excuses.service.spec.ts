@@ -385,3 +385,53 @@ describe('ExcusesService.submit — guardian ownership and the duplicate rule', 
     expect(create).not.toHaveBeenCalled();
   });
 });
+
+
+describe('ExcusesService parent reads — guardian link isolation', () => {
+  function parentReadTx() {
+    const queryRaw = jest.fn().mockResolvedValue([{ studentId: 's-1' }]);
+    return {
+      queryRaw,
+      tx: {
+        guardian: { findFirst: jest.fn().mockResolvedValue({ id: 'g-1' }) },
+        $queryRaw: queryRaw,
+        excuseLetter: {
+          count: jest.fn().mockResolvedValue(0),
+          findMany: jest.fn().mockResolvedValue([]),
+          groupBy: jest.fn().mockResolvedValue([]),
+        },
+        student: { findMany: jest.fn().mockResolvedValue([]) },
+      },
+    };
+  }
+
+  it('locks and campus-scopes child links before listing parent excuse letters', async () => {
+    const { tx, queryRaw } = parentReadTx();
+
+    await service(tx).list(CAMPUS, {} as never, parentCaller as never);
+
+    expect(tx.guardian.findFirst).toHaveBeenCalledWith({
+      where: { userId: parentCaller.sub, campusId: CAMPUS },
+      select: { id: true },
+    });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(sql).toContain('INNER JOIN "Student"');
+    expect(sql).toContain('s."campusId"');
+    expect(sql).toContain('FOR KEY SHARE OF gs');
+  });
+
+  it('locks and campus-scopes child links before calculating parent summary', async () => {
+    const { tx, queryRaw } = parentReadTx();
+
+    await service(tx).summary(CAMPUS, parentCaller as never);
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(sql).toContain('s."campusId"');
+    expect(sql).toContain('FOR KEY SHARE OF gs');
+    expect(tx.excuseLetter.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ campusId: CAMPUS, studentId: { in: ['s-1'] } }) }),
+    );
+  });
+});
