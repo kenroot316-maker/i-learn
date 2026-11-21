@@ -173,7 +173,7 @@ export class ExcusesService {
       const where: Prisma.ExcuseLetterWhereInput = { campusId };
 
       if (caller.role === Role.PARENT) {
-        const childIds = await this.childIdsOf(tx, caller.sub);
+        const childIds = await this.childIdsOf(tx, caller.sub, campusId);
         // An empty link list yields an empty result — never a campus-wide read.
         where.studentId = { in: childIds };
         if (query.studentId) {
@@ -215,7 +215,7 @@ export class ExcusesService {
       const where: Prisma.ExcuseLetterWhereInput = { campusId };
       if (caller.role === Role.PARENT) {
         // Same clamp as list — an empty guardian link yields an empty result.
-        where.studentId = { in: await this.childIdsOf(tx, caller.sub) };
+        where.studentId = { in: await this.childIdsOf(tx, caller.sub, campusId) };
       }
       const [byStatus, backfilledCount] = await Promise.all([
         tx.excuseLetter.groupBy({ by: ['status'], where, _count: { _all: true } }),
@@ -385,15 +385,24 @@ export class ExcusesService {
     }
   }
 
-  /** The student ids behind a PARENT account (empty when the account has no Guardian row). */
-  private async childIdsOf(tx: Tx, userId: string): Promise<string[]> {
-    const guardian = await tx.guardian.findFirst({ where: { userId }, select: { id: true } });
-    if (!guardian) return [];
-    const links = await tx.guardianStudent.findMany({
-      where: { guardianId: guardian.id },
-      select: { studentId: true },
+  /** The student ids behind a PARENT account, locked through the scoped read transaction. */
+  private async childIdsOf(tx: Tx, userId: string, campusId: string): Promise<string[]> {
+    const guardian = await tx.guardian.findFirst({
+      where: { userId, campusId },
+      select: { id: true },
     });
-    return links.map((l) => l.studentId);
+    if (!guardian) return [];
+    // GuardianStudent has no RLS policy. Join the student to enforce campus
+    // scope explicitly, and hold each relationship through the caller's
+    // subsequent excuse-letter query so unlink cannot race authorization.
+    const links = await tx.$queryRaw<Array<{ studentId: string }>>`
+      SELECT gs."studentId"
+      FROM "GuardianStudent" gs
+      INNER JOIN "Student" s ON s."id" = gs."studentId"
+      WHERE gs."guardianId" = ${guardian.id}
+        AND s."campusId" = ${campusId}
+      FOR KEY SHARE OF gs`;
+    return links.map((link) => link.studentId);
   }
 
   /** studentId → { name, sectionName } from the latest ENROLLED enrollment. */
