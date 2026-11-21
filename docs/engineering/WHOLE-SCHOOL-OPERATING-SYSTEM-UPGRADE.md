@@ -1850,3 +1850,14 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - Review found the submit handler passed six arguments to `writeAnswers()`, while the method accepts five. This is a TypeScript argument-count error and can fail API typecheck/build.
 - Removed the stray `caller.sub` argument; attachment ownership remains validated separately by `assertAssetsExist()` before the submission is persisted.
 - Fetch-back verification is required; automated typecheck/tests remain subject to CI runner availability.
+
+
+### Coursework excuse preserves completed attempts (2026-11-21)
+
+**Finding:** Individual and bulk excuse actions changed every submission for a learner to `EXCUSED`, including already submitted or graded attempts. Removing the override then reset that row to `NOT_STARTED` and cleared its score/grade metadata. This could erase a completed task result when an accommodation was applied after grading.
+
+**Fix committed:** Individual and bulk excuse actions now transition only `NOT_STARTED` and `IN_PROGRESS` attempts to `EXCUSED`. The override record remains the authoritative excused flag for board and gradebook calculations, so completed submissions retain their original status and score. Individual set/remove override operations now also lock the parent Task row, matching the module's lifecycle/bulk lock order.
+
+**Regression coverage:** The task integration verifier now grades a learner's written submission, applies and removes an excuse, and asserts the board continues to show the original score and restores the original `GRADED` status.
+
+**Validation status:** Source, verifier, and documentation fetch-back are required. Local tests/builds have not been run; exact-head CI and seeded PostgreSQL verification remain release gates. No merge or production deployment was performed.
