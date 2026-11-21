@@ -159,6 +159,16 @@ export function remainingPaymentCredit(paymentAmount: number, allocatedAmounts: 
   return Math.max(0, round2(paymentAmount - allocated));
 }
 
+/** Only settled receipts can expose an unallocated account credit in statements. */
+export function statementUnallocatedCredit(
+  status: PaymentStatus,
+  paymentAmount: number,
+  allocatedAmounts: number[],
+): number {
+  if (status !== PaymentStatus.CONFIRMED) return 0;
+  return remainingPaymentCredit(paymentAmount, allocatedAmounts);
+}
+
 /** Slack for float noise — money comparisons never trust raw floats. */
 export const ALLOCATION_EPSILON = 0.005;
 
@@ -788,7 +798,7 @@ export async function buildStudentStatement(
         itemName: 'assessmentItem' in a ? a.assessmentItem.name : a.itemName,
         amount: a.amount,
       })),
-      unallocated: Math.max(0, round2(p.amount - applied)),
+      unallocated: statementUnallocatedCredit(p.status, p.amount, displayedAllocations.map((allocation) => allocation.amount)),
     };
   });
 
