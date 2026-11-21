@@ -11,6 +11,7 @@ import {
   orderOptions,
   questionAnalytics,
   submissionTiming,
+  taskStudentOverrideKey,
   type AggregateInput,
   type AggregateRow,
   type GradableQuestion,
@@ -379,6 +380,15 @@ const row = (
   status: score === null ? SubmissionStatus.NOT_STARTED : SubmissionStatus.GRADED,
   excused: false,
   ...over,
+});
+
+describe('taskStudentOverrideKey', () => {
+  it('keeps an excuse scoped to the exact task and learner pair', () => {
+    const excused = new Set([taskStudentOverrideKey('task-a', 'student-1')]);
+    expect(excused.has(taskStudentOverrideKey('task-a', 'student-1'))).toBe(true);
+    expect(excused.has(taskStudentOverrideKey('task-b', 'student-1'))).toBe(false);
+    expect(excused.has(taskStudentOverrideKey('task-a', 'student-2'))).toBe(false);
+  });
 });
 
 describe('aggregateForEnrollment', () => {
