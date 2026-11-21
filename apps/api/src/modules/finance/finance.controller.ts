@@ -720,14 +720,23 @@ export class FinanceController {
           student: {
             select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } },
           },
-          payments: { select: { id: true, amount: true, status: true, orNumber: true } },
+          payments: {
+            where: { campusId, student: { campusId } },
+            select: { id: true, studentId: true, amount: true, status: true, orNumber: true },
+          },
         },
         orderBy: { createdAt: 'desc' },
       });
+      // Payment.assessmentId is a separate relation from Payment.studentId.
+      // Keep only receipts whose learner matches the parent assessment learner.
+      const ownedRows = rows.map((row) => ({
+        ...row,
+        payments: row.payments.filter((payment) => payment.studentId === row.studentId),
+      }));
       // Assessment carries only academicYearId (no relation in the schema) — join
       // the codes in code, exactly as the aging report does, so the finance UI
       // can say "AY 2026-2027" instead of a raw uuid (found on the 10-c walk).
-      const ayIds = [...new Set(rows.map((a) => a.academicYearId))];
+      const ayIds = [...new Set(ownedRows.map((a) => a.academicYearId))];
       const ayCode = new Map(
         ayIds.length
           ? (
@@ -738,7 +747,7 @@ export class FinanceController {
             ).map((y) => [y.id, y.code])
           : [],
       );
-      return rows.map((row) => ({
+      return ownedRows.map((row) => ({
         ...row,
         academicYearCode: ayCode.get(row.academicYearId) ?? null,
       }));
