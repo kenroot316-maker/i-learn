@@ -883,8 +883,17 @@ export class ElectionsService {
     }
 
     const userId = input.userId as string;
-    const user = await tx.user.findFirst({ where: { id: userId, campusId } });
-    if (!user) throw new NotFoundException('That account is not on this campus');
+    // User-backed candidates represent faculty. Students and guardians use
+    // personId above; accepting an arbitrary campus account here could put an
+    // administrator or disabled account on a ballot despite not being an
+    // eligible faculty voter.
+    const user = await tx.user.findFirst({
+      where: { id: userId, campusId, role: Role.FACULTY, active: true },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new NotFoundException('That account is not an active faculty member on this campus');
+    }
     return { personId: null, userId, candidateKey: userKey(userId) };
   }
 
@@ -1119,15 +1128,22 @@ export class ElectionsService {
 
       const positions = await tx.electionPosition.findMany({
         where: { electionId },
-        include: { _count: { select: { candidates: true } } },
+        include: {
+          candidates: {
+            where: { status: CandidateStatus.ACTIVE },
+            select: { id: true },
+          },
+        },
       });
       if (!positions.length) {
         throw new BadRequestException('Add at least one position before opening the election');
       }
-      const empty = positions.filter((position) => position._count.candidates === 0);
+      // A position populated only by withdrawn/disqualified candidates is
+      // effectively empty: voters would have no valid selection for it.
+      const empty = positions.filter((position) => position.candidates.length === 0);
       if (empty.length) {
         throw new BadRequestException(
-          `Every position needs at least one candidate: "${empty.map((p) => p.title).join('", "')}"`,
+          `Every position needs at least one active candidate: "${empty.map((p) => p.title).join('", "')}"`,
         );
       }
 
