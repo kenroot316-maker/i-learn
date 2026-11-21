@@ -1921,3 +1921,8 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 ### Notification recipient boundary hardening (2026-11-21)
 - Internal notification fan-out now revalidates every recipient against an active User account in the same campus tenant immediately before inserting inbox rows. Duplicate and blank IDs remain deduplicated/no-op; stale, inactive, and off-campus IDs are omitted.
 - Added unit coverage for campus/active filtering. This is defense in depth for internal emitters, not a replacement for family relationship authorization or the caller's endpoint permissions.
+
+
+### Profile field-level disclosure decision gate (2026-11-21)
+- Review confirmed that the person-profile reader set includes campus/academic staff roles and parents, while parent access is narrowed by the service to their own linked children. The returned official identity block currently includes sex, birth date, and LRN for authorized readers; contact email, phone, and address are also present where recorded.
+- Campus and assignment checks are present, but the repository does not define an approved field-by-field disclosure matrix for these sensitive identity/contact fields. No access behavior was changed in this pass. Before tightening or expanding disclosure, governance must approve which roles may see each field, including whether parents see all official identity fields and whether faculty/deans see birth date or LRN for assigned learners.
