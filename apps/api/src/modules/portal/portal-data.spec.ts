@@ -69,6 +69,15 @@ describe('buildGradesPayload MAPEH publication', () => {
     const payload = await buildGradesPayload(tx, 'student-1', 'campus-1');
 
     expect(payload.terms).toEqual([]);
+    expect(tx.grade.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        campusId: 'campus-1',
+        enrollmentId: { in: ['enr-1'] },
+        enrollment: { campusId: 'campus-1', studentId: 'student-1', student: { campusId: 'campus-1' }, section: { campusId: 'campus-1' } },
+        subject: { campusId: 'campus-1' },
+        term: { campusId: 'campus-1' },
+      },
+    }));
     expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         campusId: 'campus-1',
