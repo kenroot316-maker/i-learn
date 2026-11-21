@@ -376,6 +376,7 @@ const row = (
 ): AggregateRow => ({
   taskId,
   enrollmentId,
+  attempt: 1,
   score,
   status: score === null ? SubmissionStatus.NOT_STARTED : SubmissionStatus.GRADED,
   excused: false,
@@ -411,6 +412,17 @@ describe('aggregateForEnrollment', () => {
     expect(result.baseScore).toBe(50);
     expect(result.percent).toBe(80);
     expect(result.excluded.map((entry) => entry.reason)).toEqual(['not-graded', 'not-graded']);
+  });
+
+  it('uses the latest attempt for a task regardless of row order', () => {
+    const older = row('t1', 'e1', 45, { attempt: 1 });
+    const latest = row('t1', 'e1', 12, { attempt: 2 });
+    const firstOrder = aggregateForEnrollment(TASKS, [older, latest], 'e1');
+    const reverseOrder = aggregateForEnrollment(TASKS, [latest, older], 'e1');
+    expect(firstOrder.rawScore).toBe(12);
+    expect(reverseOrder.rawScore).toBe(12);
+    expect(firstOrder.baseScore).toBe(50);
+    expect(reverseOrder.baseScore).toBe(50);
   });
 
   it('counts a graded zero as a real zero', () => {
