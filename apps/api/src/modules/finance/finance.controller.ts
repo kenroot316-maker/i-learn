@@ -1967,13 +1967,25 @@ export class FinanceController {
     if (!academicYear) throw new NotFoundException('Academic year not found');
     const enrollmentWhere: Prisma.EnrollmentWhereInput =
       scope.scope === 'SECTION'
-        ? { campusId, academicYearId: scope.academicYearId, sectionId: scope.sectionId!, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId }, academicYear: { campusId } }
+        ? {
+            campusId,
+            academicYearId: scope.academicYearId,
+            sectionId: scope.sectionId!,
+            status: EnrollmentStatus.ENROLLED,
+            student: { campusId },
+            section: { campusId, academicYearId: scope.academicYearId },
+            academicYear: { campusId },
+          }
         : {
             campusId,
             academicYearId: scope.academicYearId,
             status: EnrollmentStatus.ENROLLED,
             student: { campusId },
-            section: { campusId, gradeLevel: scope.gradeLevel! },
+            section: {
+              campusId,
+              academicYearId: scope.academicYearId,
+              gradeLevel: scope.gradeLevel!,
+            },
             academicYear: { campusId },
           };
     const [enrollments, existing] = await Promise.all([
