@@ -215,13 +215,21 @@ export class ProfilesService {
 
       if (!isSelf && !STAFF_READERS.includes(caller.role as Role)) {
         // A parent may read their own child's profile, and nobody else's.
-        const isParent =
-          caller.role === Role.PARENT &&
-          !!student &&
-          !!(await tx.guardianStudent.findFirst({
-            where: { studentId: student.id, guardian: { userId: caller.sub } },
-            select: { guardianId: true },
-          }));
+        let isParent = false;
+        if (caller.role === Role.PARENT && student) {
+          // GuardianStudent has no RLS policy. Verify the guardian's campus
+          // explicitly and keep the relationship locked until this profile
+          // read completes, so a concurrent unlink cannot race authorization.
+          const [link] = await tx.$queryRaw<Array<{ guardianId: string }>>`
+            SELECT gs."guardianId"
+            FROM "GuardianStudent" gs
+            INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+            WHERE gs."studentId" = ${student.id}
+              AND g."userId" = ${caller.sub}
+              AND g."campusId" = ${campusId}
+            FOR KEY SHARE OF gs`;
+          isParent = Boolean(link);
+        }
         if (!isParent) throw new NotFoundException('Profile not found');
       }
 
