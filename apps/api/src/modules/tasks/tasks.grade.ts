@@ -406,7 +406,18 @@ export function aggregateForEnrollment(
   for (const row of rows) {
     if (row.enrollmentId !== enrollmentId) continue;
     const current = byTask.get(row.taskId);
-    if (!current || row.attempt > current.attempt) byTask.set(row.taskId, row);
+    const rowIsGraded = row.score !== null;
+    const currentIsGraded = current?.score !== null && current !== undefined;
+    // A fresh in-progress resubmission must not erase the last graded mark.
+    // Prefer the newest scored attempt; only use the newest unscored attempt
+    // when the learner has never had a graded attempt for this task.
+    if (
+      !current ||
+      (rowIsGraded && !currentIsGraded) ||
+      (rowIsGraded === currentIsGraded && row.attempt > current.attempt)
+    ) {
+      byTask.set(row.taskId, row);
+    }
   }
 
   const counted: AggregateTaskLine[] = [];
