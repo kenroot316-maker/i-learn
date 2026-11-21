@@ -279,6 +279,16 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user, campusId);
+      // Keep every relationship used by the multi-query children payload alive
+      // until the transaction finishes. This prevents a concurrent unlink from
+      // racing between the relationship lookup and the finance/grades reads.
+      await tx.$queryRaw<Array<{ guardianId: string; studentId: string }>>`
+        SELECT gs."guardianId", gs."studentId"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."guardianId" = ${identity.guardianId!}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs`;
       return buildChildrenPayload(tx, identity.guardianId!, campusId);
     });
   }
