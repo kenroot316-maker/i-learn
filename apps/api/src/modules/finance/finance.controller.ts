@@ -82,6 +82,7 @@ import {
   applyLegacyPaymentsToStatementItems,
   effectiveCoverageByItem,
   outstandingByAssessment,
+  ownedAllocationAmounts,
   remainingPaymentCredit,
 } from './finance.allocations';
 
@@ -1825,7 +1826,10 @@ export class FinanceController {
             .map((payment) => ({
               id: payment.id,
               assessmentId: payment.assessmentId,
-              amount: remainingPaymentCredit(payment.amount, payment.allocations.map((row) => row.amount)),
+              amount: remainingPaymentCredit(
+                payment.amount,
+                ownedAllocationAmounts(payment.allocations, payment.studentId),
+              ),
               paidAt: payment.paidAt,
             })).filter((payment) => payment.amount > 0.005),
         ).coverage;
