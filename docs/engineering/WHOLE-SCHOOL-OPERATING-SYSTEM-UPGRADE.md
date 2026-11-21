@@ -1799,3 +1799,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 
 
 **Additional excuse submission concurrency guard:** The pending-duplicate check was also a check-then-insert race: simultaneous submissions for the same student/date could both see no pending letter. The submit transaction now locks the campus-owned Student row before checking for a duplicate and creating the letter. This serializes submissions for that student without introducing an unreviewed schema migration. A service regression test asserts the student row lock.
+
+
+### Excuse queue pending-first pagination (2026-11-21)
+
+**Finding:** The excuse list fetched the newest `take` rows ordered only by `createdAt`, then moved PENDING rows to the top in JavaScript. Because pagination happened first, older pending letters could be omitted whenever newer decided letters filled the page.
+
+**Fix committed:** The database query now orders by `status ASC` then `createdAt DESC` before applying `take`. The Prisma enum order is explicitly `PENDING`, `APPROVED`, `REJECTED`, matching the queue priority. A regression assertion checks the parent list query's database ordering and limit.
+
+**Validation status:** Service and test files will be fetched back and checked. Local tests/builds have not been run. No merge or production deployment was performed.
