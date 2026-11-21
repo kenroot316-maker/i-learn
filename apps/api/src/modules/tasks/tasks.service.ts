@@ -1197,6 +1197,8 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize individual accommodations with task lifecycle and bulk overrides.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       const enrolled = await tx.enrollment.findFirst({
@@ -1236,7 +1238,13 @@ export class TasksService {
       // gradebook aggregate agree without either having to join the override.
       if (dto.excused === true) {
         await tx.taskSubmission.updateMany({
-          where: { taskId, studentId },
+          // Preserve submitted/graded work. The override itself marks the learner
+          // excused for board and gradebook purposes without erasing a completed attempt.
+          where: {
+            taskId,
+            studentId,
+            status: { in: [SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS] },
+          },
           data: { status: SubmissionStatus.EXCUSED },
         });
       } else if (dto.excused === false) {
@@ -1260,6 +1268,8 @@ export class TasksService {
   async removeOverride(campusId: string, caller: AuthUser, taskId: string, studentId: string) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep override removal in the same lock order as setOverride and bulk actions.
+      await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await tx.taskStudentOverride.deleteMany({ where: { taskId, studentId } });
@@ -1366,7 +1376,12 @@ export class TasksService {
               });
             }
             await tx.taskSubmission.updateMany({
-              where: { taskId, studentId: row.studentId },
+              // Do not replace a submitted or graded attempt with an EXCUSED status.
+              where: {
+                taskId,
+                studentId: row.studentId,
+                status: { in: [SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS] },
+              },
               data: { status: SubmissionStatus.EXCUSED },
             });
             applied += 1;
