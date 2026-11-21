@@ -222,7 +222,13 @@ export class NotificationsService {
    */
   async announce(campusId: string, dto: AnnounceDto, caller: AuthUser): Promise<{ delivered: number }> {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const users = await tx.user.findMany({ where: { campusId }, select: { id: true } });
+      // Match audience fan-out semantics: inactive accounts must not
+      // accumulate newly broadcast content while disabled, then surface it
+      // unexpectedly if an account is later reactivated.
+      const users = await tx.user.findMany({
+        where: { campusId, active: true },
+        select: { id: true },
+      });
       const recipients = users.map((u) => u.id);
       if (recipients.length === 0) return { delivered: 0 };
 
