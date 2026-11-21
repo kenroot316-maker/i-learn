@@ -1686,3 +1686,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - The registrar's "learners without an enrollment" query now validates a supplied academic-year ID against the current campus before searching local students. A foreign or unknown year returns 404 instead of incorrectly presenting all local learners as candidates.
 - Added a regression test asserting the campus-scoped year lookup and that the student query is not executed for a foreign year.
 - Tests/builds remain unverified locally; GitHub Actions currently reports infrastructure-level failure before exposing job steps, and the seeded integration/browser job is skipped.
+
+
+### Faith and formation explicit learner/campus ownership (2026-11-21)
+
+**Finding:** Several Faith/formation reads and writes relied on the tenant transaction's RLS context without also expressing the campus relationship in the Prisma query. This included sacrament and service-hour student lookups, event roster/retreat-attendance reads, retreat attendance submitted-student validation, and event/sacrament/service-log record lookups. The RLS context was an important protection, but the queries did not make the cross-record campus invariant explicit.
+
+**Fix committed:** Faith queries now include the active campus on student lookups, sacrament and service-log records, formation-event lookups, roster reads, and retreat-attendance reads. Relationship reads additionally constrain the related student to the same campus. Submitted retreat-attendance student IDs are validated with both the ID set and active campus before any upsert.
+
+**Validation status:** Updated controller source was fetched back and checked after each commit. Automated tests/builds have not run locally; exact-head CI verification remains outstanding because the current workflow run failed before job steps were exposed. No merge or production deployment was performed.
