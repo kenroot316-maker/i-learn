@@ -591,6 +591,14 @@ async function main() {
     titleAfterSeal.status === 200,
     `got ${titleAfterSeal.status}: ${errText(titleAfterSeal)}`);
 
+  const visibilityAfterSeal = await call(admin.token, `/elections/${managed.id}`, {
+    method: 'PATCH',
+    body: { resultsVisibility: 'LIVE' },
+  });
+  check('results visibility cannot be switched to LIVE after the voter roll is sealed',
+    visibilityAfterSeal.status === 409,
+    `got ${visibilityAfterSeal.status}: ${errText(visibilityAfterSeal)}`);
+
   const reopen = await call(admin.token, `/elections/${managed.id}/open`, { method: 'POST' });
   check('an open election cannot be re-opened',
     reopen.status === 409,
