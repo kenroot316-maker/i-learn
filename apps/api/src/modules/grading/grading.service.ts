@@ -1066,7 +1066,7 @@ export class GradingService {
       const loadIds = [...new Set(rows.map((row) => row.sectionSubjectId))];
       const loads = loadIds.length
         ? await tx.sectionSubject.findMany({
-            where: { id: { in: loadIds } },
+            where: { campusId, id: { in: loadIds } },
             include: {
               subject: { select: { code: true, name: true } },
               section: { select: { name: true } },
@@ -1220,7 +1220,7 @@ export class GradingService {
       const loadIds = [...new Set(rows.map((row) => row.sectionSubjectId))];
       const loads = loadIds.length
         ? await tx.sectionSubject.findMany({
-            where: { id: { in: loadIds } },
+            where: { campusId, id: { in: loadIds } },
             include: {
               subject: { select: { code: true, name: true } },
               section: { select: { name: true } },
@@ -1562,6 +1562,7 @@ export class GradingService {
       ? (
           await tx.sectionSubject.findMany({
             where: {
+              campusId: scope.campusId,
               sectionId: scope.sectionId,
               termId: scope.termId,
               subjectId: { in: scope.mapehFamily.components.map((component) => component.subjectId) },
@@ -1572,7 +1573,7 @@ export class GradingService {
       : [scope.loadId];
 
     await tx.classRecordReview.updateMany({
-      where: { sectionSubjectId: { in: loadIds }, termId: scope.termId },
+      where: { campusId: scope.campusId, sectionSubjectId: { in: loadIds }, termId: scope.termId },
       data: {
         status: ClassRecordReviewStatus.DRAFT,
         finalizedById: null,
@@ -1704,6 +1705,7 @@ export class GradingService {
     if (!scope.mapehFamily) return;
     const familyLoads = await tx.sectionSubject.findMany({
       where: {
+        campusId: scope.campusId,
         sectionId: scope.sectionId,
         termId: scope.termId,
         subjectId: { in: scope.mapehFamily.components.map((component) => component.subjectId) },
