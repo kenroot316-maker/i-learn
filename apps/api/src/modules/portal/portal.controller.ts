@@ -237,9 +237,19 @@ export class PortalController {
       const payment = await tx.payment.findFirst({
         where: { id, campusId, status: PaymentStatus.PENDING, student: { campusId } },
       });
-      if (!payment || !identity.childIds.includes(payment.studentId)) {
+      if (!payment || !identity.childIds.includes(payment.studentId) || !payment.assessmentId) {
         throw new NotFoundException('Pending payment not found');
       }
+      const paymentAssessment = await tx.assessment.findFirst({
+        where: {
+          id: payment.assessmentId,
+          campusId,
+          studentId: payment.studentId,
+          student: { campusId },
+        },
+        select: { id: true },
+      });
+      if (!paymentAssessment) throw new NotFoundException('Pending payment not found');
 
       // Same per-student serialisation as the finance module: several pending
       // rows can exist, and confirming two in flight would each read the same
