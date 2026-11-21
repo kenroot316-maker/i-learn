@@ -198,6 +198,7 @@ export class EnrollmentService {
       if (academicYearId !== section.academicYearId) {
         throw new BadRequestException('That section belongs to another school year.');
       }
+      await this.lockStudentEnrollment(tx, dto.studentId, academicYearId);
       const duplicate = await tx.enrollment.findFirst({
         where: { studentId: dto.studentId, academicYearId },
         select: { id: true },
@@ -237,7 +238,10 @@ export class EnrollmentService {
         where: { sectionId: section.id, status: EnrollmentStatus.ENROLLED },
       });
 
-      for (const studentId of [...new Set(dto.studentIds)]) {
+      // A learner can be targeted by concurrent batches into different
+      // sections. Acquire the same learner/year lock used by single enrollment
+      // creation, in a stable order, before checking the unique enrollment key.
+      for (const studentId of [...new Set(dto.studentIds)].sort()) {
         const student = await tx.student.findUnique({
           where: { id: studentId },
           include: { person: { select: { firstName: true, lastName: true } } },
@@ -246,6 +250,7 @@ export class EnrollmentService {
           skipped.push({ studentId, reason: 'Learner not found on this campus' });
           continue;
         }
+        await this.lockStudentEnrollment(tx, studentId, academicYearId);
         const duplicate = await tx.enrollment.findFirst({
           where: { studentId, academicYearId },
           select: { id: true },
@@ -538,6 +543,19 @@ export class EnrollmentService {
   }
 
   /* -------------------------------- helpers -------------------------------- */
+
+  /** Serialize enrollment creation across different sections for one learner/year. */
+  private async lockStudentEnrollment(
+    tx: Tx,
+    studentId: string,
+    academicYearId: string,
+  ): Promise<void> {
+    const lockKey = `enrollment:${studentId}:${academicYearId}`;
+    await tx.$queryRawUnsafe(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      lockKey,
+    );
+  }
 
   /** Lock the parent section row before counting or inserting enrollments. */
   private async lockSectionCapacity(tx: Tx, sectionId: string): Promise<void> {
