@@ -1808,3 +1808,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The database query now orders by `status ASC` then `createdAt DESC` before applying `take`. The Prisma enum order is explicitly `PENDING`, `APPROVED`, `REJECTED`, matching the queue priority. A regression assertion checks the parent list query's database ordering and limit.
 
 **Validation status:** Service and test files will be fetched back and checked. Local tests/builds have not been run. No merge or production deployment was performed.
+
+
+### Campus notification broadcast excludes inactive accounts (2026-11-21)
+
+**Finding:** The audience-based notification fan-out already selected active campus users, but the direct campus announcement endpoint selected every user linked to the campus. Disabled accounts could therefore accumulate new announcement content and see it unexpectedly if later reactivated.
+
+**Fix committed:** The direct broadcast recipient query now requires both the requested campus and `active: true`, matching the audience fan-out path. The service regression assertion verifies the active filter.
+
+**Validation status:** Source and test files will be fetched back and checked. Local tests/builds have not been run. No merge or production deployment was performed.
