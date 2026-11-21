@@ -39,6 +39,11 @@ import { explicitPasswordError, generatePassword } from './passwords';
 
 const NETWORK_ROLES: readonly Role[] = [Role.SUPER_ADMIN, Role.HR_OFFICER];
 
+// Student and parent accounts are identities linked to protected school
+// records. The generic user directory cannot create or re-role them: only a
+// dedicated, verified account-linking workflow may do that.
+const RECORD_LINKED_ROLES: readonly Role[] = [Role.STUDENT, Role.PARENT];
+
 /** Roles a campus admin may create/assign — everything except network roles. */
 const CAMPUS_ASSIGNABLE = Object.values(Role).filter(
   (r) => !NETWORK_ROLES.includes(r),
@@ -242,6 +247,11 @@ export class UsersController {
     @Req() req: { user: AuthUser },
   ): Promise<CreatedUser> {
     const caller = req.user;
+    if (RECORD_LINKED_ROLES.includes(dto.role)) {
+      throw new ForbiddenException(
+        'Student and parent accounts must be created through a verified school-record linking workflow.',
+      );
+    }
     let campusId = dto.campusId ?? null;
     if (caller.role === Role.CAMPUS_ADMIN) {
       campusId = this.ownCampus(caller);
@@ -342,6 +352,14 @@ export class UsersController {
 
     /** The role/campus pair this update would leave behind. */
     const nextRole = dto.role ?? target.role;
+    if (
+      nextRole !== target.role &&
+      (RECORD_LINKED_ROLES.includes(target.role) || RECORD_LINKED_ROLES.includes(nextRole))
+    ) {
+      throw new ForbiddenException(
+        'Student and parent account roles cannot be changed outside a verified school-record linking workflow.',
+      );
+    }
     const networkRole = NETWORK_ROLES.includes(nextRole);
 
     if (caller.role === Role.CAMPUS_ADMIN) {
