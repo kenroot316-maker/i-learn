@@ -437,7 +437,14 @@ describe('ReportsService — Permanent record (SF10)', () => {
     const service = await buildService(tx);
     const report = await service.sf10(CAMPUS, 'stu-maria');
     expect(tx.attendanceRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { enrollmentId: 'enr-maria', loadId: null },
+      where: {
+        enrollmentId: 'enr-maria',
+        loadId: null,
+        date: {
+          gte: new Date('2026-06-01T00:00:00.000Z'),
+          lte: new Date('2027-03-31T00:00:00.000Z'),
+        },
+      },
     }));
     expect(report.years).toHaveLength(1);
     expect(report.years[0].terms).toEqual([]);
