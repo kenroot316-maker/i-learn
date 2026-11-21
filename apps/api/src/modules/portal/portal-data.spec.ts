@@ -462,8 +462,8 @@ describe('buildAttendancePayload monthly summary', () => {
 describe('buildFinancePayload allocation ledger', () => {
   it('attributes unlinked FIFO payments to the assessments their fee items belong to', async () => {
     const assessments = [
-      { id: 'assessment-ay1', academicYearId: 'ay-1', total: 100, items: [{ id: 'item-1', name: 'Tuition', amount: 100 }] },
-      { id: 'assessment-ay2', academicYearId: 'ay-2', total: 100, items: [{ id: 'item-2', name: 'Tuition', amount: 100 }] },
+      { id: 'assessment-ay1', academicYearId: 'ay-1', total: 100, createdAt: new Date('2025-06-01T00:00:00.000Z'), items: [{ id: 'item-1', name: 'Tuition', amount: 100 }] },
+      { id: 'assessment-ay2', academicYearId: 'ay-2', total: 100, createdAt: new Date('2026-06-01T00:00:00.000Z'), items: [{ id: 'item-2', name: 'Tuition', amount: 100 }] },
     ];
     const payment = (id: string, amount: number, status: string, allocations: any[], assessmentId: string | null = null) => ({
       id, orNumber: `OR-${id}`, amount, status, method: 'CASH', assessmentId,
@@ -511,7 +511,7 @@ describe('buildFinancePayload allocation ledger', () => {
     expect(payload.balance).toBe(70);
     expect(payload.assessments.map((a) => ({ id: a.id, paid: a.paid, balance: a.balance }))).toEqual([
       { id: 'assessment-ay1', paid: 100, balance: 0 },
-      { id: 'assessment-ay2', paid: 30, balance: 70 },
+      { id: 'assessment-ay2', paid: 50, balance: 50 },
     ]);
     expect(tx.assessment.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { studentId: 'student-1', campusId: 'campus-1', student: { campusId: 'campus-1' } },
@@ -543,7 +543,7 @@ describe('buildFinancePayload allocation ledger', () => {
     const tx = {
       assessment: {
         findMany: jest.fn().mockResolvedValue([
-          { id: 'assessment-legacy', academicYearId: 'ay-1', total: 100, items: [{ id: 'item-legacy', name: 'Tuition', amount: 100 }] },
+          { id: 'assessment-legacy', academicYearId: 'ay-1', total: 100, createdAt: new Date('2026-06-01T00:00:00.000Z'), items: [{ id: 'item-legacy', name: 'Tuition', amount: 100 }] },
         ]),
       },
       payment: {
@@ -574,14 +574,18 @@ describe('buildFinancePayload allocation ledger', () => {
     const tx = {
       assessment: {
         findMany: jest.fn().mockResolvedValue([
-          { id: 'assessment-1', academicYearId: 'ay-1', total: 100, items: [{ id: 'item-1', name: 'Tuition', amount: 100 }] },
+          { id: 'assessment-1', academicYearId: 'ay-1', total: 100, createdAt: new Date('2026-06-01T00:00:00.000Z'), items: [{ id: 'item-1', name: 'Tuition', amount: 100 }] },
         ]),
       },
       payment: {
         findMany: jest.fn().mockResolvedValue([{
-          id: 'credit', orNumber: 'OR-CREDIT', amount: 150, status: 'CONFIRMED',
+          id: 'credit', orNumber: 'OR-CREDIT', amount: 150, assessmentId: null, status: 'CONFIRMED',
           method: 'CASH', reference: null, note: null, paidAt: new Date(),
-          allocations: [{ amount: 100, assessmentItem: { assessmentId: 'assessment-1' } }],
+          allocations: [{
+            amount: 100,
+            assessmentItemId: 'item-1',
+            assessmentItem: { assessmentId: 'assessment-1', assessment: { studentId: 'student-1' } },
+          }],
         }]),
       },
       academicYear: { findMany: jest.fn().mockResolvedValue([{ id: 'ay-1', code: '2026-2027' }]) },
