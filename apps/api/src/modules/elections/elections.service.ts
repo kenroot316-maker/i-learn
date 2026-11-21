@@ -1014,8 +1014,27 @@ export class ElectionsService {
       if (!this.isManager(caller)) {
         throw new ForbiddenException('Only a campus administrator may appoint election officers');
       }
-      const user = await tx.user.findFirst({ where: { id: input.userId, campusId } });
-      if (!user) throw new NotFoundException('That account is not on this campus');
+      const user = await tx.user.findFirst({
+        where: {
+          id: input.userId,
+          campusId,
+          active: true,
+          role: {
+            in: [
+              Role.SUPER_ADMIN,
+              Role.CAMPUS_ADMIN,
+              Role.REGISTRAR,
+              Role.PRINCIPAL,
+              Role.DEAN,
+              Role.FACULTY,
+            ],
+          },
+        },
+        select: { id: true },
+      });
+      if (!user) {
+        throw new NotFoundException('Election officers must be active staff accounts on this campus');
+      }
 
       try {
         const officer = await tx.electionOfficer.create({
