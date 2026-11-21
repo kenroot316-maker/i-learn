@@ -1769,3 +1769,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** When an academicYearId is supplied, the groupBy now constrains both the related Section.academicYearId and Enrollment.academicYear.id to that selected year, while retaining campus, student-campus, and ENROLLED status checks. Unfiltered section listings retain their existing all-year behavior.
 
 **Validation status:** Updated controller source was fetched back and verified. Local tests/builds have not been run; latest exact-head CI failed before any job steps executed (jobs reported steps=null; integration job skipped). No merge or production deployment was performed.
+
+
+### Finance aging report receipt-allocation ownership (2026-11-21)
+
+**Finding:** The aging report reconciled confirmed legacy receipt credit by subtracting every campus-owned allocation attached to the receipt. It did not check that each allocated assessment belonged to the same learner as the receipt. A malformed cross-learner allocation could therefore consume the receipt's remaining credit and distort the learner's outstanding aging balance.
+
+**Fix committed:** The aging calculation now uses the shared `ownedAllocationAmounts` helper, filtering allocation amounts by the receipt learner before calculating remaining credit. The dashboard and statement paths already use the same ownership rule. Existing unit coverage for the helper includes own-learner and foreign-learner allocations.
+
+**Validation status:** Controller source was fetched back and verified, including both legacy-credit call sites. The shared helper's unit tests exist but have not been executed in this environment. No local tests/builds have been run; no merge or production deployment was performed.
