@@ -350,6 +350,15 @@ export class AcademicService {
         if (!academicYearId) {
           throw new BadRequestException('Create an academic year before adding sections.');
         }
+        // A foreign key only proves that the academic year exists; it does not
+        // prove that it belongs to this campus. Check ownership explicitly
+        // before creating the section so a caller cannot attach a local section
+        // to another tenant's year by supplying its ID.
+        const academicYear = await tx.academicYear.findFirst({
+          where: { id: academicYearId, campusId },
+          select: { id: true },
+        });
+        if (!academicYear) throw new NotFoundException('Academic year not found');
         if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId, campusId);
         return tx.section.create({
           data: {
