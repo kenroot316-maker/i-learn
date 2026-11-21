@@ -1,4 +1,4 @@
-import { PaymentStatus } from '@prisma/client';
+import { PaymentStatus, Role } from '@prisma/client';
 import {
   allocationsForStudentAssessmentItems,
   computeFifoAllocations,
@@ -13,6 +13,7 @@ import {
   applyLegacyPaymentsToStatementItems,
   remainingPaymentCredit,
   outstandingByAssessment,
+  assertStatementAccess,
 } from './finance.allocations';
 
 /**
@@ -719,5 +720,39 @@ describe('computeCampusReceivablesFromItems — overview parity with student sta
       [{ assessmentItemId: 'tuition', amount: 500, paymentStatus: PaymentStatus.REFUNDED }],
       [],
     )).toBe(500);
+  });
+});
+
+
+describe('assertStatementAccess — parent relationship isolation', () => {
+  it('locks the campus-scoped guardian-child link before allowing a parent statement read', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([{ studentId: 'student-1' }]);
+    const tx = { $queryRaw: queryRaw } as any;
+
+    await expect(assertStatementAccess(
+      tx,
+      'student-1',
+      'campus-1',
+      { sub: 'parent-user-1', role: Role.PARENT },
+    )).resolves.toBeUndefined();
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(sql).toContain('INNER JOIN "Guardian"');
+    expect(sql).toContain('INNER JOIN "Student"');
+    expect(sql).toContain('g."campusId"');
+    expect(sql).toContain('s."campusId"');
+    expect(sql).toContain('FOR KEY SHARE OF gs');
+  });
+
+  it('denies a parent when no campus-scoped guardian-child link exists', async () => {
+    const tx = { $queryRaw: jest.fn().mockResolvedValue([]) } as any;
+
+    await expect(assertStatementAccess(
+      tx,
+      'student-foreign',
+      'campus-1',
+      { sub: 'parent-user-1', role: Role.PARENT },
+    )).rejects.toThrow('This student is not linked to your guardian account.');
   });
 });
