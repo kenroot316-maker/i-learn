@@ -131,13 +131,18 @@ export class NotificationsService {
   async familyUserIds(campusId: string, studentId: string): Promise<string[]> {
     return withTenant(this.prisma, campusId, async (tx) => {
       const [student, links] = await Promise.all([
-        tx.student.findUnique({ where: { id: studentId }, select: { userId: true } }),
-        tx.guardianStudent.findMany({
-          where: { studentId, guardian: { campusId } },
-          select: { guardian: { select: { userId: true } } },
-        }),
+        tx.student.findFirst({ where: { id: studentId, campusId }, select: { userId: true } }),
+        tx.$queryRaw<Array<{ userId: string | null }>>`
+          SELECT g."userId"
+          FROM "GuardianStudent" gs
+          INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+          INNER JOIN "Student" s ON s."id" = gs."studentId"
+          WHERE gs."studentId" = ${studentId}
+            AND g."campusId" = ${campusId}
+            AND s."campusId" = ${campusId}
+          FOR KEY SHARE OF gs`,
       ]);
-      return [student?.userId ?? null, ...links.map((l) => l.guardian.userId)].filter(
+      return [student?.userId ?? null, ...links.map((link) => link.userId)].filter(
         (id): id is string => !!id,
       );
     });
