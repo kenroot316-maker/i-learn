@@ -1817,3 +1817,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The direct broadcast recipient query now requires both the requested campus and `active: true`, matching the audience fan-out path. The service regression assertion verifies the active filter.
 
 **Validation status:** Source and test files will be fetched back and checked. Local tests/builds have not been run. No merge or production deployment was performed.
+
+
+### Self-service password change rejects stale account generations (2026-11-21)
+
+**Finding:** The self-service password endpoint compared the account's active flag and password hash before writing a new hash, but did not compare the persisted session generation. If an administrator deactivated and then reactivated the account while bcrypt hashing was in progress, the active flag could be true again and the original password hash unchanged. The stale request could then still change credentials after the disable/re-enable cycle that was intended to invalidate the old session.
+
+**Fix committed:** The endpoint now reads `sessionGeneration` with the account and includes that exact generation in its compare-and-swap update predicate. Any intervening account transition that increments the generation causes the stale request to return Conflict rather than write. The controller regression assertions verify the generation is read and included in the update predicate.
+
+**Validation status:** Source and spec were committed and are being fetched back for verification. Local tests/builds have not been run; CI status will be checked at the latest branch head. No merge or production deployment was performed.
