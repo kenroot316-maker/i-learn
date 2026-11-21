@@ -576,7 +576,10 @@ export class FinanceController {
           id: payment.id,
           studentId: payment.studentId,
           assessmentId: payment.assessmentId,
-          amount: remainingPaymentCredit(payment.amount, payment.allocations.map((row) => row.amount)),
+          amount: remainingPaymentCredit(
+                payment.amount,
+                ownedAllocationAmounts(payment.allocations, payment.studentId),
+              ),
           paidAt: payment.paidAt,
         })),
       );
@@ -1723,7 +1726,13 @@ export class FinanceController {
               studentId: true,
               amount: true,
               paidAt: true,
-              allocations: { where: { campusId }, select: { amount: true } },
+              allocations: {
+                where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
+                select: {
+                  amount: true,
+                  assessmentItem: { select: { assessment: { select: { studentId: true } } } },
+                },
+              },
             },
           })
         : [];
