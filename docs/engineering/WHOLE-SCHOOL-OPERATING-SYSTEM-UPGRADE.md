@@ -1751,3 +1751,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Validation status:** Controller source and documentation are being fetched back for verification. Local tests/builds have not been run; exact-head CI remains unverified. No merge or production deployment was performed.
 
 **Regression coverage added:** The disposable finance integration verifier now asserts that both bulk preview and bulk creation reject an unknown academic-year ID with 404 before the existing valid-year concurrency/retry checks. This assertion is added to CI but has not yet executed.
+
+
+### Finance bulk-assessment section/year relationship (2026-11-21)
+
+**Finding:** The bulk-assessment resolver constrained enrollments to the selected academic year and constrained their related Section to the campus, but did not also require the Section itself to belong to that same academic year. If inconsistent legacy enrollment/section relationships existed, a bulk run could target students through a section whose configured year differed from the selected year.
+
+**Fix committed:** Both SECTION and GRADE_LEVEL bulk scopes now require the related Section's `academicYearId` to equal the validated selected academic year, in addition to the existing campus, enrollment-year, learner, and status predicates.
+
+**Validation status:** Controller source was fetched back and inspected. Local tests/builds have not been run; exact-head CI is not yet verified. No merge or production deployment was performed.
