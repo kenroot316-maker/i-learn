@@ -1587,7 +1587,7 @@ export class TasksService {
     });
     const changes = await tx.taskSubmission.findMany({
       where: { taskId: { in: included.map((task) => task.id) } },
-      select: { taskId: true, enrollmentId: true, score: true, status: true },
+      select: { taskId: true, enrollmentId: true, attempt: true, score: true, status: true },
     });
     const overrides = await tx.taskStudentOverride.findMany({
       where: { task: { sectionSubjectId: loadId } },
@@ -1607,6 +1607,7 @@ export class TasksService {
     const rows: AggregateRow[] = changes.map((change) => ({
       taskId: change.taskId,
       enrollmentId: change.enrollmentId,
+      attempt: change.attempt,
       score: change.score,
       status: change.status,
       excused: excusedTaskStudents.has(
