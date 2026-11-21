@@ -1677,3 +1677,7 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - The academic integration verifier creates an isolated second academic year and term, then confirms that a load cannot pair that term with a section from the active year. It still verifies that a valid same-year load can be created.
 
 **Validation status:** Source and verifier changes are fetched back from the feature branch and checked. The integration scenario has not executed because GitHub Actions is failing before job steps start. No database schema or production data was changed; no merge or deployment was performed.
+
+### SF10 school-year attendance scope (2026-11-21)
+- Permanent-record attendance is now filtered by both the enrollment ID and that enrollment's academic-year start/end dates. This prevents malformed or out-of-year homeroom marks from being counted in the wrong SF10 school-year block.
+- Added a regression assertion for the exact academic-year date bounds. The change is committed on the feature branch; local tests/build have not been run, and the latest exact-head GitHub Actions run failed before exposing any job steps (runner/step metadata unavailable), with the seeded integration/browser job skipped. This is not a passing verification result.
