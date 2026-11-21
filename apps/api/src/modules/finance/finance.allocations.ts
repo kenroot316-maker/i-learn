@@ -365,6 +365,19 @@ export async function allocateConfirmedPayment(
   allocations: Array<{ assessmentItemId: string; itemName: string; amount: number }>;
   unallocated: number;
 }> {
+  const ownedPayment = await tx.payment.findFirst({
+    where: {
+      id: payment.id,
+      campusId,
+      studentId: payment.studentId,
+      student: { campusId },
+      status: PaymentStatus.CONFIRMED,
+      ...(payment.assessmentId ? { assessment: { campusId, studentId: payment.studentId, student: { campusId } } } : {}),
+    },
+    select: { id: true },
+  });
+  if (!ownedPayment) throw new NotFoundException('Confirmed payment not found for this student and campus');
+
   const assessments = await tx.assessment.findMany({
     where: {
       campusId,
@@ -596,6 +609,7 @@ export async function buildStudentStatement(
         campusId,
         studentId,
         student: { campusId },
+        OR: [{ assessmentId: null }, { assessment: { campusId, studentId, student: { campusId } } }],
         ...(paymentPage?.cursorPaidAt && paymentPage.cursorId
           ? {
               AND: [{
@@ -689,7 +703,13 @@ export async function buildStudentStatement(
       select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { where: { campusId }, select: { amount: true } } },
     }),
     tx.payment.aggregate({
-      where: { campusId, studentId, student: { campusId }, status: PaymentStatus.CONFIRMED },
+      where: {
+        campusId,
+        studentId,
+        student: { campusId },
+        status: PaymentStatus.CONFIRMED,
+        OR: [{ assessmentId: null }, { assessment: { campusId, studentId, student: { campusId } } }],
+      },
       _sum: { amount: true },
     }),
   ]);
