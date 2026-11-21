@@ -1097,7 +1097,7 @@ export class FinanceController {
             select: {
               assessmentItemId: true,
               amount: true,
-              assessmentItem: { select: { name: true } },
+              assessmentItem: { select: { name: true, assessment: { select: { studentId: true } } } },
             },
           },
         },
