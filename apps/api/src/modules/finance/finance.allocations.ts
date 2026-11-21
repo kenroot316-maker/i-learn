@@ -314,18 +314,23 @@ export function computeFifoAllocations(
 export async function effectiveCoverageFromDb(
   tx: Prisma.TransactionClient,
   assessmentItemIds: string[],
+  campusId: string,
   studentId: string,
   excludePaymentId?: string,
 ): Promise<Map<string, number>> {
   if (!assessmentItemIds.length) return new Map();
   const rows = await tx.paymentAllocation.findMany({
     where: {
+      campusId,
       assessmentItemId: { in: assessmentItemIds },
       payment: {
+        campusId,
         studentId,
+        student: { campusId },
         status: PaymentStatus.CONFIRMED,
         ...(excludePaymentId ? { id: { not: excludePaymentId } } : {}),
       },
+      assessmentItem: { assessment: { campusId, studentId, student: { campusId } } },
     },
     select: { assessmentItemId: true, amount: true, payment: { select: { status: true } } },
   });
@@ -362,14 +367,16 @@ export async function allocateConfirmedPayment(
 }> {
   const assessments = await tx.assessment.findMany({
     where: {
+      campusId,
       studentId: payment.studentId,
+      student: { campusId },
       ...(payment.assessmentId ? { id: payment.assessmentId } : {}),
     },
     // Match statement and aging FIFO exactly, including a stable ID tie-break.
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: {
       id: true,
-      items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
+      items: { orderBy: { id: 'asc' }, where: { assessment: { campusId, studentId: payment.studentId, student: { campusId } } }, select: { id: true, name: true, amount: true } },
     },
   });
 
@@ -390,6 +397,7 @@ export async function allocateConfirmedPayment(
   const confirmedCoverage = await effectiveCoverageFromDb(
     tx,
     items.map((item) => item.id),
+    campusId,
     payment.studentId,
     payment.id,
   );
@@ -399,7 +407,9 @@ export async function allocateConfirmedPayment(
   const legacyPayments = assessments.length
     ? await tx.payment.findMany({
         where: {
+          campusId,
           studentId: payment.studentId,
+          student: { campusId },
           status: PaymentStatus.CONFIRMED,
           id: { not: payment.id },
           OR: [
@@ -408,7 +418,7 @@ export async function allocateConfirmedPayment(
           ],
         },
         orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
-        select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { select: { amount: true } } },
+        select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { where: { campusId }, select: { amount: true } } },
       })
     : [];
   const covered = applyLegacyPaymentsToStatementItems(
