@@ -263,26 +263,27 @@ describe('NotificationsService.announce — the campus broadcast', () => {
 
 describe('NotificationsService.familyUserIds — relationship isolation', () => {
   it('campus-scopes student and guardian recipients and locks links during lookup', async () => {
-    const findFirst = jest.fn().mockResolvedValue({ userId: 'student-user' });
-    const queryRaw = jest.fn().mockResolvedValue([
-      { userId: 'parent-user-1' },
-      { userId: 'parent-user-2' },
-    ]);
-    const tx = { student: { findFirst }, $queryRaw: queryRaw };
+    const queryRaw = jest.fn()
+      .mockResolvedValueOnce([{ userId: 'student-user' }])
+      .mockResolvedValueOnce([
+        { userId: 'parent-user-1' },
+        { userId: 'parent-user-2' },
+      ]);
+    const tx = { $queryRaw: queryRaw };
 
     const recipients = await service(tx).familyUserIds(CAMPUS, 'student-1');
 
-    expect(findFirst).toHaveBeenCalledWith({
-      where: { id: 'student-1', campusId: CAMPUS },
-      select: { userId: true },
-    });
-    expect(queryRaw).toHaveBeenCalledTimes(1);
-    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
-    expect(sql).toContain('INNER JOIN "Guardian"');
-    expect(sql).toContain('INNER JOIN "Student"');
-    expect(sql).toContain('g."campusId"');
-    expect(sql).toContain('s."campusId"');
-    expect(sql).toContain('FOR KEY SHARE OF gs');
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    const studentSql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(studentSql).toContain('FROM "Student" s');
+    expect(studentSql).toContain('s."campusId"');
+    expect(studentSql).toContain('FOR KEY SHARE OF s');
+    const guardianSql = (queryRaw.mock.calls[1][0] as TemplateStringsArray).join('?');
+    expect(guardianSql).toContain('INNER JOIN "Guardian"');
+    expect(guardianSql).toContain('INNER JOIN "Student"');
+    expect(guardianSql).toContain('g."campusId"');
+    expect(guardianSql).toContain('s."campusId"');
+    expect(guardianSql).toContain('FOR KEY SHARE OF gs');
     expect(recipients).toEqual(['student-user', 'parent-user-1', 'parent-user-2']);
   });
 });
