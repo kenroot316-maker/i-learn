@@ -707,6 +707,14 @@ async function main() {
     editBallotWhileOpen.status === 409,
     `got ${editBallotWhileOpen.status}: ${errText(editBallotWhileOpen)}`);
 
+  const withdrawCandidateWhileOpen = await call(admin.token, `/elections/${managed.id}/candidates/${candidate.body.id}`, {
+    method: 'PATCH',
+    body: { status: 'WITHDRAWN' },
+  });
+  check('candidate status cannot be changed after voting opens',
+    withdrawCandidateWhileOpen.status === 409,
+    `got ${withdrawCandidateWhileOpen.status}: ${errText(withdrawCandidateWhileOpen)}`);
+
   const removeOfficer = await call(
     admin.token,
     `/elections/${managed.id}/officers/${officer.body.id}`,
