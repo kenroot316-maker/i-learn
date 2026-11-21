@@ -296,6 +296,7 @@ function submitTx(overrides: {
   return {
     create,
     tx: {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 's-1' }]),
       student: {
         findFirst: jest.fn().mockResolvedValue({
           id: 's-1',
@@ -347,6 +348,9 @@ describe('ExcusesService.submit — guardian ownership and the duplicate rule', 
       }),
     });
     expect(tx.guardianStudent.$queryRaw).toHaveBeenCalled();
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const studentLockSql = (tx.$queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(studentLockSql).toContain('FOR UPDATE');
     expect(view.status).toBe(ExcuseStatus.PENDING);
     expect(view.studentName).toBe('Maria Santos');
     expect(view.date).toBe('2026-10-13');
