@@ -433,7 +433,7 @@ export class FaithController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const event = await tx.formationEvent.findFirst({ where: { id } });
+      const event = await tx.formationEvent.findFirst({ where: { id, campusId } });
       if (!event) throw new NotFoundException('Event not found');
       const [students, records] = await Promise.all([
         tx.student.findMany({
@@ -471,7 +471,7 @@ export class FaithController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const event = await tx.formationEvent.findFirst({ where: { id } });
+      const event = await tx.formationEvent.findFirst({ where: { id, campusId } });
       if (!event) throw new NotFoundException('Event not found');
 
       // RetreatAttendance has its own campusId, but its student foreign key is
@@ -539,7 +539,7 @@ export class FaithController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const student = await tx.student.findFirst({ where: { id: dto.studentId } });
+      const student = await tx.student.findFirst({ where: { id: dto.studentId, campusId } });
       if (!student) throw new NotFoundException('Student not found');
       const log = await tx.serviceHourLog.create({
         data: {
