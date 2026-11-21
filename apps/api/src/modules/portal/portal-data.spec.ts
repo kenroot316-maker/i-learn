@@ -439,6 +439,10 @@ describe('buildAttendancePayload monthly summary', () => {
       select: { status: true },
     }));
     expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: expect.objectContaining({
+        campusId: 'campus-1',
+        enrollment: { campusId: 'campus-1', studentId: 'student-1', student: { campusId: 'campus-1' }, section: { campusId: 'campus-1' } },
+      }),
       take: 30,
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     }));
@@ -574,6 +578,32 @@ describe('portal child tenant scoping', () => {
 
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { guardianId: 'guardian-1', campusId: 'campus-1', student: { campusId: 'campus-1' } },
+    }));
+  });
+
+  it('passes campus scope through every child summary builder', async () => {
+    const guardianStudent = jest.fn().mockResolvedValue([{
+      guardianId: 'guardian-1',
+      studentId: 'student-1',
+      relationship: 'MOTHER',
+      student: { id: 'student-1', lrn: 'LRN-1', person: { firstName: 'A', lastName: 'Learner' } },
+    }]);
+    const enrollment = { findMany: jest.fn().mockResolvedValue([]) };
+    const assessment = { findMany: jest.fn().mockResolvedValue([]) };
+    const payment = { findMany: jest.fn().mockResolvedValue([]) };
+    const tx = { guardianStudent: { findMany: guardianStudent }, enrollment, assessment, payment } as any;
+
+    const result = await buildChildrenPayload(tx, 'guardian-1', 'campus-1');
+
+    expect(result.children).toHaveLength(1);
+    expect(enrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ studentId: 'student-1', campusId: 'campus-1' }),
+    }));
+    expect(assessment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { studentId: 'student-1', campusId: 'campus-1', student: { campusId: 'campus-1' } },
+    }));
+    expect(payment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { studentId: 'student-1', campusId: 'campus-1', student: { campusId: 'campus-1' } },
     }));
   });
 
