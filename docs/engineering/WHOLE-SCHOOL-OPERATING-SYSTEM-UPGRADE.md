@@ -1713,3 +1713,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The paginated query now selects the related assessment's studentId alongside the fee-item name, matching the ownership predicate used when shaping the response. CSV and unpaginated history already selected the owner field.
 
 **Validation status:** Updated query was fetched back and verified. No local tests/builds have been run; CI job execution remains blocked before steps. No merge or production deployment was performed.
+
+
+### Finance payment-list allocation ownership filter (2026-11-21)
+
+**Finding:** The unpaginated finance payment list included allocation details without filtering nested allocation rows to the receipt's campus and learner. Unlike the CSV and paginated history projections, it also mapped the nested rows without checking that the allocated assessment belonged to the receipt's student. Malformed legacy/cross-linked allocation rows could therefore appear in the wrong receipt breakdown.
+
+**Fix committed:** The allocation include now constrains allocation campus and assessment/student campus; response mapping additionally keeps only allocations whose assessment studentId matches the payment studentId.
+
+**Validation status:** Source fetched back and inspected. No local tests/builds have been run; CI job execution remains blocked before steps. No merge or production deployment was performed.
