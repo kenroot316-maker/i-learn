@@ -1844,3 +1844,9 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** Campus and network database queries now order by `createdAt DESC, id DESC`; the merged network feed uses the same timestamp-then-ID comparator. A focused unit spec covers newest-first ordering and deterministic equal-timestamp tie-breaking.
 
 **Validation status:** Source, test, and documentation will be fetched back and checked. Local tests/builds have not been run. No merge or production deployment was performed.
+
+
+### Coursework submission compile-time correction
+- Review found the submit handler passed six arguments to `writeAnswers()`, while the method accepts five. This is a TypeScript argument-count error and can fail API typecheck/build.
+- Removed the stray `caller.sub` argument; attachment ownership remains validated separately by `assertAssetsExist()` before the submission is persisted.
+- Fetch-back verification is required; automated typecheck/tests remain subject to CI runner availability.
