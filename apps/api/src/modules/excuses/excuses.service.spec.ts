@@ -428,6 +428,14 @@ describe('ExcusesService parent reads — guardian link isolation', () => {
 
     await service(tx).list(CAMPUS, {} as never, parentCaller as never);
 
+    // Queue priority must be applied by PostgreSQL before pagination, not
+    // after the newest-N window has already excluded older pending letters.
+    expect(tx.excuseLetter.findMany).toHaveBeenCalledWith({
+      where: { campusId: CAMPUS, studentId: { in: ['s-1'] } },
+      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+      take: 100,
+    });
+
     expect(tx.guardian.findFirst).toHaveBeenCalledWith({
       where: { userId: parentCaller.sub, campusId: CAMPUS },
       select: { id: true },
