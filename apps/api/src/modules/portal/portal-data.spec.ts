@@ -508,7 +508,7 @@ describe('buildFinancePayload allocation ledger', () => {
 
     expect(payload.assessmentTotal).toBe(200);
     expect(payload.paid).toBe(150);
-    expect(payload.balance).toBe(70);
+    expect(payload.balance).toBe(50);
     expect(payload.assessments.map((a) => ({ id: a.id, paid: a.paid, balance: a.balance }))).toEqual([
       { id: 'assessment-ay1', paid: 100, balance: 0 },
       { id: 'assessment-ay2', paid: 50, balance: 50 },
