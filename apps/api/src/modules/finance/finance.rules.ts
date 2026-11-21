@@ -172,3 +172,19 @@ export function assertBulkScopeFields(scope: string, sectionId?: string, gradeLe
   }
   throw new BadRequestException('scope must be SECTION or GRADE_LEVEL.');
 }
+
+
+/**
+ * Descending (paidAt, id) keyset cursor. The strict tuple comparison prevents
+ * duplicate or skipped rows when several receipts share the same timestamp.
+ */
+export function paymentHistoryCursorFilter(cursorPaidAt: Date, cursorId: string): {
+  OR: Array<{ paidAt: { lt: Date } } | { paidAt: Date; id: { lt: string } }>;
+} {
+  return {
+    OR: [
+      { paidAt: { lt: cursorPaidAt } },
+      { paidAt: cursorPaidAt, id: { lt: cursorId } },
+    ],
+  };
+}
