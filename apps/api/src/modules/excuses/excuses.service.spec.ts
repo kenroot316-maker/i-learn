@@ -332,6 +332,7 @@ describe('ExcusesService.submit — guardian ownership and the duplicate rule', 
         status: ExcuseStatus.PENDING,
       }),
     });
+    expect(tx.guardianStudent.$queryRaw).toHaveBeenCalled();
     expect(view.status).toBe(ExcuseStatus.PENDING);
     expect(view.studentName).toBe('Maria Santos');
     expect(view.date).toBe('2026-10-13');
