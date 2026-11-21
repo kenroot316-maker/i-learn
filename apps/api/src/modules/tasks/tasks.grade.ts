@@ -349,7 +349,7 @@ export interface AggregateInput {
 export interface AggregateRow {
   taskId: string;
   enrollmentId: string;
-  /** Latest attempt number; a learner contributes only their newest attempt. */
+  /** Attempt number used to select the newest graded result for this task. */
   attempt: number;
   /** The graded score, or null when nothing has been graded for this student yet. */
   score: number | null;
