@@ -31,12 +31,12 @@ export interface CurrentEnrollment {
 }
 
 /** Latest enrollment of a student (ordered by AY start), with section + AY. */
-export async function currentEnrollment(tx: Tx, studentId: string): Promise<CurrentEnrollment | null> {
+export async function currentEnrollment(tx: Tx, studentId: string, campusId: string): Promise<CurrentEnrollment | null> {
   const rows = await tx.enrollment.findMany({
     // Schedule/profile "current enrollment" must never select a withdrawn,
     // transferred, completed, or otherwise inactive historical row merely
     // because its academic year sorts newest.
-    where: { studentId, status: 'ENROLLED' },
+    where: { studentId, campusId, status: 'ENROLLED', student: { campusId }, section: { campusId } },
     select: {
       id: true,
       status: true,
@@ -53,7 +53,7 @@ export async function currentEnrollment(tx: Tx, studentId: string): Promise<Curr
 export async function buildStudentProfile(tx: Tx, student: ResolvedStudent) {
   const [campus, enrollment] = await Promise.all([
     tx.campus.findUnique({ where: { id: student.campusId }, select: { id: true, name: true } }),
-    currentEnrollment(tx, student.id),
+    currentEnrollment(tx, student.id, student.campusId),
   ]);
   return {
     student: {
@@ -143,16 +143,16 @@ export interface GradesPayload {
   }>;
 }
 
-export async function buildGradesPayload(tx: Tx, studentId: string): Promise<GradesPayload> {
+export async function buildGradesPayload(tx: Tx, studentId: string, campusId: string): Promise<GradesPayload> {
   const enrollments = await tx.enrollment.findMany({
-    where: { studentId },
+    where: { studentId, campusId, student: { campusId }, section: { campusId } },
     select: { id: true },
   });
   const enrollmentIds = enrollments.map((e) => e.id);
   if (!enrollmentIds.length) return { terms: [] };
 
   const grades = await tx.grade.findMany({
-    where: { enrollmentId: { in: enrollmentIds } },
+    where: { campusId, enrollmentId: { in: enrollmentIds } },
     include: {
       subject: {
         select: {
@@ -396,8 +396,8 @@ export interface AttendancePayload {
   }>;
 }
 
-export async function buildAttendancePayload(tx: Tx, studentId: string): Promise<AttendancePayload> {
-  const enrollments = await tx.enrollment.findMany({ where: { studentId }, select: { id: true } });
+export async function buildAttendancePayload(tx: Tx, studentId: string, campusId: string): Promise<AttendancePayload> {
+  const enrollments = await tx.enrollment.findMany({ where: { studentId, campusId, student: { campusId }, section: { campusId } }, select: { id: true } });
   if (!enrollments.length) {
     // Month label follows the Manila calendar, not the server clock.
     const today = manilaDayOf(new Date());
@@ -417,6 +417,7 @@ export async function buildAttendancePayload(tx: Tx, studentId: string): Promise
   const [monthRecords, records] = await Promise.all([
     tx.attendanceRecord.findMany({
       where: {
+        campusId,
         enrollmentId: { in: enrollments.map((e) => e.id) },
         loadId: null, // Daily attendance summary is homeroom-only; subject marks remain in recent activity.
         date: { gte: monthStart, lt: monthEnd },
@@ -424,7 +425,7 @@ export async function buildAttendancePayload(tx: Tx, studentId: string): Promise
       select: { status: true },
     }),
     tx.attendanceRecord.findMany({
-      where: { enrollmentId: { in: enrollments.map((e) => e.id) } },
+      where: { campusId, enrollmentId: { in: enrollments.map((e) => e.id) } },
       include: { subject: { select: { code: true, name: true } } },
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       take: 30,
