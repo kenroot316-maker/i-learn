@@ -616,6 +616,14 @@ async function main() {
   check('a campus administrator can appoint an officer', officer.status === 201,
     `got ${officer.status}: ${errText(officer)}`);
 
+  const parentOfficer = await call(admin.token, `/elections/${managed.id}/officers`, {
+    method: 'POST',
+    body: { userId: campus.parent.user.id, role: 'MEMBER' },
+  });
+  check('a parent account cannot be appointed as an election officer',
+    parentOfficer.status === 404,
+    `got ${parentOfficer.status}: ${errText(parentOfficer)}`);
+
   const officerCanManage = await call(campus.faculty.token, `/elections/${managed.id}/admin`);
   check('the officer can now administer that one election',
     officerCanManage.status === 200,
