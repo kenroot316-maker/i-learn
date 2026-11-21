@@ -1405,12 +1405,17 @@ export class GradingService {
    * `transmuted` belongs to `finalize()` for Basic Ed (it is computed from all
    * three components at once) and is derived on read for College.
    */
-  async pushComponentAggregate(
-    campusId: string,
-    input: PushComponentAggregateInput,
-    caller: AuthUser,
-  ): Promise<PushComponentAggregateResult> {
-    const result = await withTenant(this.prisma, campusId, async (tx) => {
+  async pushComponentAggregate(campusId: string, input: PushComponentAggregateInput, caller: AuthUser): Promise<PushComponentAggregateResult> {
+    const result = await withTenant(this.prisma, campusId, (tx) => this.pushComponentAggregateInTransaction(tx, campusId, input, caller));
+    await this.recordComponentAggregatePush(campusId, caller, input, result.audit);
+    return result.value;
+  }
+
+  /** Execute the gradebook write inside a caller-owned tenant transaction. */
+  async pushComponentAggregateInTransaction(tx: Tx, campusId: string, input: PushComponentAggregateInput, caller: AuthUser): Promise<{
+    value: PushComponentAggregateResult;
+    audit: { loadId: string; subjectCode: string; sectionName: string; termCode: string; updated: number; created: number; changes: Array<Record<string, unknown>> };
+  }> {
       const scope = await this.resolveScope(tx, campusId, caller, input.loadId);
       await this.lockGradebookScope(tx, scope);
       this.assertComponentAllowed(scope, input.component);
@@ -1512,33 +1517,21 @@ export class GradingService {
         await this.invalidateReviewFamily(tx, scope);
       }
       return { scope, updated, created, pushed, changes };
-    });
-
-    await this.record(campusId, caller, 'grade.component_pushed', 'Grade', result.scope.loadId, {
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      component: input.component,
-      sourceTaskId: input.sourceTaskId ?? null,
-      updated: result.updated,
-      created: result.created,
-      changes: result.changes,
-    });
-
-    return {
-      loadId: result.scope.loadId,
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      termId: result.scope.termId,
-      component: input.component,
-      pushed: result.pushed,
-      updated: result.updated,
-      // Rows created rather than updated. Non-zero only when this component had
-      // no entry yet for a learner, which is legitimate — it is the same single
-      // row `saveScores` would have created by hand.
-      created: result.created,
+    const value: PushComponentAggregateResult = {
+      loadId: result.scope.loadId, subjectCode: result.scope.subjectCode, sectionName: result.scope.sectionName,
+      termCode: result.scope.termCode, termId: result.scope.termId, component: input.component,
+      pushed: result.pushed, updated: result.updated, created: result.created,
     };
+    return { value, audit: { loadId: result.scope.loadId, subjectCode: result.scope.subjectCode, sectionName: result.scope.sectionName, termCode: result.scope.termCode, updated: result.updated, created: result.created, changes: result.changes } };
+  }
+
+  async recordComponentAggregatePush(campusId: string, caller: AuthUser, input: PushComponentAggregateInput, audit: {
+    loadId: string; subjectCode: string; sectionName: string; termCode: string; updated: number; created: number; changes: Array<Record<string, unknown>>;
+  }): Promise<void> {
+    await this.record(campusId, caller, 'grade.component_pushed', 'Grade', audit.loadId, {
+      subjectCode: audit.subjectCode, sectionName: audit.sectionName, termCode: audit.termCode, component: input.component,
+      sourceTaskId: input.sourceTaskId ?? null, updated: audit.updated, created: audit.created, changes: audit.changes,
+    });
   }
 
   /**
