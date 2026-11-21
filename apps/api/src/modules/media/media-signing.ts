@@ -27,11 +27,12 @@ export interface MediaTokenPayload {
 }
 
 function secret(): string {
-  return (
-    process.env.MEDIA_SIGNING_SECRET ??
-    process.env.JWT_SECRET ??
-    'dev-secret-change-me'
-  );
+  const configured = process.env.MEDIA_SIGNING_SECRET ?? process.env.JWT_SECRET;
+  if (configured?.trim()) return configured;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('MEDIA_SIGNING_SECRET or JWT_SECRET must be configured in production.');
+  }
+  return 'dev-secret-change-me';
 }
 
 function sign(body: string): string {
@@ -64,7 +65,14 @@ export function verifyMediaToken(token: string | undefined): MediaTokenPayload |
 
   const body = token.slice(0, separator);
   const provided = token.slice(separator + 1);
-  const expected = sign(body);
+  let expected: string;
+  try {
+    expected = sign(body);
+  } catch {
+    // Missing production key is a configuration failure, never a reason to
+    // fall back to a public development secret or expose a 500 to token probes.
+    return null;
+  }
 
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
