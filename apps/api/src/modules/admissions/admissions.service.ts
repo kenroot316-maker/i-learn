@@ -118,7 +118,7 @@ export class AdmissionsService {
       if (dto.bannerAssetId) {
         // Serialize attachment with media deletion, which locks the asset
         // FOR UPDATE before checking references.
-        await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${dto.bannerAssetId} FOR KEY SHARE`;
+        await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${dto.bannerAssetId} AND "campusId" = ${campusId} FOR KEY SHARE`;
         const asset = await tx.mediaAsset.findFirst({
           where: { id: dto.bannerAssetId, campusId },
           select: { id: true },
@@ -178,7 +178,7 @@ export class AdmissionsService {
       if (dto.bannerAssetId) {
         // Serialize attachment with media deletion, which locks the asset
         // FOR UPDATE before checking references.
-        await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${dto.bannerAssetId} FOR KEY SHARE`;
+        await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${dto.bannerAssetId} AND "campusId" = ${campusId} FOR KEY SHARE`;
         const asset = await tx.mediaAsset.findFirst({
           where: { id: dto.bannerAssetId, campusId },
           select: { id: true },
