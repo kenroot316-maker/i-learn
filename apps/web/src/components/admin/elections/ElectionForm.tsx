@@ -124,14 +124,14 @@ export function ElectionFormModal({
         title: draft.title.trim(),
         description: draft.description.trim(),
         kind: draft.kind,
-        startsAt: startsAtIso,
-        endsAt: endsAtIso,
-        resultsVisibility: draft.resultsVisibility,
       };
-      // Only send eligibility when it is editable: the API refuses the whole
-      // update if an eligibility field arrives after the seal, so sending it
-      // unchanged would block a perfectly valid title correction.
+      // The election contract (eligibility, voting window, and result
+      // visibility) is sealed once voting opens. Omit those fields so a
+      // harmless title/description edit remains possible after the seal.
       if (!eligibilityFrozen) {
+        payload.startsAt = startsAtIso;
+        payload.endsAt = endsAtIso;
+        payload.resultsVisibility = draft.resultsVisibility;
         payload.eligibleRoles = draft.eligibility.roles;
         payload.eligibleLevelTypes = draft.eligibility.levelTypes;
         payload.eligibleGradeLevels = draft.eligibility.gradeLevels;
@@ -214,12 +214,15 @@ export function ElectionFormModal({
           <Field
             label="Results"
             hint={
-              draft.resultsVisibility === 'LIVE'
-                ? 'A running count, visible while people can still vote.'
-                : 'The tally is published only after the election is closed.'
+              eligibilityFrozen
+                ? 'Locked after the election opens.'
+                : draft.resultsVisibility === 'LIVE'
+                  ? 'A running count, visible while people can still vote.'
+                  : 'The tally is published only after the election is closed.'
             }
           >
             <Select
+              disabled={eligibilityFrozen}
               value={draft.resultsVisibility}
               onChange={(event) =>
                 setDraft({
