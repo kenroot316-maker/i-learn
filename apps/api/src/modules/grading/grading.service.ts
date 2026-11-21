@@ -155,7 +155,15 @@ export class GradingService {
       const ids = enrollments.map((row) => row.id);
       const grades = ids.length
         ? await tx.grade.findMany({
-            where: { campusId, subjectId: scope.subjectId, termId: scope.termId, enrollmentId: { in: ids } },
+            where: {
+              campusId,
+              subjectId: scope.subjectId,
+              termId: scope.termId,
+              enrollmentId: { in: ids },
+              enrollment: { campusId, student: { campusId }, section: { campusId } },
+              subject: { campusId },
+              term: { campusId },
+            },
             include: { lockedBy: { select: { name: true } } },
           })
         : [];
@@ -346,6 +354,9 @@ export class GradingService {
     const finals = await tx.grade.findMany({
       where: {
         campusId: scope.campusId,
+        enrollment: { campusId: scope.campusId, student: { campusId: scope.campusId }, section: { campusId: scope.campusId } },
+        subject: { campusId: scope.campusId },
+        term: { campusId: scope.campusId },
         subjectId: { in: componentIds },
         termId: scope.termId,
         enrollmentId: { in: enrollmentIds },
@@ -716,6 +727,9 @@ export class GradingService {
         const componentFinals = await tx.grade.findMany({
           where: {
             campusId: scope.campusId,
+            enrollment: { campusId: scope.campusId, student: { campusId: scope.campusId }, section: { campusId: scope.campusId } },
+            subject: { campusId: scope.campusId },
+            term: { campusId: scope.campusId },
             subjectId: { in: componentIds },
             termId: scope.termId,
             enrollmentId: { in: ids },
@@ -1736,6 +1750,9 @@ export class GradingService {
       subjectId: scope.subjectId,
       termId: scope.termId,
       enrollmentId: { in: enrollmentIds },
+      enrollment: { campusId: scope.campusId, student: { campusId: scope.campusId }, section: { campusId: scope.campusId } },
+      subject: { campusId: scope.campusId },
+      term: { campusId: scope.campusId },
     };
   }
 
@@ -1746,6 +1763,9 @@ export class GradingService {
       subjectId: { in: [...scope.mapehFamily.components.map((component) => component.subjectId), scope.mapehFamily.parentSubjectId] },
       termId: scope.termId,
       enrollmentId: { in: enrollmentIds },
+      enrollment: { campusId: scope.campusId, student: { campusId: scope.campusId }, section: { campusId: scope.campusId } },
+      subject: { campusId: scope.campusId },
+      term: { campusId: scope.campusId },
     };
   }
 
