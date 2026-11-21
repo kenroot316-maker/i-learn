@@ -193,6 +193,65 @@ async function main() {
 
   const target = seededOpen;
 
+  /* -------------------- candidate eligibility guards ------------------ */
+
+  section('0. Candidate eligibility and usable ballot positions');
+  const inactiveCandidateElection = await createElection(
+    admin,
+    { title: 'Verification election — inactive candidate guard' },
+    [{
+      title: 'President',
+      scope: 'CAMPUS',
+      candidates: [{ personId: personIds[0], displayName: 'Withdrawn Candidate' }],
+    }],
+  );
+  const inactiveCandidateDetail = await call(
+    admin.token,
+    `/elections/${inactiveCandidateElection.id}/admin`,
+  );
+  const inactiveCandidateId = inactiveCandidateDetail.body?.positions?.[0]?.candidates?.[0]?.id;
+  const withdrawn = await call(
+    admin.token,
+    `/elections/${inactiveCandidateElection.id}/candidates/${inactiveCandidateId}`,
+    { method: 'PATCH', body: { status: 'WITHDRAWN' } },
+  );
+  check('candidate can be withdrawn before opening', withdrawn.status === 200,
+    `got ${withdrawn.status}: ${errText(withdrawn)}`);
+  const noActiveCandidateOpen = await call(
+    admin.token,
+    `/elections/${inactiveCandidateElection.id}/open`,
+    { method: 'POST' },
+  );
+  check('an election cannot open when a position has no active candidate',
+    noActiveCandidateOpen.status === 400,
+    `got ${noActiveCandidateOpen.status}: ${errText(noActiveCandidateOpen)}`);
+
+  const wrongRoleElection = await createElection(
+    admin,
+    { title: 'Verification election — faculty candidate role guard' },
+    [{ title: 'President', scope: 'CAMPUS' }],
+  );
+  const wrongRolePosition = await call(
+    admin.token,
+    `/elections/${wrongRoleElection.id}/admin`,
+  );
+  const positionId = wrongRolePosition.body?.positions?.[0]?.id;
+  const nonFacultyCandidate = await call(
+    admin.token,
+    `/elections/${wrongRoleElection.id}/candidates`,
+    {
+      method: 'POST',
+      body: {
+        positionId,
+        userId: admin.user.id,
+        displayName: 'Administrator must not be a faculty candidate',
+      },
+    },
+  );
+  check('an administrator account cannot be registered as a faculty candidate',
+    nonFacultyCandidate.status === 404,
+    `got ${nonFacultyCandidate.status}: ${errText(nonFacultyCandidate)}`);
+
   /* ------------------------- 1. cross-tenant -------------------------- */
 
   section('1. Cross-tenant isolation');
