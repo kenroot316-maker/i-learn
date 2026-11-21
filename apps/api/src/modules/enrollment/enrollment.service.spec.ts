@@ -3,6 +3,22 @@ import { EnrollmentStatus } from '@prisma/client';
 import { EnrollmentService } from './enrollment.service';
 
 describe('EnrollmentService capacity enforcement', () => {
+
+  it('uses a transaction-scoped lock keyed by learner and academic year', async () => {
+    const queryRawUnsafe = jest.fn().mockResolvedValue([]);
+    const service = new EnrollmentService({} as never, {} as never);
+
+    await (service as any).lockStudentEnrollment(
+      { $queryRawUnsafe },
+      'student-1',
+      'year-1',
+    );
+
+    expect(queryRawUnsafe).toHaveBeenCalledWith(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      'enrollment:student-1:year-1',
+    );
+  });
   it('rejects reactivating an inactive enrollment when its section is already full', async () => {
     const enrollmentUpdate = jest.fn();
     const tx = {
