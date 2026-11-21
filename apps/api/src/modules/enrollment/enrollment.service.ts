@@ -370,8 +370,31 @@ export class EnrollmentService {
 
   async profile(campusId: string, studentId: string) {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const student = await tx.student.findUnique({
-        where: { id: studentId },
+      // Stabilize the learner's campus identity before any profile data is read.
+      const identity = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT s."id"
+        FROM "Student" s
+        WHERE s."id" = ${studentId}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF s
+      `;
+      if (!identity.length) throw new NotFoundException('Student not found');
+
+      // GuardianStudent is not independently tenant-RLS protected. Lock only
+      // links whose Guardian and Student both belong to this campus.
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT gs."id"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."studentId" = ${studentId}
+          AND g."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs, g, s
+      `;
+
+      const student = await tx.student.findFirst({
+        where: { id: studentId, campusId },
         include: { person: true, campus: { select: { id: true, name: true } } },
       });
       if (!student) throw new NotFoundException('Student not found');
@@ -467,6 +490,24 @@ export class EnrollmentService {
         include: { adviser: { select: { name: true } }, academicYear: true, campus: true },
       });
       if (!section) throw new NotFoundException('Section not found');
+
+      // GuardianStudent has no standalone tenant policy; lock the roster's
+      // valid campus-local guardian links before the nested relation is read.
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT gs."id"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        INNER JOIN "Enrollment" e ON e."studentId" = s."id"
+        INNER JOIN "Section" sec ON sec."id" = e."sectionId"
+        WHERE e."sectionId" = ${sectionId}
+          AND e."status" = ${EnrollmentStatus.ENROLLED}::"EnrollmentStatus"
+          AND e."campusId" = ${campusId}
+          AND sec."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+          AND g."campusId" = ${campusId}
+        FOR KEY SHARE OF gs, g, s
+      `;
 
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId, status: EnrollmentStatus.ENROLLED },
