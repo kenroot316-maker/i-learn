@@ -36,7 +36,7 @@ export async function currentEnrollment(tx: Tx, studentId: string, campusId: str
     // Schedule/profile "current enrollment" must never select a withdrawn,
     // transferred, completed, or otherwise inactive historical row merely
     // because its academic year sorts newest.
-    where: { studentId, campusId, status: 'ENROLLED', student: { campusId }, section: { campusId } },
+    where: { studentId, campusId, status: 'ENROLLED', student: { campusId }, section: { campusId }, academicYear: { campusId } },
     select: {
       id: true,
       status: true,
@@ -86,7 +86,7 @@ export async function buildSchedulePayload(tx: Tx, student: ResolvedStudent) {
   if (!enrollment) return { term: null, section: null, rows: [] };
 
   const loads = await tx.sectionSubject.findMany({
-    where: { sectionId: enrollment.section.id, term: { academicYearId: enrollment.academicYear.id } },
+    where: { campusId: student.campusId, sectionId: enrollment.section.id, term: { campusId: student.campusId, academicYearId: enrollment.academicYear.id } },
     include: {
       subject: { select: { code: true, name: true } },
       faculty: { select: { name: true } },
@@ -174,7 +174,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string, campusId: st
   const termIds = [...new Set(grades.map((grade) => grade.termId))];
   const reviews = loadIds.length && termIds.length
     ? await tx.classRecordReview.findMany({
-        where: { sectionSubjectId: { in: loadIds }, termId: { in: termIds } },
+        where: { campusId, sectionSubjectId: { in: loadIds }, termId: { in: termIds } },
         select: { sectionSubjectId: true, termId: true, status: true },
       })
     : [];
@@ -197,7 +197,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string, campusId: st
     const key = `${grade.enrollment.section.id}:${grade.termId}:${componentIds.join(',')}`;
     if (mapehApproval.has(key)) continue;
     const componentLoads = await tx.sectionSubject.findMany({
-      where: { sectionId: grade.enrollment.section.id, termId: grade.termId, subjectId: { in: componentIds } },
+      where: { campusId, sectionId: grade.enrollment.section.id, termId: grade.termId, subjectId: { in: componentIds } },
       select: { id: true, subjectId: true },
     });
     const componentLoadBySubject = new Map(componentLoads.map((load) => [load.subjectId, load.id]));
@@ -206,7 +206,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string, campusId: st
     const componentLoadIds = componentLoads.map((load) => load.id);
     const componentReviews = componentLoadIds.length
       ? await tx.classRecordReview.findMany({
-          where: { sectionSubjectId: { in: componentLoadIds }, termId: grade.termId, status: 'REVIEWED' },
+          where: { campusId, sectionSubjectId: { in: componentLoadIds }, termId: grade.termId, status: 'REVIEWED' },
           select: { sectionSubjectId: true },
         })
       : [];
@@ -229,6 +229,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string, campusId: st
   const ordinaryLoads = ordinaryGradeScopes.size
     ? await tx.sectionSubject.findMany({
         where: {
+          campusId,
           OR: [...ordinaryGradeScopes.values()].map(({ sectionId, termId }) => ({ sectionId, termId })),
         },
         select: { id: true, sectionId: true, termId: true },
