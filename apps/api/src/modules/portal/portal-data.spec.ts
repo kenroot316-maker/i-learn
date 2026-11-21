@@ -66,7 +66,7 @@ describe('buildGradesPayload MAPEH publication', () => {
       },
     } as any;
 
-    const payload = await buildGradesPayload(tx, 'student-1');
+    const payload = await buildGradesPayload(tx, 'student-1', 'campus-1');
 
     expect(payload.terms).toEqual([]);
     expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -119,7 +119,7 @@ describe('buildGradesPayload MAPEH publication', () => {
       },
     } as any;
 
-    const payload = await buildGradesPayload(tx, 'student-1');
+    const payload = await buildGradesPayload(tx, 'student-1', 'campus-1');
 
     expect(payload.terms[0].subjects).toHaveLength(2);
     expect(payload.terms[0].gwa).toBeNull();
@@ -171,7 +171,7 @@ describe('buildGradesPayload MAPEH publication', () => {
       },
     } as any;
 
-    const payload = await buildGradesPayload(tx, 'student-1');
+    const payload = await buildGradesPayload(tx, 'student-1', 'campus-1');
 
     expect(payload.terms[0].subjects).toHaveLength(3);
     expect(payload.terms[0].gwa).toBe(90);
@@ -214,7 +214,7 @@ describe('buildGradesPayload MAPEH publication', () => {
       },
     } as any;
 
-    const payload = await buildGradesPayload(tx, 'student-1');
+    const payload = await buildGradesPayload(tx, 'student-1', 'campus-1');
 
     expect(payload.terms).toEqual([]);
   });
@@ -262,7 +262,7 @@ describe('buildGradesPayload ordinary grade publication', () => {
       sectionSubject: { findMany: jest.fn().mockResolvedValue([{ id: 'load-math', sectionId: 'sec-1', termId: 'term-q1' }]) },
     } as any;
 
-    const payload = await buildGradesPayload(tx, 'student-1');
+    const payload = await buildGradesPayload(tx, 'student-1', 'campus-1');
 
     expect(payload.terms).toEqual([]);
   });
@@ -306,7 +306,7 @@ describe('buildGradesPayload ordinary grade publication', () => {
       },
     } as any;
 
-    const payload = await buildGradesPayload(tx, 'student-1');
+    const payload = await buildGradesPayload(tx, 'student-1', 'campus-1');
 
     expect(payload.terms).toEqual([]);
     expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -358,7 +358,7 @@ describe('buildGradesPayload ordinary grade publication', () => {
       },
     } as any;
 
-    const payload = await buildGradesPayload(tx, 'student-1');
+    const payload = await buildGradesPayload(tx, 'student-1', 'campus-1');
 
     expect(payload.terms).toEqual([]);
   });
@@ -377,18 +377,18 @@ describe('currentEnrollment', () => {
       enrollment: { findMany: jest.fn().mockResolvedValue([active]) },
     } as any;
 
-    await expect(currentEnrollment(tx, 'student-1')).resolves.toEqual(active);
+    await expect(currentEnrollment(tx, 'student-1', 'campus-1')).resolves.toEqual(active);
     expect(tx.enrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { studentId: 'student-1', status: 'ENROLLED' },
+      where: { studentId: 'student-1', campusId: 'campus-1', status: 'ENROLLED', student: { campusId: 'campus-1' }, section: { campusId: 'campus-1' } },
     }));
   });
 
   it('returns null when the learner has no active enrollment', async () => {
     const tx = { enrollment: { findMany: jest.fn().mockResolvedValue([]) } } as any;
 
-    await expect(currentEnrollment(tx, 'student-1')).resolves.toBeNull();
+    await expect(currentEnrollment(tx, 'student-1', 'campus-1')).resolves.toBeNull();
     expect(tx.enrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { studentId: 'student-1', status: 'ENROLLED' },
+      where: { studentId: 'student-1', campusId: 'campus-1', status: 'ENROLLED', student: { campusId: 'campus-1' }, section: { campusId: 'campus-1' } },
     }));
   });
 });
@@ -417,7 +417,7 @@ describe('buildAttendancePayload monthly summary', () => {
       attendanceRecord: { findMany },
     } as any;
 
-    const payload = await buildAttendancePayload(tx, 'student-1');
+    const payload = await buildAttendancePayload(tx, 'student-1', 'campus-1');
 
     expect(payload.summary.total).toBe(407);
     expect(payload.summary.PRESENT).toBe(405);
@@ -429,6 +429,7 @@ describe('buildAttendancePayload monthly summary', () => {
     expect(findMany).toHaveBeenCalledTimes(2);
     expect(findMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
       where: expect.objectContaining({
+        campusId: 'campus-1',
         enrollmentId: { in: ['enr-1'] },
         loadId: null,
         date: expect.objectContaining({ gte: expect.any(Date), lt: expect.any(Date) }),
