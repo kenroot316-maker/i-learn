@@ -8,6 +8,7 @@ import {
   assertVoidable,
   filterOwnedRefunds,
   paymentHistoryCursorFilter,
+  ownedAllocationAmounts,
   BULK_ASSESSMENT_CAP,
   pickBulkTargets,
   round2,
@@ -321,4 +322,22 @@ describe('assertFinanceCalendarDay — strict report dates', () => {
       expect(() => assertFinanceCalendarDay(value)).toThrow(BadRequestException);
     },
   );
+});
+
+
+describe('ownedAllocationAmounts — finance ledger ownership', () => {
+  it('counts only allocations against the receipt student own assessments', () => {
+    expect(ownedAllocationAmounts([
+      { amount: 100, assessmentItem: { assessment: { studentId: 'student_a' } } },
+      { amount: 250, assessmentItem: { assessment: { studentId: 'student_b' } } },
+      { amount: 50, assessmentItem: { assessment: { studentId: 'student_a' } } },
+    ], 'student_a')).toEqual([100, 50]);
+  });
+
+  it('returns no allocation credit for another student or an empty list', () => {
+    expect(ownedAllocationAmounts([
+      { amount: 100, assessmentItem: { assessment: { studentId: 'student_b' } } },
+    ], 'student_a')).toEqual([]);
+    expect(ownedAllocationAmounts([], 'student_a')).toEqual([]);
+  });
 });
