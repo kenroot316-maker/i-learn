@@ -1526,7 +1526,7 @@ export class TasksService {
     const prepared = await withTenant(this.prisma, campusId, async (tx) => {
       const initial = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, initial.sectionSubjectId);
-      await tx.$queryRaw`SELECT "id" FROM "SectionSubject" WHERE "id" = ${initial.sectionSubjectId} AND "campusId" = ${campusId} FOR UPDATE`;
+      await this.grading.lockComponentAggregateScope(tx, campusId, initial.sectionSubjectId, caller);
       const candidates = await tx.task.findMany({
         where: { sectionSubjectId: initial.sectionSubjectId, component: initial.component, status: TaskStatus.PUBLISHED, archivedAt: null, ...(options.includeTaskIds?.length ? { id: { in: options.includeTaskIds } } : {}) },
         select: { id: true }, orderBy: { id: 'asc' },
