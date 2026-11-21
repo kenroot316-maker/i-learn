@@ -1047,14 +1047,10 @@ export class FinanceController {
     }
     const where = buildPaymentHistoryWhere(campusId, query);
     if (cursorDate && query.cursorId) {
-      where.AND = [
-        {
-          OR: [
-            { paidAt: { lt: cursorDate } },
-            { paidAt: cursorDate, id: { lt: query.cursorId } },
-          ],
-        },
-      ];
+      const existingAnd = where.AND
+        ? Array.isArray(where.AND) ? where.AND : [where.AND]
+        : [];
+      where.AND = [...existingAnd, paymentHistoryCursorFilter(cursorDate, query.cursorId)];
     }
     return withTenant(this.prisma, campusId, async (tx) => {
       const rows = await tx.payment.findMany({
