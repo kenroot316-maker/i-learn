@@ -473,6 +473,19 @@ export class ElectionsService {
         );
       }
 
+      // Result visibility is also part of the sealed election contract.
+      // Switching AFTER_CLOSE to LIVE once voting begins would expose a running
+      // tally and could influence voters who have not cast their ballots yet.
+      if (
+        election.rollSealedAt &&
+        input.resultsVisibility !== undefined &&
+        input.resultsVisibility !== election.resultsVisibility
+      ) {
+        throw new ConflictException(
+          'Results visibility is sealed — it cannot change after the election opens',
+        );
+      }
+
       const data: Prisma.ElectionUpdateInput = {};
       if (input.title !== undefined) data.title = input.title.trim();
       if (input.description !== undefined) data.description = input.description?.trim() || null;
