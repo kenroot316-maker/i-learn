@@ -950,7 +950,13 @@ export class FinanceController {
           // Items ride along so the receipt modal can print the line items
           // without a second round-trip per receipt.
           assessment: {
-            select: { id: true, academicYearId: true, items: { select: { name: true, amount: true } } },
+            select: {
+              id: true,
+              campusId: true,
+              studentId: true,
+              academicYearId: true,
+              items: { where: { assessment: { campusId, student: { campusId } } }, select: { name: true, amount: true } },
+            },
           },
           receivedBy: { select: { name: true } },
           // Auto-allocation breakdown (v2.1) — how this receipt was applied
@@ -972,6 +978,9 @@ export class FinanceController {
     ).then((rows) =>
       rows.map((row) => ({
         ...row,
+        assessment: row.assessment?.campusId === campusId && row.assessment.studentId === row.studentId
+          ? row.assessment
+          : null,
         allocations: row.allocations.filter((a) => a.assessmentItem.assessment.studentId === row.studentId).map((a) => ({
           assessmentItemId: a.assessmentItemId,
           itemName: a.assessmentItem.name,
@@ -1000,7 +1009,7 @@ export class FinanceController {
           student: {
             select: { lrn: true, person: { select: { firstName: true, lastName: true } } },
           },
-          assessment: { select: { id: true } },
+          assessment: { select: { id: true, campusId: true, studentId: true } },
           receivedBy: { select: { name: true } },
           refunds: {
             where: { campusId, student: { campusId } },
@@ -1093,7 +1102,13 @@ export class FinanceController {
             select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } },
           },
           assessment: {
-            select: { id: true, academicYearId: true, items: { select: { name: true, amount: true } } },
+            select: {
+              id: true,
+              campusId: true,
+              studentId: true,
+              academicYearId: true,
+              items: { where: { assessment: { campusId, student: { campusId } } }, select: { name: true, amount: true } },
+            },
           },
           receivedBy: { select: { name: true } },
           refunds: {
@@ -1120,6 +1135,9 @@ export class FinanceController {
       return {
         items: page.map((row) => ({
           ...row,
+          assessment: row.assessment?.campusId === campusId && row.assessment.studentId === row.studentId
+            ? row.assessment
+            : null,
           refunds: row.refunds.filter((refund) => refund.studentId === row.studentId),
           allocations: row.allocations
             .filter((allocation) => allocation.assessmentItem.assessment.studentId === row.studentId)
