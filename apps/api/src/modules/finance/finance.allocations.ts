@@ -830,7 +830,7 @@ export async function assertStatementAccess(
         AND g."userId" = ${caller.sub}
         AND g."campusId" = ${campusId}
         AND s."campusId" = ${campusId}
-      FOR KEY SHARE OF gs`;
+      FOR KEY SHARE OF gs, g, s`;
     if (!link) throw new ForbiddenException('This student is not linked to your guardian account.');
     return;
   }
