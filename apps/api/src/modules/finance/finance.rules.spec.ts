@@ -19,6 +19,18 @@ import {
  * and the bulk-assessment (H6) scope resolution, without touching Prisma.
  */
 
+describe('filterOwnedRefunds — receipt/student ownership', () => {
+  it('keeps only refunds belonging to the original receipt student', () => {
+    const owned = { id: 'r1', studentId: 'student_a', payment: { studentId: 'student_a' } };
+    const mismatched = { id: 'r2', studentId: 'student_b', payment: { studentId: 'student_a' } };
+    expect(filterOwnedRefunds([owned, mismatched])).toEqual([owned]);
+  });
+
+  it('is empty-safe', () => {
+    expect(filterOwnedRefunds([])).toEqual([]);
+  });
+});
+
 describe('summarizeCollectionsByMethod — net cash by tender', () => {
   it('subtracts refunds from the original tender method without hiding gross receipts', () => {
     expect(summarizeCollectionsByMethod(
