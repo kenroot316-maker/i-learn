@@ -333,24 +333,32 @@ export class PortalController {
       return { role: Role.STUDENT, studentId: student.id, childIds: [student.id] };
     }
     if (caller.role === Role.PARENT) {
-      const guardian = await tx.guardian.findFirst({
-        where: { userId: caller.sub, campusId },
-        select: { id: true, campusId: true },
-      });
+      // Lock the account-to-guardian identity first. Otherwise a concurrent
+      // relink could change which guardian record this account resolves to.
+      const guardians = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT g."id"
+        FROM "Guardian" g
+        WHERE g."userId" = ${caller.sub}
+          AND g."campusId" = ${campusId}
+        FOR KEY SHARE OF g
+      `;
+      const guardian = guardians[0];
       if (!guardian) {
         throw new NotFoundException('No guardian record is linked to this account');
       }
-      // GuardianStudent has no RLS policy. Resolve links with an explicit
-      // student-campus join and hold KEY SHARE locks for this transaction.
-      // This protects every parent portal operation (including payment create
-      // and confirmation) from a concurrent guardian-child unlink.
+      // GuardianStudent has no RLS policy. Explicitly validate and lock all
+      // three records so account relinking, child unlinking, and cross-campus
+      // relationship rows cannot race portal authorization.
       const links = await tx.$queryRaw<Array<{ studentId: string }>>`
         SELECT gs."studentId"
         FROM "GuardianStudent" gs
+        INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
         INNER JOIN "Student" s ON s."id" = gs."studentId"
         WHERE gs."guardianId" = ${guardian.id}
+          AND g."userId" = ${caller.sub}
+          AND g."campusId" = ${campusId}
           AND s."campusId" = ${campusId}
-        FOR KEY SHARE OF gs`;
+        FOR KEY SHARE OF gs, g, s`;
       return { role: Role.PARENT, guardianId: guardian.id, childIds: links.map((link) => link.studentId) };
     }
     throw new ForbiddenException('Portal access requires a student or parent account');
