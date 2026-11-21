@@ -33,6 +33,7 @@ import {
   orderOptions,
   questionAnalytics,
   submissionTiming,
+  taskStudentOverrideKey,
   type AggregateRow,
   type GradableAnswer,
   type GradableQuestion,
@@ -1604,9 +1605,17 @@ export class TasksService {
     });
     const overrides = await tx.taskStudentOverride.findMany({
       where: { task: { sectionSubjectId: loadId } },
-      select: { studentId: true, excused: true },
+      select: { taskId: true, studentId: true, excused: true },
     });
-    const excused = new Set(overrides.filter((row) => row.excused).map((row) => row.studentId));
+    // An accommodation belongs to one task/learner pair, not every task in the load.
+    const excusedTaskStudents = new Set(
+      overrides
+        .filter((row) => row.excused)
+        .map((row) => taskStudentOverrideKey(row.taskId, row.studentId)),
+    );
+    const excusedStudentIds = new Set(
+      overrides.filter((row) => row.excused).map((row) => row.studentId),
+    );
     const studentByEnrollment = new Map(enrollments.map((row) => [row.id, row.studentId]));
 
     const rows: AggregateRow[] = changes.map((change) => ({
@@ -1614,7 +1623,9 @@ export class TasksService {
       enrollmentId: change.enrollmentId,
       score: change.score,
       status: change.status,
-      excused: excused.has(studentByEnrollment.get(change.enrollmentId) ?? ''),
+      excused: excusedTaskStudents.has(
+        taskStudentOverrideKey(change.taskId, studentByEnrollment.get(change.enrollmentId) ?? ''),
+      ),
     }));
 
     const aggregated = aggregateAll(
@@ -1638,7 +1649,7 @@ export class TasksService {
           percent: result.percent,
           countedTasks: result.counted.length,
           excluded: result.excluded,
-          excused: excused.has(enrollment.studentId),
+          excused: excusedStudentIds.has(enrollment.studentId),
         };
       })
       .filter((row): row is NonNullable<typeof row> => row !== null);
