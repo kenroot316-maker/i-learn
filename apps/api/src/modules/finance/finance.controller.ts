@@ -526,7 +526,7 @@ export class FinanceController {
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           select: { id: true, studentId: true, items: { where: { assessment: { campusId } }, orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } } },
         }),
-        tx.payment.count({ where: { campusId, status: PaymentStatus.PENDING } }),
+        tx.payment.count({ where: { campusId, student: { campusId }, status: PaymentStatus.PENDING } }),
       ]);
 
       const assessmentIds = assessments.map((assessment) => assessment.id);
@@ -638,7 +638,7 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   listFeeItems(@Query() query: ListFeeItemsDto) {
     const campusId = requireTenantCampusId();
-    const where: Prisma.FeeItemWhereInput = {};
+    const where: Prisma.FeeItemWhereInput = { campusId };
     if (query.gradeLevel) where.gradeLevel = query.gradeLevel;
     if (typeof query.active === 'boolean') where.active = query.active;
     return withTenant(this.prisma, campusId, (tx) =>
@@ -709,7 +709,7 @@ export class FinanceController {
     @Query('ayId') ayId?: string,
   ) {
     const campusId = requireTenantCampusId();
-    const where: Prisma.AssessmentWhereInput = { campusId };
+    const where: Prisma.AssessmentWhereInput = { campusId, student: { campusId } };
     if (studentId) where.studentId = studentId;
     if (ayId) where.academicYearId = ayId;
     return withTenant(this.prisma, campusId, async (tx) => {
@@ -909,7 +909,7 @@ export class FinanceController {
       });
       const enrolled = await tx.enrollment.groupBy({
         by: ['sectionId'],
-        where: { status: EnrollmentStatus.ENROLLED, section: { campusId } },
+        where: { status: EnrollmentStatus.ENROLLED, campusId, student: { campusId }, section: { campusId }, academicYear: { campusId } }, 
         _count: { _all: true },
       });
       const countBySection = new Map(enrolled.map((row) => [row.sectionId, row._count._all]));
@@ -923,7 +923,7 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   listPayments(@Query() query: ListPaymentsDto) {
     const campusId = requireTenantCampusId();
-    const where: Prisma.PaymentWhereInput = { campusId };
+    const where: Prisma.PaymentWhereInput = { campusId, student: { campusId } };
     if (query.method) where.method = query.method;
     if (query.status) where.status = query.status;
     if (query.from || query.to) {
