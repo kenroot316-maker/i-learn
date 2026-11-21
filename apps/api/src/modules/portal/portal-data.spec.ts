@@ -432,6 +432,7 @@ describe('buildAttendancePayload monthly summary', () => {
       where: expect.objectContaining({
         campusId: 'campus-1',
         enrollmentId: { in: ['enr-1'] },
+        enrollment: { campusId: 'campus-1', studentId: 'student-1', student: { campusId: 'campus-1' }, section: { campusId: 'campus-1' } },
         loadId: null,
         date: expect.objectContaining({ gte: expect.any(Date), lt: expect.any(Date) }),
       }),
