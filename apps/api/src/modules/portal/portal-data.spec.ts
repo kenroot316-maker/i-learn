@@ -489,6 +489,12 @@ describe('buildFinancePayload allocation ledger', () => {
       { id: 'assessment-ay1', paid: 100, balance: 0 },
       { id: 'assessment-ay2', paid: 30, balance: 70 },
     ]);
+    expect(tx.assessment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { studentId: 'student-1', campusId: 'campus-1', student: { campusId: 'campus-1' } },
+    }));
+    expect(tx.academicYear.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: { in: ['ay-1', 'ay-2'] }, campusId: 'campus-1' },
+    }));
     expect(tx.payment.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { studentId: 'student-1', campusId: 'campus-1', student: { campusId: 'campus-1' } },
       include: {
@@ -517,7 +523,7 @@ describe('buildFinancePayload allocation ledger', () => {
       academicYear: { findMany: jest.fn().mockResolvedValue([{ id: 'ay-1', code: '2026-2027' }]) },
     } as any;
 
-    const payload = await buildFinancePayload(tx, 'student-1');
+    const payload = await buildFinancePayload(tx, 'student-1', 'campus-1');
 
     expect(payload.paid).toBe(150);
     expect(payload.balance).toBe(0);
