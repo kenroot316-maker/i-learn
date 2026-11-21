@@ -465,10 +465,19 @@ describe('buildFinancePayload allocation ledger', () => {
       { id: 'assessment-ay1', academicYearId: 'ay-1', total: 100, items: [{ id: 'item-1', name: 'Tuition', amount: 100 }] },
       { id: 'assessment-ay2', academicYearId: 'ay-2', total: 100, items: [{ id: 'item-2', name: 'Tuition', amount: 100 }] },
     ];
-    const payment = (id: string, amount: number, status: string, allocations: any[]) => ({
-      id, orNumber: `OR-${id}`, amount, status, method: 'CASH',
+    const payment = (id: string, amount: number, status: string, allocations: any[], assessmentId: string | null = null) => ({
+      id, orNumber: `OR-${id}`, amount, status, method: 'CASH', assessmentId,
       reference: null, note: null, paidAt: new Date('2026-11-20T00:00:00.000Z'),
-      allocations,
+      allocations: allocations.map((allocation, index) => ({
+        amount: allocation.amount,
+        assessmentItemId: allocation.assessmentItemId ?? `item-${id}-${index}`,
+        assessmentItem: {
+          assessmentId: allocation.assessmentItem.assessmentId,
+          assessment: {
+            studentId: allocation.assessmentItem.assessmentId === 'another-student-assessment' ? 'student-2' : 'student-1',
+          },
+        },
+      })),
     });
     const payments = [
       payment('fifo', 150, 'CONFIRMED', [
@@ -515,10 +524,50 @@ describe('buildFinancePayload allocation ledger', () => {
       include: {
         allocations: {
           where: { campusId: 'campus-1', assessmentItem: { assessment: { campusId: 'campus-1', studentId: 'student-1' } } },
-          select: { amount: true, assessmentItem: { select: { assessmentId: true } } },
+          select: {
+            amount: true,
+            assessmentItemId: true,
+            assessmentItem: {
+              select: {
+                assessmentId: true,
+                assessment: { select: { studentId: true } },
+              },
+            },
+          },
         },
       },
     }));
+  });
+
+  it('reconstructs legacy confirmed receipts without allocation rows into the portal balance', async () => {
+    const tx = {
+      assessment: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'assessment-legacy', academicYearId: 'ay-1', total: 100, items: [{ id: 'item-legacy', name: 'Tuition', amount: 100 }] },
+        ]),
+      },
+      payment: {
+        findMany: jest.fn().mockResolvedValue([{
+          id: 'legacy-receipt',
+          orNumber: 'OR-LEGACY',
+          amount: 40,
+          assessmentId: null,
+          status: 'CONFIRMED',
+          method: 'CASH',
+          reference: null,
+          note: null,
+          paidAt: new Date('2026-10-01T00:00:00.000Z'),
+          allocations: [],
+        }]),
+      },
+      academicYear: { findMany: jest.fn().mockResolvedValue([{ id: 'ay-1', code: '2026-2027' }]) },
+    } as any;
+
+    const payload = await buildFinancePayload(tx, 'student-1', 'campus-1');
+
+    expect(payload.paid).toBe(40);
+    expect(payload.balance).toBe(60);
+    expect(payload.assessments[0]).toMatchObject({ id: 'assessment-legacy', paid: 40, balance: 60 });
   });
 
   it('does not turn unallocated overpayment credit into a negative balance', async () => {
