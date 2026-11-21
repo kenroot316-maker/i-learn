@@ -289,11 +289,17 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user, campusId);
-      // GuardianStudent has no RLS policy — verify the link explicitly.
-      const link = await tx.guardianStudent.findFirst({
-        where: { guardianId: identity.guardianId!, studentId: id, student: { campusId } },
-        select: { studentId: true },
-      });
+      // GuardianStudent has no RLS policy — verify and lock the link
+      // explicitly. FOR KEY SHARE prevents a concurrent unlink from deleting
+      // the relationship between authorization and child-detail reads.
+      const [link] = await tx.$queryRaw<Array<{ guardianId: string; studentId: string }>>`
+        SELECT gs."guardianId", gs."studentId"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."guardianId" = ${identity.guardianId!}
+          AND gs."studentId" = ${id}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs`;
       if (!link) throw new NotFoundException('Child not found');
       const detail = await buildChildDetail(tx, id);
       if (!detail) throw new NotFoundException('Child not found');
