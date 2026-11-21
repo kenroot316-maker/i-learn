@@ -107,7 +107,11 @@ const caller = { sub: 'faculty-user-1', email: 'faculty@aass.local', role: 'FACU
 function mockPrisma(tx: Record<string, unknown>) {
   return {
     $transaction: (fn: (mock: unknown) => unknown) =>
-      Promise.resolve(fn({ $executeRaw: async () => 0, ...tx })),
+      Promise.resolve(fn({
+        $executeRaw: async () => 0,
+        $queryRaw: async () => [{ id: 'ex-1' }],
+        ...tx,
+      })),
   };
 }
 
@@ -159,6 +163,12 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
     };
 
     const result = await service(tx).decide(CAMPUS, 'ex-1', { status: 'APPROVED' }, caller as never);
+
+    // The decision transaction locks the campus-owned letter before reading
+    // its status, so competing reviewers cannot both decide a PENDING row.
+    expect(tx.excuseLetter.findFirst).toHaveBeenCalledWith({
+      where: { id: 'ex-1', campusId: CAMPUS },
+    });
 
     expect(updateMany).toHaveBeenCalledWith({
       where: {
