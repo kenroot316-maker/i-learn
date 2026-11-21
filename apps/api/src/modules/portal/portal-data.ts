@@ -536,14 +536,21 @@ export async function buildFinancePayload(tx: Tx, studentId: string, campusId: s
   // coverage first, then reconstruct legacy confirmed receipt credit that has
   // no allocation rows. Otherwise the family portal can show a larger balance
   // than the finance desk for the exact same student ledger.
-  const statementItems = assessments.flatMap((assessment) =>
-    assessment.items.map((item) => ({
-      id: item.id,
-      assessmentId: assessment.id,
-      name: item.name,
-      amount: item.amount,
-    })),
-  );
+  const statementItems = [...assessments]
+    .sort((a, b) =>
+      new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime() ||
+      a.id.localeCompare(b.id),
+    )
+    .flatMap((assessment) =>
+      [...assessment.items]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((item) => ({
+          id: item.id,
+          assessmentId: assessment.id,
+          name: item.name,
+          amount: item.amount,
+        })),
+    );
   const studentAssessmentIds = new Set(assessments.map((assessment) => assessment.id));
   const confirmedCoverage = new Map<string, number>();
   for (const payment of payments) {
