@@ -116,7 +116,13 @@ export class AdmissionsService {
         if (!year) throw new BadRequestException('The selected academic year does not belong to this campus.');
       }
       if (dto.bannerAssetId) {
-        const asset = await tx.mediaAsset.findFirst({ where: { id: dto.bannerAssetId, campusId }, select: { id: true } });
+        // Serialize attachment with media deletion, which locks the asset
+        // FOR UPDATE before checking references.
+        await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${dto.bannerAssetId} FOR KEY SHARE`;
+        const asset = await tx.mediaAsset.findFirst({
+          where: { id: dto.bannerAssetId, campusId },
+          select: { id: true },
+        });
         if (!asset) throw new BadRequestException('The selected banner asset does not belong to this campus.');
       }
       return tx.admissionWindow.create({
@@ -170,7 +176,13 @@ export class AdmissionsService {
         }
       }
       if (dto.bannerAssetId) {
-        const asset = await tx.mediaAsset.findFirst({ where: { id: dto.bannerAssetId, campusId }, select: { id: true } });
+        // Serialize attachment with media deletion, which locks the asset
+        // FOR UPDATE before checking references.
+        await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${dto.bannerAssetId} FOR KEY SHARE`;
+        const asset = await tx.mediaAsset.findFirst({
+          where: { id: dto.bannerAssetId, campusId },
+          select: { id: true },
+        });
         if (!asset) throw new BadRequestException('The selected banner asset does not belong to this campus.');
       }
       const after = await tx.admissionWindow.update({
