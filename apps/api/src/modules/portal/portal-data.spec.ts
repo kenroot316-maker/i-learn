@@ -71,6 +71,7 @@ describe('buildGradesPayload MAPEH publication', () => {
     expect(payload.terms).toEqual([]);
     expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
+        campusId: 'campus-1',
         sectionId: 'sec-1',
         termId: 'term-q1',
         subjectId: { in: ['sub-arts', 'sub-music'] },
@@ -310,7 +311,7 @@ describe('buildGradesPayload ordinary grade publication', () => {
 
     expect(payload.terms).toEqual([]);
     expect(tx.sectionSubject.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { OR: [{ sectionId: 'sec-1', termId: 'term-q1' }] },
+      where: { campusId: 'campus-1', OR: [{ sectionId: 'sec-1', termId: 'term-q1' }] },
     }));
   });
 
@@ -379,7 +380,7 @@ describe('currentEnrollment', () => {
 
     await expect(currentEnrollment(tx, 'student-1', 'campus-1')).resolves.toEqual(active);
     expect(tx.enrollment.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { studentId: 'student-1', campusId: 'campus-1', status: 'ENROLLED', student: { campusId: 'campus-1' }, section: { campusId: 'campus-1' } },
+      where: { studentId: 'student-1', campusId: 'campus-1', status: 'ENROLLED', student: { campusId: 'campus-1' }, section: { campusId: 'campus-1' }, academicYear: { campusId: 'campus-1' } },
     }));
   });
 
