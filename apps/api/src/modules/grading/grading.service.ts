@@ -580,7 +580,9 @@ export class GradingService {
       // C3 audit context — what the record looked like before the transmute.
       const reviewBefore = await tx.classRecordReview.findFirst({
         where: {
-          sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          campusId: scope.campusId,
+          sectionSubjectId: scope.loadId,
+          termId: scope.termId,
         },
         select: { status: true },
       });
@@ -882,7 +884,9 @@ export class GradingService {
       // submits the record for the principal/registrar review.
       const review = await tx.classRecordReview.findFirst({
         where: {
-          sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          campusId: scope.campusId,
+          sectionSubjectId: scope.loadId,
+          termId: scope.termId,
         },
         select: { status: true, reviewedByName: true },
       });
@@ -982,7 +986,9 @@ export class GradingService {
       }
       const existing = await tx.classRecordReview.findFirst({
         where: {
-          sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          campusId: scope.campusId,
+          sectionSubjectId: scope.loadId,
+          termId: scope.termId,
         },
         select: { status: true },
       });
