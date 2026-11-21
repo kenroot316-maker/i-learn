@@ -9,10 +9,7 @@ import {
   AcademicLevelType,
   ApplicantDocumentStatus,
   Prisma,
-  Role,
 } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
-import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../common/prisma.service';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
@@ -46,7 +43,7 @@ const MAX_PAGE = 200;
  * Every statement on the five admissions tables runs inside withTenant(), so
  * RLS scopes it — same as the public half. What this half ADDS is the one
  * write the public half may never do: approval, which provisions a Person + a
- * Student (and, when the application carries an email to hang one on, a login)
+ * Student (without creating an account from guardian contact details)
  * inside the same transaction that marks the application APPROVED. Nothing
  * touches a permanent identity table before that moment (docs/08 §4.2).
  *
@@ -987,7 +984,7 @@ export class AdmissionsService {
       throw error;
     }
 
-lready fits.
+    // Draft enrollment is created only when an eligible section has capacity.
     const window_ = await tx.admissionWindow.findFirstOrThrow({
       where: { id: application.windowId },
       select: { academicYearId: true },
