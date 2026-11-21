@@ -263,6 +263,16 @@ export class ExcusesService {
     const decision: Decision = dto.status;
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize competing approve/reject requests. Without a row lock, two
+      // reviewers can both read PENDING and each apply a different verdict;
+      // the later update would overwrite the first after attendance side
+      // effects have already run.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "ExcuseLetter"
+        WHERE "id" = ${id} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Excuse letter not found.');
+
       const letter = await tx.excuseLetter.findFirst({ where: { id, campusId } });
       if (!letter) throw new NotFoundException('Excuse letter not found.');
 
