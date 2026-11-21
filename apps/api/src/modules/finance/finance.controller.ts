@@ -1067,7 +1067,13 @@ export class FinanceController {
             select: { id: true, academicYearId: true, items: { select: { name: true, amount: true } } },
           },
           receivedBy: { select: { name: true } },
+          refunds: {
+            where: { campusId, student: { campusId } },
+            orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
+            select: { id: true, amount: true, refundedAt: true, actorName: true, reason: true, studentId: true },
+          },
           allocations: {
+            where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             select: {
               assessmentItemId: true,
@@ -1085,6 +1091,7 @@ export class FinanceController {
       return {
         items: page.map((row) => ({
           ...row,
+          refunds: row.refunds.filter((refund) => refund.studentId === row.studentId),
           allocations: row.allocations.map((allocation) => ({
             assessmentItemId: allocation.assessmentItemId,
             itemName: allocation.assessmentItem.name,
