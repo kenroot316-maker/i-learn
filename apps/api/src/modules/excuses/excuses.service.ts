@@ -122,6 +122,15 @@ export class ExcusesService {
       // SUPER_ADMIN submits without a Guardian row (testing path) — the campus
       // check above is still the gate.
 
+      // Serialize submissions for this student. The pending-duplicate check
+      // below is otherwise check-then-insert: two concurrent parent requests
+      // can both observe no letter and create duplicate PENDING rows.
+      const [studentLock] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Student"
+        WHERE "id" = ${dto.studentId} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!studentLock) throw new NotFoundException('Student not found in this campus.');
+
       const duplicate = await tx.excuseLetter.findFirst({
         where: { campusId, studentId: dto.studentId, date, status: ExcuseStatus.PENDING },
         select: { id: true },
