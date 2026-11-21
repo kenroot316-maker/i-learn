@@ -1704,3 +1704,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** Added explicit active-campus predicates to fee-item, assessment, and payment listing queries; pending payment counts now require a campus-owned Student; finance section headcounts now require campus ownership on Enrollment, Student, Section, and AcademicYear. Existing campus scoping remains in place.
 
 **Validation status:** Controller changes were fetched back and inspected. Local tests/builds have not been run. CI remains blocked before job steps; this change is not yet test-verified. No merge or production deployment was performed.
+
+
+### Paginated finance history allocation owner projection (2026-11-21)
+
+**Finding:** The paginated payment-history response filtered allocation rows by comparing the allocation's assessment student to the receipt student, but its Prisma nested select projected only the fee-item name. The filter therefore referenced a relationship field that was not selected, making valid allocation details vulnerable to being omitted (and potentially producing a type-check failure).
+
+**Fix committed:** The paginated query now selects the related assessment's studentId alongside the fee-item name, matching the ownership predicate used when shaping the response. CSV and unpaginated history already selected the owner field.
+
+**Validation status:** Updated query was fetched back and verified. No local tests/builds have been run; CI job execution remains blocked before steps. No merge or production deployment was performed.
