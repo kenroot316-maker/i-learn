@@ -1787,3 +1787,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** Both single-student and bulk assessment fee-item lookups now require `active: true` in addition to campus ownership. The existing count check rejects inactive or unknown items before assessment creation with the existing not-found response. Existing assessments remain unchanged; this affects only new assessment creation.
 
 **Validation status:** Controller source was fetched back and both assessment queries were verified to include the active predicate. The finance integration verifier already covers fee-item deactivation and the active=false listing filter, but does not yet exercise the inactive-item assessment rejection. Local tests/builds have not been run; no merge or production deployment was performed.
+
+
+### Excuse review decision concurrency guard (2026-11-21)
+
+**Finding:** `ExcusesService.decide` previously read a PENDING excuse letter and later updated its status without locking the row. Two reviewers could concurrently read PENDING, apply conflicting decisions, and leave attendance side effects inconsistent with the final stored verdict.
+
+**Fix committed:** The decision transaction now takes a campus-scoped `FOR UPDATE` row lock on the excuse letter before reading and validating its current status. Competing decisions serialize; the second reviewer observes the first committed verdict and is rejected by the existing pending-only state machine. A service regression test asserts that the row lock is acquired before the decision read.
+
+**Validation status:** Service and test source were committed and will be fetched back for verification. Local tests/builds have not been run. No merge or production deployment was performed.
