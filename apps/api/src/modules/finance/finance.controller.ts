@@ -1406,7 +1406,7 @@ export class FinanceController {
         select: { id: true },
       });
       if (!exists) throw new NotFoundException('Student not found');
-      await assertStatementAccess(tx, studentId, req.user);
+      await assertStatementAccess(tx, studentId, campusId, req.user);
       if (cursorDate && query.cursorId) {
         const cursor = await tx.payment.findFirst({
           where: { id: query.cursorId, studentId },
