@@ -130,19 +130,25 @@ export class NotificationsService {
    */
   async familyUserIds(campusId: string, studentId: string): Promise<string[]> {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const [student, links] = await Promise.all([
-        tx.student.findFirst({ where: { id: studentId, campusId }, select: { userId: true } }),
-        tx.$queryRaw<Array<{ userId: string | null }>>`
-          SELECT g."userId"
-          FROM "GuardianStudent" gs
-          INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
-          INNER JOIN "Student" s ON s."id" = gs."studentId"
-          WHERE gs."studentId" = ${studentId}
-            AND g."campusId" = ${campusId}
-            AND s."campusId" = ${campusId}
-          FOR KEY SHARE OF gs`,
-      ]);
-      return [student?.userId ?? null, ...links.map((link) => link.userId)].filter(
+      // Stabilize the student's own login as well as the guardian links. A
+      // concurrent account relink must not redirect this event to a stale
+      // student user while guardian recipients are being resolved.
+      const students = await tx.$queryRaw<Array<{ userId: string | null }>>`
+        SELECT s."userId"
+        FROM "Student" s
+        WHERE s."id" = ${studentId}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF s`;
+      const links = await tx.$queryRaw<Array<{ userId: string | null }>>`
+        SELECT g."userId"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."studentId" = ${studentId}
+          AND g."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs`;
+      return [students[0]?.userId ?? null, ...links.map((link) => link.userId)].filter(
         (id): id is string => !!id,
       );
     });
