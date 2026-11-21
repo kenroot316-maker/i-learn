@@ -398,6 +398,23 @@ async function main() {
   check('an avatar currently referenced by a person profile cannot be deleted',
     deleteAssignedAvatar.status === 409);
 
+  // Staff profiles are stored on User rather than Person. This exercises the
+  // separate self-service branch and ensures its asset lock remains held until
+  // the User.photoAssetId write commits.
+  const facultyAvatar = await uploadAsset(faculty.token, 'AVATAR');
+  const assignedFacultyAvatar = expectStatus('staff account can assign its own campus AVATAR upload',
+    await call(faculty.token, '/profiles/me', {
+      method: 'PATCH',
+      body: { photoAssetId: facultyAvatar.id },
+    }), [200]);
+  check('staff profile stores the avatar on the account record',
+    assignedFacultyAvatar.photoAssetId === facultyAvatar.id);
+  const deleteFacultyAvatar = await call(faculty.token, `/media/${facultyAvatar.id}`, {
+    method: 'DELETE',
+  });
+  check('an avatar currently referenced by a staff account cannot be deleted',
+    deleteFacultyAvatar.status === 409);
+
   const forgedTenantSelfEdit = expectStatus('self profile edit stays bound to the account campus despite a foreign tenant header',
     await call(maria.token, '/profiles/me', {
       method: 'PATCH',
