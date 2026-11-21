@@ -311,7 +311,7 @@ export class PortalController {
           AND s."campusId" = ${campusId}
         FOR KEY SHARE OF gs`;
       if (!link) throw new NotFoundException('Child not found');
-      const detail = await buildChildDetail(tx, id);
+      const detail = await buildChildDetail(tx, id, campusId);
       if (!detail) throw new NotFoundException('Child not found');
       return detail;
     });
