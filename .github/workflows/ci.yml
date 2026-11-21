@@ -147,6 +147,43 @@ jobs:
       - name: Enforce media asset reference delete restrictions
         run: psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261121-media-asset-delete-restrict.sql
 
+      - name: Verify media reference foreign keys reject deletes
+        run: |
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $
+          DECLARE
+            missing TEXT;
+          BEGIN
+            SELECT string_agg(format('%I.%I', refs.table_name, refs.column_name), ', ')
+              INTO missing
+              FROM (VALUES
+                ('Person', 'photoAssetId'),
+                ('User', 'photoAssetId'),
+                ('Election', 'bannerAssetId'),
+                ('ElectionCandidate', 'photoAssetId'),
+                ('AdmissionWindow', 'bannerAssetId'),
+                ('ApplicationDocument', 'assetId')
+              ) AS refs(table_name, column_name)
+             WHERE NOT EXISTS (
+               SELECT 1
+                 FROM pg_constraint constraint_row
+                 JOIN pg_attribute source_column
+                   ON source_column.attrelid = constraint_row.conrelid
+                  AND source_column.attname = refs.column_name
+                  AND NOT source_column.attisdropped
+                WHERE constraint_row.contype = 'f'
+                  AND constraint_row.conrelid = to_regclass(format('%I', refs.table_name))
+                  AND constraint_row.confrelid = '"MediaAsset"'::regclass
+                  AND constraint_row.conkey = ARRAY[source_column.attnum]::SMALLINT[]
+                  AND constraint_row.confdeltype = 'r'
+             );
+            IF missing IS NOT NULL THEN
+              RAISE EXCEPTION 'Media delete restrictions missing for: %', missing;
+            END IF;
+          END
+          $;
+          SQL
+
       - name: Apply immutable refund ledger and full-refund database guards
         run: |
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120-payment-refund-ledger.sql
