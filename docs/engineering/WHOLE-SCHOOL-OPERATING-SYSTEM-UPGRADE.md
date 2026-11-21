@@ -1910,3 +1910,9 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The live endpoint now applies the same visibility rule as the election detail endpoint before returning turnout, reactions, or results. A regression was added to the seeded election verification matrix: an off-roll account must receive 404 for live turnout on an unpublished election.
 
 **Validation status:** Source, seeded integration regression, and this note are committed and require fetch-back review. Local typecheck/build/tests have not been run; exact-head CI and seeded PostgreSQL/browser verification remain release gates. No merge or production deployment was performed.
+
+
+### Student and parent finance-ledger parity (2026-11-21)
+- Review found that the student/parent portal finance summary counted persisted allocations but did not reconstruct legacy confirmed receipt credit with no allocation rows. The finance statement builder already reconstructs that credit, so older receipts could make the portal show a higher balance than the finance desk for the same learner.
+- Portal finance now uses the shared legacy-credit attribution helpers, applies remaining confirmed receipt credit in canonical oldest-assessment / fee-item order, and excludes allocations belonging to another student. Regression coverage includes unallocated legacy receipts and cross-student allocation rows.
+- Source and tests are committed on the feature branch. Exact-head tests/builds and seeded integration remain release gates; no merge or production deployment is authorized by this work.
