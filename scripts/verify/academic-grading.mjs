@@ -43,7 +43,7 @@ function sql(campusId, statement) {
     '-v', 'ON_ERROR_STOP=1',
     '-c', `SET app.tenant_id = '${tenant}'; ${statement}`,
   ], { env: { ...process.env, PGPASSWORD }, encoding: 'utf8' });
-  const values = out.split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean);
+  const values = out.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   return values.length ? values[values.length - 1] : '';
 }
 
