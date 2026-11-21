@@ -35,21 +35,14 @@ describe('PortalController parent identity authorization', () => {
 
   it('does not query guardian-child links for a student identity', async () => {
     const queryRaw = jest.fn();
+    const student = { id: 'student-1', campusId: 'campus-1' };
+    const resolveStudent = jest.fn().mockResolvedValue(student);
     const tx = {
       guardian: { findFirst: jest.fn() },
+      student: { findFirst: resolveStudent },
       $queryRaw: queryRaw,
     };
     const controller = new PortalController({} as never);
-    const student = { id: 'student-1', campusId: 'campus-1' };
-    const resolveStudent = jest.fn().mockResolvedValue(student);
-
-    // Inject the identity resolver's imported student lookup at its module
-    // boundary through the transaction's student delegate.
-    tx.student = { findFirst: resolveStudent };
-    resolveStudent.mockResolvedValue(student);
-
-    // The student branch uses the shared resolver; the test asserts it never
-    // enters the parent relationship-lock path.
     const identity = await (controller as any).resolveIdentity(
       tx,
       { sub: 'student-user-1', role: Role.STUDENT } as never,
