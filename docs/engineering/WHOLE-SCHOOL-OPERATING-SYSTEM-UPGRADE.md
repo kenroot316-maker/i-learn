@@ -1646,3 +1646,15 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - This integration case is committed but has not been executed against the current PR head; exact-head CI and preview verification remain release gates.
 
 - Manual registrar student creation now trims blank LRN input to `null` and translates the globally unique LRN constraint into a safe `409 Conflict`. This also handles a duplicate held by another campus, whose row is intentionally invisible under tenant RLS, without leaking a raw database error. Commit: `bc6af2054bc6ac4d001fa9d560551bebfc69d0e1`. This change has not yet been executed through CI or local tests.
+
+
+### Academic section year tenant-boundary fix (2026-11-21)
+
+**Finding:** The registrar section-creation route accepted an academicYearId without verifying that the referenced year belonged to the caller’s campus. PostgreSQL’s ordinary foreign key guarantees that the year exists, but does not guarantee that its campus matches the new section’s campus.
+
+**Fix committed:**
+- Section creation now resolves the requested academic year using both its ID and the active campus ID before inserting the section.
+- A foreign-campus or nonexistent year is rejected as `404 Academic year not found`; no section is created.
+- The academic integration verifier now logs in as the seeded second-campus administrator, obtains that campus’s real academic-year ID, and confirms that the first-campus registrar cannot use it to create a section.
+
+**Validation status:** Source and verifier changes were fetched back from the feature branch and checked. The integration case has not run because GitHub Actions jobs continue to fail before any workflow steps start. No production schema or data was changed; no merge or deployment was performed.
