@@ -76,6 +76,9 @@ export class ProfilesService {
     assetId: string,
     uploadedById?: string,
   ): Promise<void> {
+    // Coordinate assignment with MediaController.remove(), which takes FOR
+    // UPDATE on this same row before checking references and deleting it.
+    await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${assetId} FOR KEY SHARE`;
     return tx.mediaAsset.findFirst({
       where: {
         id: assetId,
