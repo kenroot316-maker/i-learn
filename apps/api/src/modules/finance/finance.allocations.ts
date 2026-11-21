@@ -153,6 +153,15 @@ export function computeOutstandingBalance(
   );
 }
 
+/** Count only allocations whose assessment belongs to the same student as the receipt. */
+export function ownedAllocationAmounts<
+  T extends { amount: number; assessmentItem: { assessment: { studentId: string } } },
+>(allocations: T[], paymentStudentId: string): number[] {
+  return allocations
+    .filter((allocation) => allocation.assessmentItem.assessment.studentId === paymentStudentId)
+    .map((allocation) => allocation.amount);
+}
+
 /** Remaining confirmed receipt credit after its persisted allocation rows. */
 export function remainingPaymentCredit(paymentAmount: number, allocatedAmounts: number[]): number {
   const allocated = round2(allocatedAmounts.reduce((sum, amount) => sum + amount, 0));
@@ -441,7 +450,16 @@ export async function allocateConfirmedPayment(
           ],
         },
         orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
-        select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { where: { campusId }, select: { amount: true } } },
+        select: {
+          id: true,
+          assessmentId: true,
+          amount: true,
+          paidAt: true,
+          allocations: {
+            where: { campusId, assessmentItem: { assessment: { campusId, studentId: payment.studentId, student: { campusId } } } },
+            select: { amount: true, assessmentItem: { select: { assessment: { select: { studentId: true } } } } },
+          },
+        },
       })
     : [];
   const covered = applyLegacyPaymentsToStatementItems(
@@ -450,7 +468,7 @@ export async function allocateConfirmedPayment(
     legacyPayments.map((legacy) => ({
       id: legacy.id,
       assessmentId: legacy.assessmentId,
-      amount: remainingPaymentCredit(legacy.amount, legacy.allocations.map((row) => row.amount)),
+      amount: remainingPaymentCredit(legacy.amount, ownedAllocationAmounts(legacy.allocations, payment.studentId)),
       paidAt: legacy.paidAt,
     })).filter((legacy) => legacy.amount > ALLOCATION_EPSILON),
   ).coverage;
@@ -710,7 +728,16 @@ export async function buildStudentStatement(
         ],
       },
       orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { where: { campusId }, select: { amount: true } } },
+      select: {
+        id: true,
+        assessmentId: true,
+        amount: true,
+        paidAt: true,
+        allocations: {
+          where: { campusId, assessmentItem: { assessment: { campusId, studentId, student: { campusId } } } },
+          select: { amount: true, assessmentItem: { select: { assessment: { select: { studentId: true } } } } },
+        },
+      },
     }),
     tx.payment.aggregate({
       where: {
@@ -745,7 +772,7 @@ export async function buildStudentStatement(
     legacyPayments.map((payment) => ({
       id: payment.id,
       assessmentId: payment.assessmentId,
-      amount: remainingPaymentCredit(payment.amount, payment.allocations.map((row) => row.amount)),
+      amount: remainingPaymentCredit(payment.amount, ownedAllocationAmounts(payment.allocations, studentId)),
       paidAt: payment.paidAt,
     })).filter((payment) => payment.amount > ALLOCATION_EPSILON),
   );
