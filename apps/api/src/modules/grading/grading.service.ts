@@ -1416,6 +1416,7 @@ export class GradingService {
     value: PushComponentAggregateResult;
     audit: { loadId: string; subjectCode: string; sectionName: string; termCode: string; updated: number; created: number; changes: Array<Record<string, unknown>> };
   }> {
+    const result = await (async () => {
       const scope = await this.resolveScope(tx, campusId, caller, input.loadId);
       await this.lockGradebookScope(tx, scope);
       this.assertComponentAllowed(scope, input.component);
@@ -1517,6 +1518,7 @@ export class GradingService {
         await this.invalidateReviewFamily(tx, scope);
       }
       return { scope, updated, created, pushed, changes };
+    })();
     const value: PushComponentAggregateResult = {
       loadId: result.scope.loadId, subjectCode: result.scope.subjectCode, sectionName: result.scope.sectionName,
       termCode: result.scope.termCode, termId: result.scope.termId, component: input.component,
