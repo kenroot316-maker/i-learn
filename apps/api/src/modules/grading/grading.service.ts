@@ -1051,8 +1051,8 @@ export class GradingService {
       const pageSize = Math.min(query.pageSize ?? 50, 50);
       const page = Math.max(query.page ?? 1, 1);
       const where: Prisma.ClassRecordReviewWhereInput = query.status
-        ? { status: query.status }
-        : {};
+        ? { campusId, status: query.status }
+        : { campusId };
       const [rows, total] = await Promise.all([
         tx.classRecordReview.findMany({
           where,
@@ -1201,7 +1201,7 @@ export class GradingService {
     return withTenant(this.prisma, campusId, async (tx) => {
       const pageSize = Math.min(query.pageSize ?? 50, 50);
       const page = Math.max(query.page ?? 1, 1);
-      const where: Prisma.GradeUnlockRequestWhereInput = {};
+      const where: Prisma.GradeUnlockRequestWhereInput = { campusId };
       if (query.status) where.status = query.status;
       if (query.sectionSubjectId) where.sectionSubjectId = query.sectionSubjectId;
       if (query.termId) where.termId = query.termId;
@@ -1672,8 +1672,8 @@ export class GradingService {
 
   /** Grades of one load in one term — matched by subject + term + enrollment. */
   /** Serialize grade writes and governance transitions for one load. */
-  private async lockGradebookLoad(tx: Tx, loadId: string): Promise<void> {
-    const rows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "SectionSubject" WHERE "id" = $1 FOR UPDATE', loadId);
+  private async lockGradebookLoad(tx: Tx, campusId: string, loadId: string): Promise<void> {
+    const rows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "SectionSubject" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', loadId, campusId);
     if (!rows.length) throw new NotFoundException('Teaching load not found');
   }
 
@@ -1684,11 +1684,12 @@ export class GradingService {
    */
   private async lockGradebookScope(tx: Tx, scope: GradeScope): Promise<void> {
     if (!scope.mapehFamily) {
-      await this.lockGradebookLoad(tx, scope.loadId);
+      await this.lockGradebookLoad(tx, scope.campusId, scope.loadId);
       return;
     }
     const familyLoads = await tx.sectionSubject.findMany({
       where: {
+        campusId: scope.campusId,
         sectionId: scope.sectionId,
         termId: scope.termId,
         subjectId: { in: scope.mapehFamily.components.map((component) => component.subjectId) },
@@ -1696,7 +1697,7 @@ export class GradingService {
       select: { id: true },
     });
     const loadIds = [...new Set([scope.loadId, ...familyLoads.map((load) => load.id)])].sort();
-    for (const loadId of loadIds) await this.lockGradebookLoad(tx, loadId);
+    for (const loadId of loadIds) await this.lockGradebookLoad(tx, scope.campusId, loadId);
   }
 
   private async assertMapehFamilyReviewed(tx: Tx, scope: GradeScope): Promise<void> {
