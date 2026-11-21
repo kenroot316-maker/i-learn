@@ -1916,3 +1916,8 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 - Review found that the student/parent portal finance summary counted persisted allocations but did not reconstruct legacy confirmed receipt credit with no allocation rows. The finance statement builder already reconstructs that credit, so older receipts could make the portal show a higher balance than the finance desk for the same learner.
 - Portal finance now uses the shared legacy-credit attribution helpers, applies remaining confirmed receipt credit in canonical oldest-assessment / fee-item order, and excludes allocations belonging to another student. Regression coverage includes unallocated legacy receipts and cross-student allocation rows.
 - Source and tests are committed on the feature branch. Exact-head tests/builds and seeded integration remain release gates; no merge or production deployment is authorized by this work.
+
+
+### Notification recipient boundary hardening (2026-11-21)
+- Internal notification fan-out now revalidates every recipient against an active User account in the same campus tenant immediately before inserting inbox rows. Duplicate and blank IDs remain deduplicated/no-op; stale, inactive, and off-campus IDs are omitted.
+- Added unit coverage for campus/active filtering. This is defense in depth for internal emitters, not a replacement for family relationship authorization or the caller's endpoint permissions.
