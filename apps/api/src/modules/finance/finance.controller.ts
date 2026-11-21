@@ -1960,6 +1960,11 @@ export class FinanceController {
     },
   ): Promise<{ enrolledIds: string[]; existingIds: string[] }> {
     assertBulkScopeFields(scope.scope, scope.sectionId, scope.gradeLevel);
+    const academicYear = await tx.academicYear.findFirst({
+      where: { id: scope.academicYearId, campusId },
+      select: { id: true },
+    });
+    if (!academicYear) throw new NotFoundException('Academic year not found');
     const enrollmentWhere: Prisma.EnrollmentWhereInput =
       scope.scope === 'SECTION'
         ? { campusId, academicYearId: scope.academicYearId, sectionId: scope.sectionId!, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId }, academicYear: { campusId } }
