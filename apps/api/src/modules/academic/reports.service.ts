@@ -637,7 +637,16 @@ export class ReportsService {
         ),
     );
     const attendance = await tx.attendanceRecord.findMany({
-      where: { enrollmentId: enrollment.id, loadId: null },
+      // Attendance belongs to this enrollment, but constrain the calendar
+      // range as well so malformed/out-of-year marks cannot leak into SF10.
+      where: {
+        enrollmentId: enrollment.id,
+        loadId: null,
+        date: {
+          gte: enrollment.academicYear.startsAt,
+          lte: enrollment.academicYear.endsAt,
+        },
+      },
       select: { status: true },
     });
 
