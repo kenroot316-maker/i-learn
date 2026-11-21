@@ -665,6 +665,22 @@ async function main() {
   check('task-to-gradebook push audit captures the source task and replacement score',
     Boolean(pushAudit) && pushAudit.includes('"sourceTaskId"') && pushAudit.includes('"rawScore":17'));
 
+  // Concurrent pushes on one teaching load share one transaction/lock boundary.
+  const concurrentPushes = await Promise.all([1, 2].map(() =>
+    call(faculty.token, "/tasks/" + flow.id + "/push-to-gradebook", { method: "POST", body: {} }),
+  ));
+  check("two simultaneous task aggregate pushes both complete successfully",
+    concurrentPushes.every((response) => response.status === 200 || response.status === 201),
+    JSON.stringify(concurrentPushes.map((response) => ({ status: response.status, body: response.body }))),
+  );
+  checkEq("concurrent pushes preserve the single existing grade row",
+    Number(sql(hrMain, 'SELECT count(*) FROM "Grade"')), gradesBefore);
+  const afterConcurrentPush = sql(hrMain,
+    `SELECT g."rawScore" || '/' || g."baseScore" FROM "Grade" g
+     JOIN "Enrollment" e ON e.id = g."enrollmentId"
+     JOIN "Subject" s ON s.id = g."subjectId"
+     WHERE e."studentId" = '${ctx.students.Maria.id}' AND s.code = 'MAT-G7' AND g.component = 'PT'`);
+  checkEq("concurrent aggregate pushes retain the correct component total", afterConcurrentPush, "17/20");
   /* ------------------------- 7. lock + archive --------------------------- */
 
   section('7. A locked term refuses the push; archiving keeps the gradebook');
