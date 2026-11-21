@@ -641,10 +641,10 @@ export async function buildChildrenPayload(tx: Tx, guardianId: string, campusId:
   for (const link of links) {
     const s = link.student;
     const [enrollment, finance, attendance, grades] = await Promise.all([
-      currentEnrollment(tx, s.id),
-      buildFinancePayload(tx, s.id),
-      buildAttendancePayload(tx, s.id),
-      buildGradesPayload(tx, s.id),
+      currentEnrollment(tx, s.id, campusId),
+      buildFinancePayload(tx, s.id, campusId),
+      buildAttendancePayload(tx, s.id, campusId),
+      buildGradesPayload(tx, s.id, campusId),
     ]);
     const latestTerm = grades.terms[grades.terms.length - 1] ?? null;
     children.push({
@@ -677,9 +677,9 @@ export async function buildChildDetail(tx: Tx, studentId: string, campusId: stri
   if (!student) return null;
   const [profile, grades, attendance, finance] = await Promise.all([
     buildStudentProfile(tx, student),
-    buildGradesPayload(tx, studentId),
-    buildAttendancePayload(tx, studentId),
-    buildFinancePayload(tx, studentId),
+    buildGradesPayload(tx, studentId, campusId),
+    buildAttendancePayload(tx, studentId, campusId),
+    buildFinancePayload(tx, studentId, campusId),
   ]);
   return { ...profile, grades, attendance, finance };
 }
