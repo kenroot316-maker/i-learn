@@ -1872,3 +1872,14 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Regression coverage:** Added a unit test proving an excuse key matches the exact task and learner, but does not match another task for the same learner or another learner on the same task.
 
 **Validation status:** Source, unit test, and documentation fetch-back are required. Local tests/builds have not been run; exact-head CI and seeded PostgreSQL verification remain release gates. No merge or production deployment was performed.
+
+
+### Task aggregate push transaction and lock-order correction (2026-11-21)
+
+**Finding:** Task component totals were calculated in one tenant transaction, then written to the gradebook in a second transaction. A submission score or task configuration could change in the gap, allowing an earlier aggregate snapshot to overwrite a newer gradebook value.
+
+**Fix committed:** The grading service now exposes a transaction-aware aggregate writer while retaining its existing standalone wrapper and post-commit audit behavior. Task aggregate calculation, gradebook validation/upsert, and review invalidation now execute inside one tenant transaction. The push locks the complete gradebook/MAPEH load set first, then published task rows in stable ID order, then submission rows in stable ID order before reading their scores. Task mutation paths now acquire the owning SectionSubject row before the Task row, matching the push's load-before-task lock order. The audit event is written only after the shared transaction commits.
+
+**Regression coverage:** The seeded task integration matrix now issues two concurrent aggregate pushes and checks both succeed, the existing Grade row remains singular, and the persisted component total remains correct.
+
+**Validation status:** Changes and verifier are committed and must be fetched back for review. Local typecheck/build/tests have not been run. Exact-head CI and seeded PostgreSQL/browser integration remain release gates; no merge or production deployment was performed.
