@@ -343,6 +343,7 @@ export class GradingService {
     const componentIds = family.components.map((component) => component.subjectId);
     const finals = await tx.grade.findMany({
       where: {
+        campusId: scope.campusId,
         subjectId: { in: componentIds },
         termId: scope.termId,
         enrollmentId: { in: enrollmentIds },
@@ -885,7 +886,7 @@ export class GradingService {
       const blocked = lockBlocker(review?.status ?? null);
       if (blocked) throw new ConflictException(blocked);
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      const ids = await this.enrollmentIds(tx, campusId, scope.sectionId);
       const where = this.gradeFamilyWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
@@ -933,7 +934,7 @@ export class GradingService {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, campusId, caller, loadId);
       await this.lockGradebookScope(tx, scope);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      const ids = await this.enrollmentIds(tx, campusId, scope.sectionId);
       const where = this.gradeFamilyWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
@@ -1120,7 +1121,7 @@ export class GradingService {
         );
       }
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      const ids = await this.enrollmentIds(tx, campusId, scope.sectionId);
       const lockedRows = await tx.grade.count({
         where: { campusId: scope.campusId, ...this.gradeFamilyWhere(scope, ids), lockedAt: { not: null } },
       });
@@ -1269,7 +1270,7 @@ export class GradingService {
 
       const scope = await this.resolveScope(tx, campusId, caller, request.sectionSubjectId);
       await this.lockGradebookScope(tx, scope);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      const ids = await this.enrollmentIds(tx, campusId, scope.sectionId);
 
       let unlocked = 0;
       if (dto.decision === 'APPROVED') {
@@ -1651,9 +1652,9 @@ export class GradingService {
     };
   }
 
-  private async enrollmentIds(tx: Tx, sectionId: string): Promise<string[]> {
+  private async enrollmentIds(tx: Tx, campusId: string, sectionId: string): Promise<string[]> {
     const rows = await tx.enrollment.findMany({
-      where: { sectionId, status: EnrollmentStatus.ENROLLED },
+      where: { campusId, sectionId, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId } },
       select: { id: true },
     });
     return rows.map((row) => row.id);
