@@ -724,6 +724,38 @@ describe('computeCampusReceivablesFromItems — overview parity with student sta
 });
 
 
+describe('assertStatementAccess — student identity isolation', () => {
+  it('campus-scopes and locks the student identity before allowing a self-statement read', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([{ id: 'student-1' }]);
+    const tx = { $queryRaw: queryRaw } as any;
+
+    await expect(assertStatementAccess(
+      tx,
+      'student-1',
+      'campus-1',
+      { sub: 'student-user-1', role: Role.STUDENT },
+    )).resolves.toBeUndefined();
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(sql).toContain('FROM "Student" s');
+    expect(sql).toContain('s."userId"');
+    expect(sql).toContain('s."campusId"');
+    expect(sql).toContain('FOR KEY SHARE OF s');
+  });
+
+  it('denies a student whose login is not linked to the requested campus student', async () => {
+    const tx = { $queryRaw: jest.fn().mockResolvedValue([]) } as any;
+
+    await expect(assertStatementAccess(
+      tx,
+      'student-foreign',
+      'campus-1',
+      { sub: 'student-user-1', role: Role.STUDENT },
+    )).rejects.toThrow('You can only view your own statement.');
+  });
+});
+
 describe('assertStatementAccess — parent relationship isolation', () => {
   it('locks the campus-scoped guardian-child link before allowing a parent statement read', async () => {
     const queryRaw = jest.fn().mockResolvedValue([{ studentId: 'student-1' }]);
