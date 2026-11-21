@@ -645,7 +645,7 @@ export async function buildFaithPayload(tx: Tx, studentId: string, campusId: str
 
 export async function buildChildrenPayload(tx: Tx, guardianId: string, campusId: string) {
   const links = await tx.guardianStudent.findMany({
-    where: { guardianId, campusId, student: { campusId } },
+    where: { guardianId, student: { campusId } },
     include: { student: { select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } } } },
   });
 
