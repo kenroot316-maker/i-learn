@@ -135,7 +135,7 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user, campusId);
-      return buildFinancePayload(tx, identity.studentId!);
+      return buildFinancePayload(tx, identity.studentId!, campusId);
     });
   }
 
