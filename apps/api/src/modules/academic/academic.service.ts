@@ -583,6 +583,9 @@ export class AcademicService {
         if (!subject) throw new NotFoundException('Subject not found');
         const term = await tx.term.findFirst({ where: { id: dto.termId, campusId } });
         if (!term) throw new NotFoundException('Term not found');
+        if (term.academicYearId !== section.academicYearId) {
+          throw new BadRequestException('Term must belong to the section academic year.');
+        }
         let facultyName: string | null = null;
         if (dto.facultyId) {
           const faculty = await this.assertFaculty(tx, dto.facultyId, campusId);
