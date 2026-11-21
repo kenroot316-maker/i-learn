@@ -1901,3 +1901,12 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** The allocator now loads existing rows for the receipt, restores only rows whose fee item belongs to the same campus/student into effective coverage, and subtracts all existing allocation amounts from the receipt's remaining allocatable credit. It returns prior owned allocations alongside any newly created rows. This keeps malformed foreign-item rows from affecting another student's coverage while still ensuring they cannot cause the same receipt to be allocated beyond its amount. Added pure regression coverage for partial, complete, and malformed-existing-allocation cases.
 
 **Validation status:** Source/spec/documentation are committed and require fetch-back review. Local typecheck/build/tests have not been run; exact-head CI and seeded PostgreSQL/browser verification remain release gates. No merge or production deployment was performed.
+
+
+### Election live-turnout visibility (2026-11-21)
+
+**Finding:** The election detail endpoint limited unpublished election visibility to the sealed voter roll, assigned election managers, and published elections. The separate live-turnout endpoint did not repeat that visibility check, allowing any authenticated account in the campus to query turnout and role/level aggregates for an unpublished election by ID.
+
+**Fix committed:** The live endpoint now applies the same visibility rule as the election detail endpoint before returning turnout, reactions, or results. A regression was added to the seeded election verification matrix: an off-roll account must receive 404 for live turnout on an unpublished election.
+
+**Validation status:** Source, seeded integration regression, and this note are committed and require fetch-back review. Local typecheck/build/tests have not been run; exact-head CI and seeded PostgreSQL/browser verification remain release gates. No merge or production deployment was performed.
