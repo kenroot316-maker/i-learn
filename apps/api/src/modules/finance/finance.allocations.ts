@@ -803,27 +803,31 @@ export async function buildStudentStatement(
 export async function assertStatementAccess(
   tx: Prisma.TransactionClient,
   studentId: string,
+  campusId: string,
   caller: { sub: string; role: string },
 ): Promise<void> {
   if (caller.role === Role.STUDENT) {
     const own = await tx.student.findFirst({
-      where: { id: studentId, userId: caller.sub },
+      where: { id: studentId, userId: caller.sub, campusId },
       select: { id: true },
     });
     if (!own) throw new ForbiddenException('You can only view your own statement.');
     return;
   }
   if (caller.role === Role.PARENT) {
-    const guardian = await tx.guardian.findFirst({
-      where: { userId: caller.sub },
-      select: { id: true },
-    });
-    const link = guardian
-      ? await tx.guardianStudent.findFirst({
-          where: { guardianId: guardian.id, studentId },
-          select: { studentId: true },
-        })
-      : null;
+    // GuardianStudent has no RLS policy. Join both tenant-owned records
+    // explicitly and retain a KEY SHARE lock until the statement read ends,
+    // preventing a concurrent unlink from racing the authorization check.
+    const [link] = await tx.$queryRaw<Array<{ studentId: string }>>`
+      SELECT gs."studentId"
+      FROM "GuardianStudent" gs
+      INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+      INNER JOIN "Student" s ON s."id" = gs."studentId"
+      WHERE gs."studentId" = ${studentId}
+        AND g."userId" = ${caller.sub}
+        AND g."campusId" = ${campusId}
+        AND s."campusId" = ${campusId}
+      FOR KEY SHARE OF gs`;
     if (!link) throw new ForbiddenException('This student is not linked to your guardian account.');
     return;
   }
