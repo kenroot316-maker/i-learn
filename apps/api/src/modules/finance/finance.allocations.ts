@@ -426,6 +426,37 @@ export async function allocateConfirmedPayment(
     assessments.flatMap((a) => a.items.map((i) => [i.id, i.name] as const)),
   );
 
+  // The allocator can be called again for the same confirmed receipt (for
+  // example, by a retrying reconciliation job). Exclude its rows from the
+  // generic coverage query, then add them back explicitly and subtract them
+  // from the receipt amount before calculating any new allocation. Otherwise
+  // a second call could write duplicate rows because PaymentAllocation has no
+  // unique (paymentId, assessmentItemId) constraint.
+  const existingRows = await tx.paymentAllocation.findMany({
+    where: { campusId, paymentId: payment.id },
+    select: {
+      assessmentItemId: true,
+      amount: true,
+      assessmentItem: {
+        select: {
+          name: true,
+          assessment: { select: { campusId: true, studentId: true } },
+        },
+      },
+    },
+  });
+  const ownedExistingRows = existingRows.filter(
+    (row) =>
+      row.assessmentItem.assessment.campusId === campusId &&
+      row.assessmentItem.assessment.studentId === payment.studentId,
+  );
+  const existingCoverage = new Map<string, number>();
+  for (const row of ownedExistingRows) {
+    existingCoverage.set(
+      row.assessmentItemId,
+      round2((existingCoverage.get(row.assessmentItemId) ?? 0) + row.amount),
+    );
+  }
   const confirmedCoverage = await effectiveCoverageFromDb(
     tx,
     items.map((item) => item.id),
@@ -433,9 +464,17 @@ export async function allocateConfirmedPayment(
     payment.studentId,
     payment.id,
   );
+  for (const [itemId, amount] of existingCoverage) {
+    confirmedCoverage.set(itemId, round2((confirmedCoverage.get(itemId) ?? 0) + amount));
+  }
+  const remainingAmount = remainingPaymentCredit(
+    payment.amount,
+    existingRows.map((row) => row.amount),
+  );
   // Reconcile every earlier confirmed receipt's remaining credit before
-  // splitting this payment. Persisted rows are already in confirmedCoverage;
-  // only the amount not represented by those rows is swept here.
+  // splitting this payment. Persisted rows (including this payment's own
+  // existing rows) are reserved first; only the receipt's remaining amount
+  // is eligible for any new allocation.
   const legacyPayments = assessments.length
     ? await tx.payment.findMany({
         where: {
@@ -472,7 +511,7 @@ export async function allocateConfirmedPayment(
       paidAt: legacy.paidAt,
     })).filter((legacy) => legacy.amount > ALLOCATION_EPSILON),
   ).coverage;
-  const { allocations, unallocated } = computeFifoAllocations(items, covered, payment.amount);
+  const { allocations, unallocated } = computeFifoAllocations(items, covered, remainingAmount);
 
   if (allocations.length) {
     await tx.paymentAllocation.createMany({
@@ -486,11 +525,18 @@ export async function allocateConfirmedPayment(
   }
 
   return {
-    allocations: allocations.map((a) => ({
-      assessmentItemId: a.assessmentItemId,
-      itemName: nameByItem.get(a.assessmentItemId) ?? '',
-      amount: a.amount,
-    })),
+    allocations: [
+      ...ownedExistingRows.map((row) => ({
+        assessmentItemId: row.assessmentItemId,
+        itemName: row.assessmentItem.name,
+        amount: row.amount,
+      })),
+      ...allocations.map((a) => ({
+        assessmentItemId: a.assessmentItemId,
+        itemName: nameByItem.get(a.assessmentItemId) ?? '',
+        amount: a.amount,
+      })),
+    ],
     unallocated,
   };
 }
