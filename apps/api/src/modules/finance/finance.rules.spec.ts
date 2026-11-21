@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PaymentStatus } from '@prisma/client';
 import {
   assertBulkCap,
+  assertFinanceCalendarDay,
   assertBulkScopeFields,
   assertReissueScope,
   assertVoidable,
