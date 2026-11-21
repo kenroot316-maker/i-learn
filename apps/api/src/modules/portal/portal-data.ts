@@ -152,7 +152,13 @@ export async function buildGradesPayload(tx: Tx, studentId: string, campusId: st
   if (!enrollmentIds.length) return { terms: [] };
 
   const grades = await tx.grade.findMany({
-    where: { campusId, enrollmentId: { in: enrollmentIds } },
+    where: {
+      campusId,
+      enrollmentId: { in: enrollmentIds },
+      enrollment: { campusId, studentId, student: { campusId }, section: { campusId } },
+      subject: { campusId },
+      term: { campusId },
+    },
     include: {
       subject: {
         select: {
@@ -420,13 +426,18 @@ export async function buildAttendancePayload(tx: Tx, studentId: string, campusId
       where: {
         campusId,
         enrollmentId: { in: enrollments.map((e) => e.id) },
+        enrollment: { campusId, studentId, student: { campusId }, section: { campusId } },
         loadId: null, // Daily attendance summary is homeroom-only; subject marks remain in recent activity.
         date: { gte: monthStart, lt: monthEnd },
       },
       select: { status: true },
     }),
     tx.attendanceRecord.findMany({
-      where: { campusId, enrollmentId: { in: enrollments.map((e) => e.id) } },
+      where: {
+        campusId,
+        enrollmentId: { in: enrollments.map((e) => e.id) },
+        enrollment: { campusId, studentId, student: { campusId }, section: { campusId } },
+      },
       include: { subject: { select: { code: true, name: true } } },
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       take: 30,
