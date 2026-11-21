@@ -290,9 +290,11 @@ function submitTx(overrides: {
       },
       guardian: { findFirst: jest.fn().mockResolvedValue({ id: 'g-1' }) },
       guardianStudent: {
-        // `in` not ?? : an explicit null (the 403 case) is a meaningful override.
-        findFirst: jest.fn().mockResolvedValue(
-          'guardianLink' in overrides ? overrides.guardianLink : { studentId: 's-1' },
+        // The service takes a row lock so unlink cannot race submission.
+        $queryRaw: jest.fn().mockResolvedValue(
+          'guardianLink' in overrides
+            ? overrides.guardianLink ? [{ studentId: 's-1' }] : []
+            : [{ studentId: 's-1' }],
         ),
       },
       excuseLetter: {
