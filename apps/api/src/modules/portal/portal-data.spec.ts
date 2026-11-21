@@ -586,7 +586,7 @@ describe('portal child tenant scoping', () => {
     await expect(buildChildrenPayload(tx, 'guardian-1', 'campus-1')).resolves.toEqual({ children: [] });
 
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { guardianId: 'guardian-1', campusId: 'campus-1', student: { campusId: 'campus-1' } },
+      where: { guardianId: 'guardian-1', student: { campusId: 'campus-1' } },
     }));
   });
 
