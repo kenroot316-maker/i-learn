@@ -175,6 +175,7 @@ export function remainingPaymentCredit(paymentAmount: number, allocatedAmounts: 
 export function existingAllocationCoverage(
   rows: Array<{ assessmentItemId: string; amount: number }>,
   paymentAmount: number,
+  allAllocatedAmounts: number[] = rows.map((row) => row.amount),
 ): { coverage: Map<string, number>; remainingAmount: number } {
   const coverage = new Map<string, number>();
   for (const row of rows) {
@@ -185,7 +186,7 @@ export function existingAllocationCoverage(
   }
   return {
     coverage,
-    remainingAmount: remainingPaymentCredit(paymentAmount, rows.map((row) => row.amount)),
+    remainingAmount: remainingPaymentCredit(paymentAmount, allAllocatedAmounts),
   };
 }
 
@@ -471,7 +472,11 @@ export async function allocateConfirmedPayment(
       row.assessmentItem.assessment.campusId === campusId &&
       row.assessmentItem.assessment.studentId === payment.studentId,
   );
-  const existing = existingAllocationCoverage(ownedExistingRows, payment.amount);
+  const existing = existingAllocationCoverage(
+    ownedExistingRows,
+    payment.amount,
+    existingRows.map((row) => row.amount),
+  );
   const existingCoverage = existing.coverage;
   const confirmedCoverage = await effectiveCoverageFromDb(
     tx,
@@ -483,10 +488,7 @@ export async function allocateConfirmedPayment(
   for (const [itemId, amount] of existingCoverage) {
     confirmedCoverage.set(itemId, round2((confirmedCoverage.get(itemId) ?? 0) + amount));
   }
-  const remainingAmount = remainingPaymentCredit(
-    payment.amount,
-    existingRows.map((row) => row.amount),
-  );
+  const remainingAmount = existing.remainingAmount;
   // Reconcile every earlier confirmed receipt's remaining credit before
   // splitting this payment. Persisted rows (including this payment's own
   // existing rows) are reserved first; only the receipt's remaining amount
