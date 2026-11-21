@@ -572,27 +572,30 @@ export interface StudentStatement {
 export async function buildStudentStatement(
   tx: Prisma.TransactionClient,
   studentId: string,
+  campusId: string,
   paymentPage?: { limit: number; cursorPaidAt?: string; cursorId?: string },
 ): Promise<StudentStatement> {
   const student = await tx.student.findFirst({
-    where: { id: studentId },
+    where: { id: studentId, campusId },
     select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } },
   });
   if (!student) throw new NotFoundException('Student not found');
 
   const [assessments, payments] = await Promise.all([
     tx.assessment.findMany({
-      where: { studentId },
+      where: { studentId, campusId, student: { campusId } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: {
         id: true,
         academicYearId: true,
-        items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
+        items: { orderBy: { id: 'asc' }, where: { assessment: { campusId, studentId, student: { campusId } } }, select: { id: true, name: true, amount: true } },
       },
     }),
     tx.payment.findMany({
       where: {
+        campusId,
         studentId,
+        student: { campusId },
         ...(paymentPage?.cursorPaidAt && paymentPage.cursorId
           ? {
               AND: [{
@@ -618,6 +621,7 @@ export async function buildStudentStatement(
         note: true,
         paidAt: true,
         allocations: {
+          where: { campusId, assessmentItem: { assessment: { campusId, studentId, student: { campusId } } } },
           orderBy: { createdAt: 'asc' },
           select: {
             assessmentItemId: true,
@@ -641,7 +645,7 @@ export async function buildStudentStatement(
     ayIds.length
       ? (
           await tx.academicYear.findMany({
-            where: { id: { in: ayIds } },
+            where: { id: { in: ayIds }, campusId },
             select: { id: true, code: true },
           })
         ).map((y) => [y.id, y.code])
@@ -659,8 +663,10 @@ export async function buildStudentStatement(
   const [coverageRows, legacyPayments, confirmedPaymentTotals] = await Promise.all([
     tx.paymentAllocation.findMany({
       where: {
+        campusId,
         assessmentItemId: { in: assessmentItemIds },
-        payment: { studentId, status: PaymentStatus.CONFIRMED },
+        payment: { campusId, studentId, student: { campusId }, status: PaymentStatus.CONFIRMED },
+        assessmentItem: { assessment: { campusId, studentId, student: { campusId } } },
       },
       select: {
         assessmentItemId: true,
@@ -670,7 +676,9 @@ export async function buildStudentStatement(
     }),
     tx.payment.findMany({
       where: {
+        campusId,
         studentId,
+        student: { campusId },
         status: PaymentStatus.CONFIRMED,
         OR: [
           { assessmentId: { in: assessments.map((assessment) => assessment.id) } },
@@ -678,10 +686,10 @@ export async function buildStudentStatement(
         ],
       },
       orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { select: { amount: true } } },
+      select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { where: { campusId }, select: { amount: true } } },
     }),
     tx.payment.aggregate({
-      where: { studentId, status: PaymentStatus.CONFIRMED },
+      where: { campusId, studentId, student: { campusId }, status: PaymentStatus.CONFIRMED },
       _sum: { amount: true },
     }),
   ]);
