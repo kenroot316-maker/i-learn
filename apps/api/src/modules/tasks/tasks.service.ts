@@ -1517,9 +1517,9 @@ export class TasksService {
   }
 
   /**
-   * The push itself. The write and the lock check belong to
-   * `GradingService.pushComponentAggregate()` — this method only decides *what*
-   * to send, which is the part that needs the task data.
+   * Calculate and persist one component aggregate in a single tenant
+   * transaction. The gradebook service owns its existing term/MAPEH checks;
+   * this method establishes the task/submission snapshot before calling it.
    */
   async pushToGradebook(campusId: string, caller: AuthUser, taskId: string, options: { dropLowest?: boolean; includeTaskIds?: string[] } = {}) {
     await this.assertTasksEnabled(campusId);
