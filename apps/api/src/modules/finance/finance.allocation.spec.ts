@@ -13,6 +13,7 @@ import {
   allocateConfirmedPayment,
   applyLegacyPaymentsToStatementItems,
   remainingPaymentCredit,
+  existingAllocationCoverage,
   ownedAllocationAmounts,
   statementUnallocatedCredit,
   outstandingByAssessment,
@@ -27,6 +28,42 @@ import {
  * adapters over these two functions: what the specs prove is what production
  * runs (same discipline as finance.rules.spec.ts).
  */
+
+describe('existingAllocationCoverage — retry safety', () => {
+  it('reserves prior fee-line coverage and only exposes the unallocated remainder', () => {
+    const result = existingAllocationCoverage(
+      [
+        { assessmentItemId: 'item-a', amount: 300 },
+        { assessmentItemId: 'item-a', amount: 100 },
+        { assessmentItemId: 'item-b', amount: 250 },
+      ],
+      1000,
+    );
+    expect(result.coverage).toEqual(new Map([
+      ['item-a', 400],
+      ['item-b', 250],
+    ]));
+    expect(result.remainingAmount).toBe(250);
+  });
+
+  it('does not allocate more when all of a receipt is already represented', () => {
+    const result = existingAllocationCoverage(
+      [{ assessmentItemId: 'item-a', amount: 700 }],
+      700,
+    );
+    expect(result.remainingAmount).toBe(0);
+  });
+
+  it('counts malformed rows against the receipt total without attributing them to a foreign fee item', () => {
+    const result = existingAllocationCoverage(
+      [{ assessmentItemId: 'owned-item', amount: 300 }],
+      1000,
+      [300, 200],
+    );
+    expect(result.coverage).toEqual(new Map([['owned-item', 300]]));
+    expect(result.remainingAmount).toBe(500);
+  });
+});
 
 describe('statementUnallocatedCredit — reversed receipts are not available credit', () => {
   it('shows only the confirmed receipt remainder as credit', () => {
