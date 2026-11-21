@@ -1889,6 +1889,6 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 
 **Finding:** The learner board and attempt-history endpoint select the newest attempt, but component aggregation received every attempt and built a task-keyed map without an ordering rule. When a learner had multiple attempts, the score reaching the gradebook could therefore depend on database row order and disagree with the board.
 
-**Fix committed:** Aggregate rows now carry the attempt number, and the aggregation helper explicitly selects the highest attempt number for each task/enrollment pair. The decision is independent of query order and matches the board's latest-attempt rule. A unit regression supplies the same two attempts in both row orders and asserts the newer score is always selected.
+**Fix committed:** Aggregate rows now carry the attempt number, and the aggregation helper explicitly selects the newest scored attempt for each task/enrollment pair, independent of query order. A newer in-progress/ungraded resubmission does not erase the learner's last graded mark; if no attempt has been graded, the newest unscored attempt remains excluded as not graded. Unit regressions cover both row orders and the ungraded-resubmission case.
 
 **Validation status:** Source and regression spec are committed and require fetch-back review. Local typecheck/build/tests have not been run; exact-head CI and seeded PostgreSQL/browser verification remain release gates. No merge or production deployment was performed.
