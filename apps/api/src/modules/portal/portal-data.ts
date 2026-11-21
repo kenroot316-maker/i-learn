@@ -82,7 +82,7 @@ export async function buildStudentProfile(tx: Tx, student: ResolvedStudent) {
 /* ----------------------------- /me/schedule ------------------------------- */
 
 export async function buildSchedulePayload(tx: Tx, student: ResolvedStudent) {
-  const enrollment = await currentEnrollment(tx, student.id);
+  const enrollment = await currentEnrollment(tx, student.id, student.campusId);
   if (!enrollment) return { term: null, section: null, rows: [] };
 
   const loads = await tx.sectionSubject.findMany({
@@ -479,17 +479,18 @@ export interface FinancePayload {
   }>;
 }
 
-export async function buildFinancePayload(tx: Tx, studentId: string): Promise<FinancePayload> {
+export async function buildFinancePayload(tx: Tx, studentId: string, campusId: string): Promise<FinancePayload> {
   const [assessments, payments] = await Promise.all([
     tx.assessment.findMany({
-      where: { studentId },
+      where: { studentId, campusId, student: { campusId } },
       include: { items: { orderBy: { name: 'asc' } } },
       orderBy: { createdAt: 'desc' },
     }),
     tx.payment.findMany({
-      where: { studentId },
+      where: { studentId, campusId, student: { campusId } },
       include: {
         allocations: {
+          where: { campusId, assessmentItem: { assessment: { campusId, studentId } } },
           select: { amount: true, assessmentItem: { select: { assessmentId: true } } },
         },
       },
@@ -502,7 +503,7 @@ export async function buildFinancePayload(tx: Tx, studentId: string): Promise<Fi
     ayIds.length
       ? (
           await tx.academicYear.findMany({
-            where: { id: { in: ayIds } },
+            where: { id: { in: ayIds }, campusId },
             select: { id: true, code: true },
           })
         ).map((y) => [y.id, y])
