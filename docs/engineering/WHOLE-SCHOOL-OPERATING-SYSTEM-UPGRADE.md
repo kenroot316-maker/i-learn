@@ -1667,3 +1667,13 @@ The verifier is now part of the CI integration job after tenant RLS setup. It ha
 **Fix committed:** Added the same CI-provided `psql` execution pattern used by the attendance integration verifier, with connection settings supplied by the disposable CI PostgreSQL environment, explicit tenant context, quiet/tuples-only output, and a defined equality assertion helper. No new dependency or production database access was introduced.
 
 **Validation status:** The updated verifier was fetched back and its helper definitions and call sites checked. It has not been executed locally or in CI; GitHub Actions still fails before workflow steps start. No merge or deployment was performed.
+
+### Academic section/term year consistency (2026-11-21)
+
+**Finding:** Teaching-load creation verified that the selected section, subject, and term each belonged to the active campus, but did not verify that the term belonged to the section's academic year. A same-campus term from a different year could therefore be attached to the section.
+
+**Fix committed:**
+- Teaching-load creation now compares the selected term's `academicYearId` with the selected section's `academicYearId` and rejects a mismatch with HTTP 400.
+- The academic integration verifier creates an isolated second academic year and term, then confirms that a load cannot pair that term with a section from the active year. It still verifies that a valid same-year load can be created.
+
+**Validation status:** Source and verifier changes are fetched back from the feature branch and checked. The integration scenario has not executed because GitHub Actions is failing before job steps start. No database schema or production data was changed; no merge or deployment was performed.
