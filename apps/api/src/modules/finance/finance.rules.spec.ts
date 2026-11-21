@@ -285,3 +285,23 @@ describe('summarizeCollectionsCash — dated gross receipts and refunds', () => 
     });
   });
 });
+
+
+describe('paymentHistoryCursorFilter — stable descending keyset pagination', () => {
+  it('includes older timestamps and lower IDs at the exact timestamp boundary', () => {
+    const paidAt = new Date('2026-11-21T03:04:05.123Z');
+    expect(paymentHistoryCursorFilter(paidAt, 'receipt_20')).toEqual({
+      OR: [
+        { paidAt: { lt: paidAt } },
+        { paidAt, id: { lt: 'receipt_20' } },
+      ],
+    });
+  });
+
+  it('uses strict comparisons so the cursor row cannot repeat', () => {
+    const filter = paymentHistoryCursorFilter(new Date('2026-11-21T03:04:05.123Z'), 'receipt_20');
+    expect(filter.OR[0]).toHaveProperty('paidAt.lt');
+    expect(filter.OR[1]).toHaveProperty('id.lt', 'receipt_20');
+    expect(filter.OR[1]).not.toHaveProperty('id.lte');
+  });
+});
