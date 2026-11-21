@@ -193,7 +193,18 @@ export class ElectionsService {
   ): Promise<void> {
     if (this.isManager(caller)) return;
     const officer = await tx.electionOfficer.findFirst({
-      where: { electionId, userId: caller.sub },
+      where: {
+        electionId,
+        userId: caller.sub,
+        user: {
+          is: {
+            active: true,
+            role: {
+              in: [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR, Role.PRINCIPAL, Role.DEAN, Role.FACULTY],
+            },
+          },
+        },
+      },
       select: { id: true },
     });
     if (!officer) {
@@ -208,7 +219,18 @@ export class ElectionsService {
   ): Promise<boolean> {
     if (this.isManager(caller)) return true;
     const officer = await tx.electionOfficer.findFirst({
-      where: { electionId, userId: caller.sub },
+      where: {
+        electionId,
+        userId: caller.sub,
+        user: {
+          is: {
+            active: true,
+            role: {
+              in: [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR, Role.PRINCIPAL, Role.DEAN, Role.FACULTY],
+            },
+          },
+        },
+      },
       select: { id: true },
     });
     return !!officer;
