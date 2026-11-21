@@ -349,6 +349,8 @@ export interface AggregateInput {
 export interface AggregateRow {
   taskId: string;
   enrollmentId: string;
+  /** Latest attempt number; a learner contributes only their newest attempt. */
+  attempt: number;
   /** The graded score, or null when nothing has been graded for this student yet. */
   score: number | null;
   status: SubmissionStatus;
@@ -400,7 +402,12 @@ export function aggregateForEnrollment(
   enrollmentId: string,
   options: { dropLowest?: boolean } = {},
 ): AggregateResult {
-  const byTask = new Map(rows.filter((row) => row.enrollmentId === enrollmentId).map((row) => [row.taskId, row]));
+  const byTask = new Map<string, AggregateRow>();
+  for (const row of rows) {
+    if (row.enrollmentId !== enrollmentId) continue;
+    const current = byTask.get(row.taskId);
+    if (!current || row.attempt > current.attempt) byTask.set(row.taskId, row);
+  }
 
   const counted: AggregateTaskLine[] = [];
   const excluded: AggregateResult['excluded'] = [];
