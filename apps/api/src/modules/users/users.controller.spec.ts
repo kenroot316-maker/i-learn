@@ -39,11 +39,19 @@ describe('UsersController session generation', () => {
       findUnique: jest.fn().mockResolvedValue({ id: 'org-new' }),
     },
   };
+  const transactionClient = {
+    $queryRaw: jest.fn(),
+    user: { updateMany: jest.fn() },
+  };
   const audit = { write: jest.fn() };
   let controller: UsersController;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    transactionClient.user.updateMany = prisma.user.updateMany;
+    prisma.$transaction = jest.fn(async (operation: (tx: typeof transactionClient) => unknown) =>
+      operation(transactionClient),
+    ) as never;
     prisma.user.findUnique.mockResolvedValue({ ...target });
     prisma.user.updateMany.mockResolvedValue({ count: 1 });
     prisma.user.findUniqueOrThrow.mockResolvedValue({
@@ -243,6 +251,81 @@ describe('UsersController session generation', () => {
     expect(input.data.passwordHash).not.toBe('A-strong-new-password-42');
     expect(input.data.sessionGeneration).toEqual({ increment: 1 });
   });
+
+  it('locks the HR account and target campus while revalidating organization authorization', async () => {
+    const hr = {
+      sub: 'hr-user',
+      email: 'hr@example.test',
+      name: 'HR Officer',
+      role: Role.HR_OFFICER,
+      campusId: null,
+    };
+    prisma.user.findUnique
+      .mockResolvedValueOnce({
+        ...target,
+        campus: { organizationId: 'org-main' },
+      })
+      .mockResolvedValueOnce({ organizationId: 'org-main' });
+    transactionClient.$queryRaw
+      .mockResolvedValueOnce([{
+        role: Role.HR_OFFICER,
+        organizationId: 'org-main',
+        active: true,
+      }])
+      .mockResolvedValueOnce([{ id: 'campus-main' }]);
+
+    await controller.resetPassword(
+      target.id,
+      { newPassword: 'A-strong-new-password-42' },
+      { user: hr } as never,
+    );
+
+    expect(transactionClient.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(String(transactionClient.$queryRaw.mock.calls[0][0].join(' '))).toContain('FOR SHARE');
+    expect(String(transactionClient.$queryRaw.mock.calls[1][0].join(' '))).toContain('FOR SHARE');
+    expect(prisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: target.id,
+        campusId: target.campusId,
+        sessionGeneration: target.sessionGeneration,
+      }),
+    }));
+  });
+
+  it('rejects an HR reset if the target campus no longer belongs to the authorized organization', async () => {
+    const hr = {
+      sub: 'hr-user',
+      email: 'hr@example.test',
+      name: 'HR Officer',
+      role: Role.HR_OFFICER,
+      campusId: null,
+    };
+    prisma.user.findUnique
+      .mockResolvedValueOnce({
+        ...target,
+        campus: { organizationId: 'org-main' },
+      })
+      .mockResolvedValueOnce({ organizationId: 'org-main' });
+    transactionClient.$queryRaw
+      .mockResolvedValueOnce([{
+        role: Role.HR_OFFICER,
+        organizationId: 'org-main',
+        active: true,
+      }])
+      .mockResolvedValueOnce([]);
+
+    await expect(
+      controller.resetPassword(
+        target.id,
+        { newPassword: 'A-strong-new-password-42' },
+        { user: hr } as never,
+      ),
+    ).rejects.toThrow('You can only reset passwords for users in your organization.');
+
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
   it('blocks generic creation of student and parent accounts without verified record linking', async () => {
     await expect(
       controller.create(
