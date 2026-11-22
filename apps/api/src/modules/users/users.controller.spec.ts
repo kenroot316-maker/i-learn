@@ -486,4 +486,56 @@ describe('UsersController session generation', () => {
     expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
+
+  it('rejects account creation when the requested campus does not exist at commit time', async () => {
+    transactionClient.$queryRaw
+      .mockResolvedValueOnce([{
+        role: Role.SUPER_ADMIN,
+        campusId: null,
+        organizationId: 'org-main',
+        active: true,
+        sessionGeneration: 0,
+      }])
+      .mockResolvedValueOnce([]);
+
+    await expect(
+      controller.create(
+        {
+          email: 'new.staff@example.test',
+          name: 'New Staff',
+          role: Role.FACULTY,
+          campusId: 'campus-removed',
+          password: 'A-strong-new-password-42',
+        },
+        { user: admin } as never,
+      ),
+    ).rejects.toThrow('Campus not found');
+
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects a campus transfer when the destination campus is missing inside the transaction', async () => {
+    transactionClient.$queryRaw
+      .mockResolvedValueOnce([{
+        role: Role.SUPER_ADMIN,
+        campusId: null,
+        organizationId: 'org-main',
+        active: true,
+        sessionGeneration: 0,
+      }])
+      .mockResolvedValueOnce([]);
+
+    await expect(
+      controller.update(
+        target.id,
+        { campusId: 'campus-removed' },
+        { user: admin } as never,
+      ),
+    ).rejects.toThrow('Campus not found');
+
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
+  });
+
 });
