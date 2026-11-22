@@ -201,6 +201,38 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
     );
   });
 
+  it('keeps the excuse decision and attendance correction in one transaction when audit fails', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const update = jest.fn().mockResolvedValue({
+      ...pendingLetter,
+      status: ExcuseStatus.APPROVED,
+      decidedById: caller.sub,
+      decidedByName: caller.name,
+      decidedAt: new Date('2026-10-14T02:00:00.000Z'),
+      decisionNote: null,
+    });
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'ex-1' }]),
+      excuseLetter: { findFirst: jest.fn().mockResolvedValue(pendingLetter), update },
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enrollment-1' }]) },
+      attendanceRecord: { updateMany },
+      student: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    auditWrite.mockRejectedValueOnce(new Error('audit store unavailable'));
+
+    await expect(
+      service(tx).decide(CAMPUS, 'ex-1', { status: 'APPROVED' }, caller as never),
+    ).rejects.toThrow('audit store unavailable');
+
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(notificationsStub.emitForFamily).not.toHaveBeenCalled();
+    expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object), attendanceRecord: expect.any(Object) }),
+      expect.objectContaining({ action: 'excuse.decided', entityId: 'ex-1' }),
+    );
+  });
+
   it('approves without flipping anything when no attendance record exists, and hints why', async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 0 });
     const update = jest.fn().mockResolvedValue({
