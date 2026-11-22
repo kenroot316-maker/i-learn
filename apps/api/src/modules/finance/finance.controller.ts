@@ -461,8 +461,7 @@ export class FinanceController {
     payment: { studentId: string; orNumber: string; amount: number; method: PaymentMethod },
   ): Promise<void> {
     try {
-      const recipients = await this.notifications.familyUserIds(campusId, payment.studentId);
-      await this.notifications.emit(campusId, recipients, {
+      await this.notifications.emitForFamily(campusId, payment.studentId, {
         type: 'PAYMENT_RECORDED',
         title: `Payment received — OR ${payment.orNumber}`,
         body: `₱${payment.amount.toFixed(2)} via ${payment.method} is now on your account.`,
