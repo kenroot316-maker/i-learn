@@ -111,9 +111,14 @@ async function main() {
   // Read-boundary regression: campus sessions must not inherit network audit
   // rows, while an explicitly scoped network session can read only its org.
   const scopedAuditId = id();
+  const campusEventAuditId = id();
   appWrite('network audit fixture can be inserted with its event-time organization',
     `INSERT INTO "AuditLog" ("id","campusId","userId","organizationId","actorName","action","entity","entityId","meta")
      VALUES ('${scopedAuditId}',NULL,'${actorId}','${organizationId}','CI RLS','rls.read.probe','Probe','network-read','{}'::jsonb);`,
+    true);
+  appWrite('campus audit fixture can retain its event-time organization snapshot',
+    `INSERT INTO "AuditLog" ("id","campusId","userId","organizationId","actorName","action","entity","entityId","meta")
+     VALUES ('${campusEventAuditId}','${campusId}','${actorId}','${organizationId}','CI RLS','rls.read.probe','Probe','campus-read','{}'::jsonb);`,
     true);
   const campusAuditRead = run(APP, APP_PW, `BEGIN;
     SELECT set_config('app.tenant_id','${campusId}',true);
@@ -126,18 +131,27 @@ async function main() {
 
   const networkAuditRead = run(APP, APP_PW, `BEGIN;
     SELECT set_config('app.organization_id','${organizationId}',true);
-    SELECT count(*) FROM "AuditLog" WHERE "id"='${scopedAuditId}';
+    SELECT count(*) FROM "AuditLog" WHERE "id" IN ('${scopedAuditId}','${campusEventAuditId}');
     ROLLBACK;`);
-  check('network organization scope can read its event-time audit row',
-    networkAuditRead.ok && networkAuditRead.stdout.endsWith('1'),
+
+  check('network organization scope can read network and campus events from its organization',
+    networkAuditRead.ok && networkAuditRead.stdout.endsWith('2'),
     networkAuditRead.ok ? networkAuditRead.stdout : networkAuditRead.error);
+
+  const foreignOrgAuditRead = run(APP, APP_PW, `BEGIN;
+    SELECT set_config('app.organization_id','not-the-event-organization',true);
+    SELECT count(*) FROM "AuditLog" WHERE "id" IN ('${scopedAuditId}','${campusEventAuditId}');
+    ROLLBACK;`);
+  check('network organization scope cannot read another organization audit history',
+    foreignOrgAuditRead.ok && foreignOrgAuditRead.stdout.endsWith('0'),
+    foreignOrgAuditRead.ok ? foreignOrgAuditRead.stdout : foreignOrgAuditRead.error);
 
   const unscopedAuditRead = run(APP, APP_PW,
     `SELECT count(*) FROM "AuditLog" WHERE "id"='${scopedAuditId}'`);
   check('tenant-less session without organization scope cannot read network audit rows',
     unscopedAuditRead.ok && unscopedAuditRead.stdout.endsWith('0'),
     unscopedAuditRead.ok ? unscopedAuditRead.stdout : unscopedAuditRead.error);
-  run(OWNER, OWNER_PW, `DELETE FROM "AuditLog" WHERE "id"='${scopedAuditId}'`);
+  run(OWNER, OWNER_PW, `DELETE FROM "AuditLog" WHERE "id" IN ('${scopedAuditId}','${campusEventAuditId}')`);
 
   console.log(`\nNetwork NULL-scope RLS result: ${passed} passed, ${failures.length} failed.`);
   if (failures.length) {
