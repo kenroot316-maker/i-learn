@@ -142,6 +142,7 @@ export default function ParentChildDetailPage() {
             ) : statement.data && name ? (
               <FeeStatement
                 statement={statement.data}
+                studentId={statement.data.student.id}
                 studentName={name}
                 onPaid={() => {
                   statement.reload();
