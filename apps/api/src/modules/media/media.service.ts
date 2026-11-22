@@ -65,7 +65,7 @@ export class MediaService {
         created = asset;
       });
     } catch (error) {
-      if (created) await this.removeBytes([created]);
+      if (created) await this.removeBytes([created]).catch(() => undefined);
       throw error;
     }
   }
@@ -91,9 +91,9 @@ export class MediaService {
   /**
    * Validates the upload, writes the bytes, then records the row.
    *
-   * Disk mode keeps the original ordering: the file is written first and
-   * removed again if the row fails, so a database error cannot leave a row
-   * pointing at nothing. An orphaned file is recoverable; a dangling row is not.
+   * Disk mode writes the file first and removes it if the MediaAsset insert
+   * fails. The controller also wraps the full withTenant() promise in
+   * withAssetCleanup(), covering a later interactive-transaction commit failure.
    *
    * DB mode is simpler: the bytes are part of the row, so the single `create`
    * is atomic by construction — there is nothing to clean up on failure.
