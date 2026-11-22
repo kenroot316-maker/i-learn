@@ -421,9 +421,9 @@ export class EnrollmentService {
           where: { studentId, guardian: { campusId } },
           include: { guardian: { include: { person: true } } },
         }),
-        buildAttendancePayload(tx, studentId),
-        buildGradesPayload(tx, studentId),
-        buildFinancePayload(tx, studentId),
+        buildAttendancePayload(tx, studentId, campusId),
+        buildGradesPayload(tx, studentId, campusId),
+        buildFinancePayload(tx, studentId, campusId),
       ]);
 
       const current = enrollments[0] ?? null;
