@@ -18,8 +18,8 @@ describe('audit CSV export safety', () => {
   });
 
   it('quotes carriage returns and newlines inside a CSV field', () => {
-    expect(escapeCsvField('first\\nsecond')).toBe('"first\\nsecond"');
-    expect(escapeCsvField('first\\rsecond')).toBe('"first\\rsecond"');
+    expect(escapeCsvField('first\nsecond')).toBe('"first\nsecond"');
+    expect(escapeCsvField('first\rsecond')).toBe('"first\rsecond"');
   });
 
   it('neutralizes a user-controlled actor name in a complete export', () => {
