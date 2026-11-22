@@ -1,10 +1,10 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { requireTenantCampusId } from '../../common/tenant-context';
 import { AuthUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
-import { AnnounceDto, ListNotificationsQueryDto } from './notifications.dto';
+import { AnnounceDto, ListNotificationsQueryDto, PushInstallationDto } from './notifications.dto';
 import { NotificationsService } from './notifications.service';
 
 /**
@@ -40,6 +40,32 @@ export class NotificationsController {
   @Get('unread-count')
   unreadCount(@Req() req: { user: AuthUser }) {
     return this.notifications.unreadCount(requireTenantCampusId(), req.user.sub);
+  }
+
+  /** Register the current browser's FCM installation for this signed-in user. */
+  @Post('push-installation')
+  registerPushInstallation(
+    @Body() dto: PushInstallationDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.notifications.registerPushInstallation(
+      requireTenantCampusId(),
+      req.user.sub,
+      dto.fid,
+    );
+  }
+
+  /** Remove only the current user's FCM installation from this campus. */
+  @Delete('push-installation')
+  removePushInstallation(
+    @Body() dto: PushInstallationDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.notifications.removePushInstallation(
+      requireTenantCampusId(),
+      req.user.sub,
+      dto.fid,
+    );
   }
 
   /** Sweep every unread row of the caller. */
