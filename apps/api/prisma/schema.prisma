@@ -163,6 +163,7 @@ model Organization {
   createdAt DateTime @default(now())
   campuses  Campus[]
   users     User[]   @relation("OrgLevelUser")
+  auditLogs AuditLog[]
 }
 
 model Campus {
@@ -934,9 +935,11 @@ model Announcement {
 // Governance (audit)
 model AuditLog {
   id        String   @id @default(cuid())
-  campusId  String?
-  campus    Campus?  @relation(fields: [campusId], references: [id])
-  userId    String
+  campusId       String?
+  campus         Campus?      @relation(fields: [campusId], references: [id])
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  userId         String
   actor     User     @relation("AuditActor", fields: [userId], references: [id])
   actorName String
   action    String
@@ -946,6 +949,7 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([campusId, createdAt])
+  @@index([organizationId, createdAt])
 }
 
 // ---------------------------------------------------------------------------
