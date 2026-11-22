@@ -281,7 +281,7 @@ export default function FinancePaymentsPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" onClick={exportAllMatchingPayments} loading={exportLoading} disabled={exportLoading}>
-              <Icon name="download" size="sm" /> Export all matching
+              <Icon name="download" className="h-4 w-4" /> Export all matching
             </Button>
             <Button onClick={() => { setReissue(null); setRecordOpen(true); }}>Record payment</Button>
           </div>
