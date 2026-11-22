@@ -99,3 +99,15 @@ This addendum supersedes the older CI checkpoint above where the exact head is c
 - No source fix was made to admissions, audit schema semantics, Prisma schema, or RLS. No local build/test, merge, production deployment, or production database change was performed.
 
 **Current release conclusion:** PR #33 is still not release-ready. The exact-head CI failure is not a source test failure, but it also cannot be counted as passing verification. Owner decisions, runner execution, exact-head preview, and the remaining security/governance gates are still required.
+
+## Admissions upload compensation fix — 2026-11-22
+
+The previously identified disk-upload orphan risk has been addressed on the feature branch.
+
+- `admissions.public.service.ts` now wraps all database writes after the disk write (MediaAsset, ApplicationDocument create/update, and AdmissionEvent) in `cleanupDocumentBytesOnFailure`.
+- If any of those operations throws, the tenant transaction rejects and rolls back; the helper best-effort removes the already-written disk file while preserving the original error.
+- Database-backed uploads have `absolutePath: null`, so the same helper does not attempt filesystem cleanup for them.
+- Successful uploads retain their bytes.
+- Added `admissions.documents.spec.ts` coverage for later-write failure cleanup, successful retention, and database-backed behavior.
+
+**Verification status:** all three changed files were fetched back from the branch and their expected contents confirmed. The exact-head CI run `44968484116` still failed before any job steps (no runner step records; integration job skipped), so the new tests, typecheck, and build have **not** executed in GitHub Actions. No local test/build environment was available. This is an implemented source fix with unexecuted regression tests, not a verified passing test result.
