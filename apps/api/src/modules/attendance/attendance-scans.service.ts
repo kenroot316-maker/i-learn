@@ -691,12 +691,9 @@ export class AttendanceScansService {
       hashtext(${`staff-attendance:${campusId}:${input.person.userId}:${isoDay(date)}`})
     )`;
 
-    const dedupKey = dedupKeyFor(
-      input.sessionId,
-      input.person.userId,
-      input.kind,
-      input.sessionId === null ? isoDay(date) : undefined,
-    );
+    const dedupKey = input.sessionId
+      ? dedupKeyFor(input.sessionId, input.person.userId, input.kind)
+      : dedupKeyFor(null, input.person.userId, input.kind, isoDay(date));
     const already = await tx.attendanceScan.findUnique({
       where: { dedupKey },
       select: { id: true },
@@ -721,7 +718,7 @@ export class AttendanceScansService {
 
     const existing = await tx.staffAttendance.findFirst({
       where: { userId: input.person.userId, date },
-      select: { id: true, timeIn: true },
+      select: { id: true, timeIn: true, timeOut: true },
     });
 
     // Missing or unknown policy values preserve the current allow-and-flag behavior.
