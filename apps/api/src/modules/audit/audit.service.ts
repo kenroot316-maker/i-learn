@@ -111,10 +111,10 @@ export class AuditService {
    *   falling back to the JWT campus claim). PRINCIPAL joins here (C5): the
    *   principal signs off on what the campus actually did, so the trail they
    *   audit is their own campus's — never the network's.
-   * - SUPER_ADMIN / HR_OFFICER: every campus plus network rows (campusId null),
-   *   computed as a per-campus union because RLS hides campus rows without a tenant session.
-   *   Network rows are filtered by their event-time organization snapshot; legacy
-   *   null snapshots fall back to the actor's current organization.
+   * - SUPER_ADMIN / HR_OFFICER: campus and network rows belonging to the caller's
+   *   organization at event time. The transaction-local organization GUC allows
+   *   RLS to expose those historical rows without widening tenant-scoped reads.
+   *   Legacy network rows fall back to the actor's current organization.
    */
   async readVisible(
     caller: AuthUser,
@@ -176,14 +176,24 @@ export class AuditService {
     }
 
     if (filters.campusId) {
-      const campus = await this.prisma.campus.findFirst({
-        where: { id: filters.campusId, organizationId },
-        select: { id: true },
+      // A campus may have moved organizations. An explicit campus filter must
+      // follow the same event-time ownership rule as the unfiltered network
+      // feed, not current Campus.organizationId. This also prevents the new
+      // organization from inheriting the former organization's audit history.
+      return this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
+        return tx.auditLog.findMany({
+          where: {
+            AND: [
+              where,
+              { campusId: filters.campusId },
+              { organizationId },
+            ],
+          },
+          orderBy,
+          take,
+        });
       });
-      if (!campus) throw new ForbiddenException('You cannot view audit records for that campus.');
-      return withTenant(this.prisma, campus.id, (tx) =>
-        tx.auditLog.findMany({ where: { ...where, campusId: campus.id }, orderBy, take }),
-      );
     }
     // Scope campus AND network history by the organization captured when the
     // event was written. This intentionally preserves a former organization's
