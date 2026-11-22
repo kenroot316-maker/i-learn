@@ -254,8 +254,8 @@ export function escapeCsvField(value: unknown): string {
   let text = value === null || value === undefined ? '' : String(value);
   // CSV quoting protects row structure; this prefix keeps user-controlled
   // formula-like values inert when the export is opened in spreadsheet software.
-  if (/^[\\t\\r ]*[=+\\-@]/.test(text)) text = `'${text}`;
-  return /[",\\n\\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  if (/^[\t\r ]*[=+\-@]/.test(text)) text = `'${text}`;
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 /**
