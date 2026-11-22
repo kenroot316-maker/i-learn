@@ -310,6 +310,15 @@ export class UsersController {
     try {
       created = await this.prisma.$transaction(async (tx) => {
         await this.lockActorForMutation(tx, caller);
+        if (campusId) {
+          const campusRows = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT "id"
+              FROM "Campus"
+             WHERE "id" = ${campusId}
+             FOR SHARE
+          `;
+          if (!campusRows.length) throw new NotFoundException('Campus not found');
+        }
         const account = await tx.user.create({
           data: {
             email: dto.email,
@@ -459,6 +468,17 @@ export class UsersController {
 
     await this.prisma.$transaction(async (tx) => {
       await this.lockActorForMutation(tx, caller);
+      if (nextCampusId) {
+        // Serialize the assignment with campus deletion/tenant maintenance.
+        // The campus row remains stable until the account mutation commits.
+        const campusRows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"
+            FROM "Campus"
+           WHERE "id" = ${nextCampusId}
+           FOR SHARE
+        `;
+        if (!campusRows.length) throw new NotFoundException('Campus not found');
+      }
       const changed = await tx.user.updateMany({
         where: {
           id,
