@@ -47,7 +47,7 @@ async function buildController(
   plainAnnouncement: Record<string, jest.Mock>,
   writeInTransaction = jest.fn().mockResolvedValue(undefined),
 ) {
-  const transactions: Array<{ $executeRaw: jest.Mock; announcement: Record<string, jest.Mock> }> = [];
+  const transactions: Array<{ $executeRaw: jest.Mock; $queryRaw: jest.Mock; announcement: Record<string, jest.Mock> }> = [];
   const moduleRef = await Test.createTestingModule({
     controllers: [AnnouncementsController],
   })
@@ -57,11 +57,16 @@ async function buildController(
           $transaction: jest.fn(async (cb: (t: any) => unknown) => {
             // withTenant sets the tenant GUC before invoking its callback;
             // network writes intentionally use this transaction without that step.
-            const tx: { $executeRaw: jest.Mock; announcement: Record<string, jest.Mock> } = {
+            const tx: {
+              $executeRaw: jest.Mock;
+              $queryRaw: jest.Mock;
+              announcement: Record<string, jest.Mock>;
+            } = {
               $executeRaw: jest.fn().mockImplementation(async () => {
                 tx.announcement = txAnnouncement;
                 return 1;
               }),
+              $queryRaw: jest.fn().mockResolvedValue([]),
               announcement: plainAnnouncement,
             };
             transactions.push(tx);
@@ -139,7 +144,7 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
     expect(result.suspensionDate).toBe(TODAY);
     expect(result.scope).toBe('campus');
     expect(audit.writeInTransaction).toHaveBeenCalledWith(
-      transactions[1],
+      transactions[0],
       expect.objectContaining({ action: 'announcement.suspension', campusId: CAMPUS_ID }),
     );
   });
@@ -149,13 +154,17 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
       findFirst: jest.fn().mockResolvedValue({ id: 'ann-existing' }),
       create: jest.fn(),
     };
-    const { controller } = await buildController(txAnn, {});
+    const { controller, transactions } = await buildController(txAnn, {});
 
     await expect(
       tenantStorage.run({ campusId: CAMPUS_ID }, async () =>
         controller.createSuspension({ date: TODAY, reason: 'Again' }, user()),
       ),
     ).rejects.toThrow(ConflictException);
+    expect(transactions[0].$queryRaw).toHaveBeenCalledTimes(1);
+    expect(transactions[0].$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      txAnn.findFirst.mock.invocationCallOrder[0],
+    );
     expect(txAnn.create).not.toHaveBeenCalled();
   });
 
