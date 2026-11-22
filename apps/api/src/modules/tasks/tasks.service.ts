@@ -418,13 +418,12 @@ export class TasksService {
           rubric: jsonInput(dto.rubric),
         },
       });
+      await this.record(tx, campusId, caller, 'task.created', task.id, {
+        loadId: load.loadId,
+        kind: task.kind,
+        component: task.component,
+      });
       return { task, load };
-    });
-
-    await this.record(campusId, caller, 'task.created', result.task.id, {
-      loadId: result.load.loadId,
-      kind: result.task.kind,
-      component: result.task.component,
     });
     return { id: result.task.id, status: result.task.status };
   }
@@ -493,12 +492,11 @@ export class TasksService {
           rubric: jsonInput(dto.rubric),
         },
       });
+      await this.record(tx, campusId, caller, 'task.updated', taskId, {
+        loadId: load.loadId,
+        answered,
+      });
       return { updated, load, answered };
-    });
-
-    await this.record(campusId, caller, 'task.updated', taskId, {
-      loadId: result.load.loadId,
-      answered: result.answered,
     });
     return { id: taskId, ok: true };
   }
@@ -536,9 +534,11 @@ export class TasksService {
         where: { id: taskId },
         data: { status: TaskStatus.PUBLISHED },
       });
+      await this.record(tx, campusId, caller, 'task.published', taskId, {
+        loadId: task.sectionSubjectId,
+      });
       return { updated, loadId: task.sectionSubjectId };
     });
-    await this.record(campusId, caller, 'task.published', taskId, { loadId: result.loadId });
     return { id: taskId, status: result.updated.status };
   }
 
@@ -552,9 +552,9 @@ export class TasksService {
         where: { id: taskId },
         data: { status: TaskStatus.ARCHIVED, archivedAt: new Date() },
       });
+      await this.record(tx, campusId, caller, 'task.archived', taskId, {});
       return { updated };
     });
-    await this.record(campusId, caller, 'task.archived', taskId, {});
     return { id: taskId, status: result.updated.status };
   }
 
@@ -568,9 +568,9 @@ export class TasksService {
         where: { id: taskId },
         data: { status: TaskStatus.DRAFT, archivedAt: null },
       });
+      await this.record(tx, campusId, caller, 'task.unarchived', taskId, {});
       return true;
     });
-    await this.record(campusId, caller, 'task.unarchived', taskId, {});
     return { id: taskId, status: TaskStatus.DRAFT };
   }
 
@@ -604,9 +604,11 @@ export class TasksService {
         );
       }
       await tx.task.delete({ where: { id: taskId } });
+      await this.record(tx, campusId, caller, 'task.deleted', taskId, {
+        loadId: task.sectionSubjectId,
+      });
       return { loadId: task.sectionSubjectId };
     });
-    await this.record(campusId, caller, 'task.deleted', taskId, { loadId: result.loadId });
     return { id: taskId, deleted: true };
   }
 
@@ -671,11 +673,11 @@ export class TasksService {
           });
         }
       }
+      await this.record(tx, campusId, caller, 'task.duplicated', copy.id, {
+        from: taskId,
+        loadId: load.loadId,
+      });
       return { copy, load };
-    });
-    await this.record(campusId, caller, 'task.duplicated', result.copy.id, {
-      from: taskId,
-      loadId: result.load.loadId,
     });
     return { id: result.copy.id, status: result.copy.status };
   }
@@ -730,11 +732,11 @@ export class TasksService {
         });
       }
       await this.recomputeMaxScore(tx, taskId);
+      await this.record(tx, campusId, caller, 'task.question_added', taskId, {
+        questionId: question.id,
+        loadId: task.sectionSubjectId,
+      });
       return { question, loadId: task.sectionSubjectId };
-    });
-    await this.record(campusId, caller, 'task.question_added', taskId, {
-      questionId: result.question.id,
-      loadId: result.loadId,
     });
     return { id: result.question.id };
   }
@@ -776,9 +778,9 @@ export class TasksService {
         await tx.taskOption.deleteMany({ where: { questionId } });
       }
       await this.recomputeMaxScore(tx, taskId);
+      await this.record(tx, campusId, caller, 'task.question_updated', taskId, { questionId });
       return true;
     });
-    await this.record(campusId, caller, 'task.question_updated', taskId, { questionId });
     return { id: questionId, ok: true };
   }
 
@@ -805,9 +807,9 @@ export class TasksService {
         await tx.taskQuestion.update({ where: { id: row.id }, data: { order: index + 1 } });
       }
       await this.recomputeMaxScore(tx, taskId);
+      await this.record(tx, campusId, caller, 'task.question_removed', taskId, { questionId });
       return true;
     });
-    await this.record(campusId, caller, 'task.question_removed', taskId, { questionId });
     return { id: questionId, removed: true };
   }
 
@@ -861,11 +863,11 @@ export class TasksService {
       });
       // A keyed question's points come from the question, not the option, so
       // adding an option never changes the task total. Nothing to recompute.
+      await this.record(tx, campusId, caller, 'task.option_added', taskId, {
+        questionId,
+        optionId: option.id,
+      });
       return { option };
-    });
-    await this.record(campusId, caller, 'task.option_added', taskId, {
-      questionId,
-      optionId: result.option.id,
     });
     return { id: result.option.id };
   }
@@ -910,9 +912,9 @@ export class TasksService {
           order: dto.order ?? option.order,
         },
       });
+      await this.record(tx, campusId, caller, 'task.option_updated', taskId, { questionId, optionId });
       return true;
     });
-    await this.record(campusId, caller, 'task.option_updated', taskId, { questionId, optionId });
     return { id: optionId, ok: true };
   }
 
@@ -946,9 +948,9 @@ export class TasksService {
       for (const [index, option] of remaining.entries()) {
         await tx.taskOption.update({ where: { id: option.id }, data: { order: index + 1 } });
       }
+      await this.record(tx, campusId, caller, 'task.option_removed', taskId, { questionId, optionId });
       return true;
     });
-    await this.record(campusId, caller, 'task.option_removed', taskId, { questionId, optionId });
     return { id: optionId, removed: true };
   }
 
@@ -1175,14 +1177,13 @@ export class TasksService {
           status: dto.return ? SubmissionStatus.RETURNED : SubmissionStatus.GRADED,
         },
       });
+      await this.record(tx, campusId, caller, 'task.submission_graded', taskId, {
+        submissionId,
+        loadId: task.sectionSubjectId,
+        score: updated.score,
+        penalty,
+      });
       return { updated, loadId: task.sectionSubjectId, penalty };
-    });
-
-    await this.record(campusId, caller, 'task.submission_graded', taskId, {
-      submissionId,
-      loadId: result.loadId,
-      score: result.updated.score,
-      penalty: result.penalty,
     });
     return { submissionId, score: result.updated.score, status: result.updated.status };
   }
@@ -1260,9 +1261,9 @@ export class TasksService {
           },
         });
       }
+      await this.record(tx, campusId, caller, 'task.override_set', taskId, { studentId, ...dto });
       return { loadId: task.sectionSubjectId };
     });
-    await this.record(campusId, caller, 'task.override_set', taskId, { studentId, ...dto });
     return { studentId, ok: true };
   }
 
@@ -1278,9 +1279,9 @@ export class TasksService {
         where: { taskId, studentId, status: SubmissionStatus.EXCUSED },
         data: { status: SubmissionStatus.NOT_STARTED, submittedAt: null },
       });
+      await this.record(tx, campusId, caller, 'task.override_removed', taskId, { studentId });
       return true;
     });
-    await this.record(campusId, caller, 'task.override_removed', taskId, { studentId });
     return { studentId, removed: true };
   }
 
@@ -1318,6 +1319,14 @@ export class TasksService {
       const targets = dto.studentIds?.length
         ? enrolled.filter((row) => dto.studentIds!.includes(row.studentId))
         : enrolled;
+      const recordBulkResult = async (value: Record<string, unknown>) => {
+        await this.record(tx, campusId, caller, 'task.bulk_action', taskId, {
+          action: dto.action,
+          students: dto.studentIds?.length ?? 0,
+          loadId: value.loadId ?? null,
+        });
+        return value;
+      };
       if (dto.studentIds?.length && targets.length !== dto.studentIds.length) {
         throw new BadRequestException('Some selected learners are not enrolled in this section.');
       }
@@ -1351,7 +1360,7 @@ export class TasksService {
             }
             applied += 1;
           }
-          return { action: 'extend', applied, extendedDueAt: when, loadId };
+          return recordBulkResult({ action: 'extend', applied, extendedDueAt: when, loadId });
         }
 
         case 'excuse': {
@@ -1387,7 +1396,7 @@ export class TasksService {
             });
             applied += 1;
           }
-          return { action: 'excuse', applied, loadId };
+          return recordBulkResult({ action: 'excuse', applied, loadId });
         }
 
         case 'record-paper': {
@@ -1432,7 +1441,7 @@ export class TasksService {
             }
             applied += 1;
           }
-          return { action: 'record-paper', applied, skipped, loadId };
+          return recordBulkResult({ action: 'record-paper', applied, skipped, loadId });
         }
 
         case 'remind': {
@@ -1465,18 +1474,12 @@ export class TasksService {
             });
             announcementId = announcement.id;
           }
-          return { action: 'remind', contact, announcementId, loadId };
+          return recordBulkResult({ action: 'remind', contact, announcementId, loadId });
         }
 
         default:
           throw new BadRequestException(`Unknown bulk action: ${String(dto.action)}`);
       }
-    });
-
-    await this.record(campusId, caller, 'task.bulk_action', taskId, {
-      action: dto.action,
-      students: dto.studentIds?.length ?? 0,
-      loadId: result.loadId ?? null,
     });
     return result;
   }
@@ -2129,15 +2132,14 @@ export class TasksService {
         ...answers.flatMap((answer) => answer.fileAssetIds),
         ...(dto.attachmentIds ?? []),
       ]);
+      await this.record(tx, campusId, caller, 'task.submitted', taskId, {
+        submissionId: updated.id,
+        loadId: task.sectionSubjectId,
+        late: timing.late,
+        autoSubmitted,
+        autoScore: graded.autoScore,
+      });
       return { updated, graded, autoSubmitted, timing, loadId: task.sectionSubjectId, duplicateFiles };
-    });
-
-    await this.record(campusId, caller, 'task.submitted', taskId, {
-      submissionId: result.updated.id,
-      loadId: result.loadId,
-      late: result.timing.late,
-      autoSubmitted: result.autoSubmitted,
-      autoScore: result.graded.autoScore,
     });
 
     return {
@@ -2817,13 +2819,14 @@ export class TasksService {
   }
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
     entityId: string,
     meta: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,
