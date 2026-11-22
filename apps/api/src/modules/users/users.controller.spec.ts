@@ -562,4 +562,41 @@ describe('UsersController session generation', () => {
     expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
+
+  it('rejects an HR password reset when the HR session was revoked after JWT validation', async () => {
+    const hr = {
+      sub: 'hr-user',
+      email: 'hr@example.test',
+      name: 'HR Officer',
+      role: Role.HR_OFFICER,
+      campusId: null,
+      sessionGeneration: 11,
+    };
+    prisma.user.findUnique
+      .mockResolvedValueOnce({
+        ...target,
+        campus: { organizationId: 'org-main' },
+      })
+      .mockResolvedValueOnce({ organizationId: 'org-main' });
+    transactionClient.$queryRaw.mockResolvedValueOnce([{
+      role: Role.HR_OFFICER,
+      campusId: null,
+      organizationId: 'org-main',
+      active: true,
+      sessionGeneration: 12,
+    }]);
+
+    await expect(
+      controller.resetPassword(
+        target.id,
+        { newPassword: 'A-strong-new-password-42' },
+        { user: hr } as never,
+      ),
+    ).rejects.toThrow('Your account permissions changed');
+
+    expect(transactionClient.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
+  });
+
 });
