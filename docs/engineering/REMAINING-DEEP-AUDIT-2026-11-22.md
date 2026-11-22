@@ -182,3 +182,14 @@ Expanded `scripts/verify/network-null-scope-rls.mjs` to test both row classes an
 Also corrected the audit controller's route documentation: network roles are organization-scoped at event time, not globally allowed to see every row.
 
 **Verification:** changed files were fetched back from the feature branch. These are disposable-PostgreSQL integration assertions and remain unexecuted because GitHub Actions is failing before steps. No production/shared database was touched.
+
+## HR password-reset authorization race (2026-11-22)
+
+A source review found that HR password-reset authorization was checked against the target campus's current organization before password hashing. A concurrent campus transfer or HR organization reassignment could occur before the target password compare-and-swap.
+
+- The reset now rechecks and locks the HR actor row with `FOR SHARE`, confirming the actor is still active, still an HR_OFFICER, and still assigned to the organization originally authorized.
+- It locks the target Campus row with `FOR SHARE` only when that campus still belongs to the authorized organization. A concurrent transfer must wait until the reset transaction completes; a transfer that already completed is denied.
+- The target User compare-and-swap remains in the same transaction and still matches password hash, session generation, role, campus, and organization.
+- Added controller regression coverage for successful locked authorization and denial when the target campus no longer belongs to the HR officer's organization.
+
+**Verification:** controller and test files were fetched back from the feature branch. The Jest tests and TypeScript checks have not executed because GitHub Actions continues failing before steps. No production/shared database, deployment, or merge was performed.
