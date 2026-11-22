@@ -14,7 +14,7 @@ describe('ProfilesService atomic audit writes', () => {
     sessionGeneration: 0,
   } as AuthUser;
 
-  it('rolls back an official profile edit when its audit append fails', async () => {
+  it('propagates official-profile audit failures from the mutation transaction', async () => {
     const tx = {
       $executeRaw: jest.fn().mockResolvedValue(1),
       person: {
@@ -71,7 +71,7 @@ describe('ProfilesService atomic audit writes', () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
-  it('rolls back a self-service contact edit when its audit append fails', async () => {
+  it('propagates self-service audit failures from the mutation transaction', async () => {
     const person = {
       id: 'person-2',
       firstName: 'Sam',
