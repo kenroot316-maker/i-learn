@@ -64,6 +64,8 @@ import {
   parseDay,
 } from '../portal/tenant-helpers';
 import {
+  assertFinanceCalendarDay,
+  paymentHistoryCursorFilter,
   assertBulkCap,
   assertBulkScopeFields,
   assertReissueScope,
@@ -495,7 +497,8 @@ export class FinanceController {
     const campusId = requireTenantCampusId();
     // Day/month buckets follow the Manila calendar (see manilaDayOf) — never
     // the server clock, which on a UTC host lags Manila by 8 hours until 08:00.
-    if (day) assertFinanceCalendarDay(day);\n    const ref = day ? dayOf(day) : manilaDayOf(new Date());
+    if (day) assertFinanceCalendarDay(day);
+    const ref = day ? dayOf(day) : manilaDayOf(new Date());
     const { start: dayStart, end: dayEnd } = manilaDayWindow(ref);
     const { start: monthStart, end: monthEnd } = manilaMonthWindow(ref);
     return withTenant(this.prisma, campusId, async (tx) => {
@@ -1565,7 +1568,8 @@ export class FinanceController {
       throw new BadRequestException('orFrom must be on or before orTo.');
     }
     // Manila calendar day for the report heading and all cash events.
-    if (query.day) assertFinanceCalendarDay(query.day);\n    const ref = query.day ? dayOf(query.day) : manilaDayOf(new Date());
+    if (query.day) assertFinanceCalendarDay(query.day);
+    const ref = query.day ? dayOf(query.day) : manilaDayOf(new Date());
     const { start: dayStart, end: dayEnd } = manilaDayWindow(ref);
     const orNumber = query.orFrom || query.orTo
       ? {
