@@ -297,6 +297,13 @@ describe('UsersController session generation', () => {
     expect(input.data.passwordHash).toEqual(expect.any(String));
     expect(input.data.passwordHash).not.toBe('A-strong-new-password-42');
     expect(input.data.sessionGeneration).toEqual({ increment: 1 });
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      transactionClient,
+      expect.objectContaining({
+        action: 'user.password_reset',
+        entityId: target.id,
+      }),
+    );
   });
 
   it('locks the HR account and target campus while revalidating organization authorization', async () => {
