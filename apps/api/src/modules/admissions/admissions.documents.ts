@@ -172,7 +172,14 @@ export async function writeDocumentBytes(
   await mkdir(directory, { recursive: true });
   const absolutePath = join(directory, filename);
   // `wx` — never overwrite. The key is a fresh UUID, so a collision is a bug.
-  await writeFile(absolutePath, buffer, { flag: 'wx' });
+  // A failed write can still leave a partial file behind, before the outer
+  // transaction compensation has had a chance to register this path.
+  try {
+    await writeFile(absolutePath, buffer, { flag: 'wx' });
+  } catch (error) {
+    await rm(absolutePath, { force: true }).catch(() => undefined);
+    throw error;
+  }
   return { storageKey: filename, absolutePath, checksum, byteSize: buffer.length };
 }
 
