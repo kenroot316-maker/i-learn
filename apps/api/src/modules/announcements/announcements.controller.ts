@@ -271,10 +271,9 @@ export class AnnouncementsController {
    * POST /announcements/suspension — the typhoon/suspension-of-classes broadcast
    * (#1 PH-relevant emergency). Creates a PINNED, all-audience Announcement
    * whose title carries the '[SUSPENSION] ' prefix (schema-frozen convention;
-   * see suspension.util.ts). Idempotency nicety: an exact duplicate for the same
-   * campus + day is rejected with 409 — matched on the deterministic title (no
-   * upsert: Announcement has no unique key over (title, campusId) and
-   * `campusId` is nullable, so uniqueness can only be enforced read-then-write).
+   * see suspension.util.ts). A transaction-scoped advisory lock serializes the
+   * deterministic campus/network + title check with insertion, so concurrent
+   * requests for the same scope/day cannot both publish.
    * Delivery honesty: this posts to all school portals — no SMS/email exists.
    */
   @Post('suspension')
@@ -303,23 +302,6 @@ export class AnnouncementsController {
       throw new BadRequestException('Invalid date — expected a real calendar day (YYYY-MM-DD).');
     }
 
-    // Duplicate check scoped exactly like the write: campus rows inside
-    // withTenant (RLS), network rows (campusId null) outside it. `where:
-    // { title, campusId }` matches equality for a string and IS NULL for null.
-    const existing = campusId
-      ? await withTenant(this.prisma, campusId, (tx) =>
-          tx.announcement.findFirst({ where: { title, campusId }, select: { id: true } }),
-        )
-      : await this.prisma.announcement.findFirst({
-          where: { title, campusId: null },
-          select: { id: true },
-        });
-    if (existing) {
-      throw new ConflictException(
-        'A class suspension notice for this date has already been posted.',
-      );
-    }
-
     const data = {
       campusId,
       authorId: caller.sub,
@@ -331,6 +313,21 @@ export class AnnouncementsController {
     const include = { author: { select: { name: true } } };
     const row = campusId
       ? await withTenant(this.prisma, campusId, async (tx) => {
+          // Two-key transaction lock separates each campus and each calendar day.
+          await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+            SELECT pg_advisory_xact_lock(
+              hashtext(${`announcement-suspension:campus:${campusId}`}),
+              hashtext(${title})
+            )`;
+          const existing = await tx.announcement.findFirst({
+            where: { title, campusId },
+            select: { id: true },
+          });
+          if (existing) {
+            throw new ConflictException(
+              'A class suspension notice for this date has already been posted.',
+            );
+          }
           const created = await tx.announcement.create({ data, include });
           await this.audit.writeInTransaction(tx, {
             campusId,
@@ -349,6 +346,21 @@ export class AnnouncementsController {
           return created;
         })
       : await this.prisma.$transaction(async (tx) => {
+          // Network announcements use their own lock namespace and remain outside tenant RLS scope.
+          await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+            SELECT pg_advisory_xact_lock(
+              hashtext('announcement-suspension:network'),
+              hashtext(${title})
+            )`;
+          const existing = await tx.announcement.findFirst({
+            where: { title, campusId: null },
+            select: { id: true },
+          });
+          if (existing) {
+            throw new ConflictException(
+              'A class suspension notice for this date has already been posted.',
+            );
+          }
           const created = await tx.announcement.create({ data, include });
           await this.audit.writeInTransaction(tx, {
             campusId: null,
