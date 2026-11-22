@@ -153,7 +153,7 @@ jobs:
       - name: Verify media reference foreign keys reject deletes
         run: |
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
+          DO $$
           DECLARE
             missing TEXT;
           BEGIN
@@ -184,7 +184,7 @@ jobs:
               RAISE EXCEPTION 'Media delete restrictions missing for: %', missing;
             END IF;
           END
-          $;
+          $$;
           SQL
 
       - name: Apply immutable refund ledger and full-refund database guards
@@ -192,7 +192,7 @@ jobs:
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120-payment-refund-ledger.sql
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120z-payment-refund-full-amount.sql
           psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
+          DO $$
           DECLARE
             refund_table RECORD;
             guard_definition TEXT;
@@ -220,7 +220,7 @@ jobs:
               RAISE EXCEPTION 'Full-refund amount guard is missing';
             END IF;
           END
-          $;
+          $$;
           SQL
 
       - name: Seed demo tenants in disposable CI database
