@@ -24,6 +24,7 @@ describe('UsersController session generation', () => {
   };
 
   const prisma = {
+    $transaction: jest.fn(),
     user: {
       findUnique: jest.fn(),
       update: jest.fn(),
