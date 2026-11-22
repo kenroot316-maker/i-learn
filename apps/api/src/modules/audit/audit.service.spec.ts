@@ -142,6 +142,38 @@ describe('audit organization snapshots', () => {
     }));
     expect(prisma.campus.findMany).not.toHaveBeenCalled();
   });
+  it('keeps an explicit campus filter on event-time organization after a campus transfer', async () => {
+    const auditLog = { findMany: jest.fn().mockResolvedValue([]) };
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      auditLog,
+    };
+    const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: 'former-org' }) },
+      campus: { findFirst: jest.fn() },
+      $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
+    };
+    const service = new AuditService(prisma as never);
+
+    await service.readVisible({
+      sub: 'network-admin',
+      role: 'SUPER_ADMIN',
+      campusId: null,
+    } as never, { campusId: 'transferred-campus' });
+
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(String(tx.$executeRaw.mock.calls[0][0])).toContain('app.organization_id');
+    expect(auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        AND: [
+          { campusId: 'transferred-campus' },
+          { organizationId: 'former-org' },
+        ],
+      },
+    }));
+    expect(prisma.campus.findFirst).not.toHaveBeenCalled();
+  });
+
   it('fails closed when a network reader has no organization assignment', async () => {
     const auditLog = { findMany: jest.fn() };
     const prisma = {
