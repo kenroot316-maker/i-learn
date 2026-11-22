@@ -651,14 +651,16 @@ export class UsersController {
     campusId: string | null;
     organizationId: string | null;
     active: boolean;
+    sessionGeneration: number;
   }> {
     const rows = await tx.$queryRaw<Array<{
       role: string;
       campusId: string | null;
       organizationId: string | null;
       active: boolean;
+      sessionGeneration: number;
     }>>`
-      SELECT "role", "campusId", "organizationId", "active"
+      SELECT "role", "campusId", "organizationId", "active", "sessionGeneration"
         FROM "User"
        WHERE "id" = ${caller.sub}
        FOR SHARE
@@ -668,7 +670,9 @@ export class UsersController {
       !actor ||
       !actor.active ||
       actor.role !== caller.role ||
-      actor.campusId !== (caller.campusId ?? null)
+      actor.campusId !== (caller.campusId ?? null) ||
+      (caller.sessionGeneration !== undefined &&
+        actor.sessionGeneration !== caller.sessionGeneration)
     ) {
       throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
     }
