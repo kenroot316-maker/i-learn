@@ -178,20 +178,22 @@ export async function writeDocumentBytes(
 
 
 /**
- * Remove a disk upload if any later database operation in its transaction
- * fails. The caller must invoke this inside the transaction callback so a
- * thrown error rolls the transaction back before control returns to the route.
- * Cleanup is best-effort and never replaces the original database error.
- * DB-backed uploads have no filesystem path and need no compensating action.
+ * Wrap the full transaction promise and remove a disk upload if any part of
+ * that transaction fails, including a commit failure after its callback has
+ * resolved. The caller registers the written file immediately after the disk
+ * write succeeds. Cleanup is best-effort and never replaces the original
+ * database error. DB-backed uploads have no filesystem path to compensate.
  */
 export async function cleanupDocumentBytesOnFailure<T>(
-  written: WrittenDocument,
-  operation: () => Promise<T>,
+  operation: (registerWritten: (written: WrittenDocument) => void) => Promise<T>,
 ): Promise<T> {
+  let written: WrittenDocument | null = null;
   try {
-    return await operation();
+    return await operation((document) => {
+      written = document;
+    });
   } catch (error) {
-    if (written.absolutePath) {
+    if (written?.absolutePath) {
       await rm(written.absolutePath, { force: true }).catch(() => undefined);
     }
     throw error;
