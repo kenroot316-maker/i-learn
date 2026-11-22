@@ -111,3 +111,16 @@ The previously identified disk-upload orphan risk has been addressed on the feat
 - Added `admissions.documents.spec.ts` coverage for later-write failure cleanup, successful retention, and database-backed behavior.
 
 **Verification status:** all three changed files were fetched back from the branch and their expected contents confirmed. The exact-head CI run `44968484116` still failed before any job steps (no runner step records; integration job skipped), so the new tests, typecheck, and build have **not** executed in GitHub Actions. No local test/build environment was available. This is an implemented source fix with unexecuted regression tests, not a verified passing test result.
+
+## Audit organization snapshot fix — 2026-11-22
+
+The network-audit reassignment issue is now addressed for new events and the existing development rows are backfilled once.
+
+- `AuditLog.organizationId` records the organization that owned the event at write time.
+- Campus-scoped events capture the campus organization; network events capture the actor's organization.
+- Network audit reads prefer the immutable snapshot and use the actor's current organization only as a compatibility fallback for legacy rows without a snapshot.
+- Added the Prisma relation/index and idempotent SQL migration `20261122-audit-event-organization-snapshot.sql`. The migration backfills existing campus rows from campus ownership and network rows from actor ownership, then adds the FK and index.
+- CI now applies the migration after the disposable database schema is created. Added unit coverage for both campus and network event snapshot selection.
+- AuditLog RLS remains campus-based; the new organization field is a read-scope snapshot, not a replacement for tenant isolation.
+
+**Verification status:** schema, service, test, migration, and workflow files were fetched back and confirmed on the branch. The latest exact-head Actions run `44968613615` failed before any steps were recorded; the integration job was skipped. The new tests and migration have therefore not executed in CI. The SQL migration has not been applied to any shared or production database. No deployment or merge occurred.
