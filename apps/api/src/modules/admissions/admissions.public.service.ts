@@ -21,6 +21,7 @@ import {
   type UploadedDocument,
   validateDocumentUpload,
   writeDocumentBytes,
+  cleanupDocumentBytesOnFailure,
 } from './admissions.documents';
 import {
   assertLevelShape,
@@ -811,8 +812,11 @@ export class AdmissionsPublicService {
     }
 
     const written = await writeDocumentBytes(campusId, file!.buffer, sniffed.extension);
-    let assetId: string;
-    try {
+
+    // The media row, document row, and UPLOADED event are one logical write.
+    // If any later operation fails, the enclosing tenant transaction rolls
+    // back and this compensating action removes the already-written disk bytes.
+    return cleanupDocumentBytesOnFailure(written, async () => {
       const asset = await tx.mediaAsset.create({
         data: {
           campusId,
@@ -828,63 +832,56 @@ export class AdmissionsPublicService {
         },
         select: { id: true },
       });
-      assetId = asset.id;
-    } catch (error) {
-      if (written.absolutePath) {
-        await rm(written.absolutePath, { force: true }).catch(() => undefined);
-      }
-      throw error;
-    }
 
-    // Read first, then create or update — never upsert on a nullable-keyed
-    // unique. Here the key is (applicationId, requirementId), both non-null,
-    // but the discipline is kept uniform across the module.
-    const existingRow = await tx.applicationDocument.findFirst({
-      where: { applicationId: application.id, requirementId: requirement.id },
-      select: { id: true },
+      // Read first, then create or update — never upsert on a nullable-keyed
+      // unique. Here the key is (applicationId, requirementId), both non-null.
+      const existingRow = await tx.applicationDocument.findFirst({
+        where: { applicationId: application.id, requirementId: requirement.id },
+        select: { id: true },
+      });
+      const row = existingRow
+        ? await tx.applicationDocument.update({
+            where: { id: existingRow.id },
+            data: {
+              status: 'UPLOADED',
+              assetId: asset.id,
+              receivedAt: new Date(),
+              deferredUntil: null,
+              reviewerNote: null,
+            },
+          })
+        : await tx.applicationDocument.create({
+            data: {
+              campusId,
+              applicationId: application.id,
+              requirementId: requirement.id,
+              status: 'UPLOADED',
+              assetId: asset.id,
+              receivedAt: new Date(),
+            },
+          });
+
+      await tx.admissionEvent.create({
+        data: {
+          campusId,
+          applicationId: application.id,
+          kind: 'UPLOADED',
+          ipHash: this.ipHash(ip),
+          meta: {
+            requirementCode,
+            mimeType: sniffed.mimeType,
+            byteSize: written.byteSize,
+          } as Prisma.InputJsonValue,
+        },
+      });
+
+      return {
+        requirementCode,
+        status: row.status,
+        filename: file!.originalname ?? written.storageKey,
+        byteSize: written.byteSize,
+      };
     });
-    const row = existingRow
-      ? await tx.applicationDocument.update({
-          where: { id: existingRow.id },
-          data: {
-            status: 'UPLOADED',
-            assetId,
-            receivedAt: new Date(),
-            deferredUntil: null,
-            reviewerNote: null,
-          },
-        })
-      : await tx.applicationDocument.create({
-          data: {
-            campusId,
-            applicationId: application.id,
-            requirementId: requirement.id,
-            status: 'UPLOADED',
-            assetId,
-            receivedAt: new Date(),
-          },
-        });
-
-    await tx.admissionEvent.create({
-      data: {
-        campusId,
-        applicationId: application.id,
-        kind: 'UPLOADED',
-        ipHash: this.ipHash(ip),
-        meta: {
-          requirementCode,
-          mimeType: sniffed.mimeType,
-          byteSize: written.byteSize,
-        } as Prisma.InputJsonValue,
-      },
-    });
-
-    return {
-      requirementCode,
-      status: row.status,
-      filename: file!.originalname ?? written.storageKey,
-      byteSize: written.byteSize,
-    };
   }
 
   async decideDocument(
