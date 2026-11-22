@@ -168,3 +168,17 @@ A further review found that the initial organization GUC policy still allowed ev
 - CSV export was confirmed to call the same `AuditService.readVisible()` path as the JSON feed, so it shares the same organization and campus filtering.
 
 **Verification status:** the changed RLS SQL, RLS probe, and service comment were fetched back from the feature branch. The RLS probe has not executed because GitHub Actions continues failing before any job steps. No local PostgreSQL/test environment was run, and no shared or production database was migrated. This is a source-level hardening change with unexecuted integration coverage, not a passing verification result.
+
+## Audit organization read matrix expansion (2026-11-22)
+
+Expanded `scripts/verify/network-null-scope-rls.mjs` to test both row classes and both sides of the boundary:
+- A campus session with both tenant and organization GUCs cannot read a network audit row.
+- A campus session can still read its own campus audit row.
+- A tenant-less session with the matching organization GUC can read both network and campus audit rows whose immutable event-time organization matches.
+- A tenant-less session with a different organization GUC cannot read either row.
+- A tenant-less session without organization scope cannot read network audit rows.
+- The verification script removes both synthetic audit fixtures after the checks.
+
+Also corrected the audit controller's route documentation: network roles are organization-scoped at event time, not globally allowed to see every row.
+
+**Verification:** changed files were fetched back from the feature branch. These are disposable-PostgreSQL integration assertions and remain unexecuted because GitHub Actions is failing before steps. No production/shared database was touched.
