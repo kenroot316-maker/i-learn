@@ -105,12 +105,17 @@ describe('audit organization snapshots', () => {
   it('scopes campus and network history by event-time organization under RLS', async () => {
     const auditLog = { findMany: jest.fn().mockResolvedValue([]) };
     const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{
+        role: 'SUPER_ADMIN',
+        campusId: null,
+        organizationId: 'org-current',
+        active: true,
+        sessionGeneration: 0,
+      }]),
       $executeRaw: jest.fn().mockResolvedValue(1),
       auditLog,
     };
     const prisma = {
-      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: 'org-current' }) },
-      campus: { findMany: jest.fn() },
       $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
     };
     const service = new AuditService(prisma as never);
@@ -140,17 +145,22 @@ describe('audit organization snapshots', () => {
         ],
       },
     }));
-    expect(prisma.campus.findMany).not.toHaveBeenCalled();
+
   });
   it('keeps an explicit campus filter on event-time organization after a campus transfer', async () => {
     const auditLog = { findMany: jest.fn().mockResolvedValue([]) };
     const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{
+        role: 'SUPER_ADMIN',
+        campusId: null,
+        organizationId: 'former-org',
+        active: true,
+        sessionGeneration: 0,
+      }]),
       $executeRaw: jest.fn().mockResolvedValue(1),
       auditLog,
     };
     const prisma = {
-      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: 'former-org' }) },
-      campus: { findFirst: jest.fn() },
       $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
     };
     const service = new AuditService(prisma as never);
@@ -177,10 +187,13 @@ describe('audit organization snapshots', () => {
 
   it('fails closed when a network reader has no organization assignment', async () => {
     const auditLog = { findMany: jest.fn() };
-    const prisma = {
-      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: null }) },
-      campus: { findMany: jest.fn() },
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      $executeRaw: jest.fn(),
       auditLog,
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
     };
     const service = new AuditService(prisma as never);
 
@@ -190,7 +203,7 @@ describe('audit organization snapshots', () => {
       campusId: null,
     } as never)).rejects.toThrow('Your network account is not assigned to an organization.');
     expect(auditLog.findMany).not.toHaveBeenCalled();
-    expect(prisma.campus.findMany).not.toHaveBeenCalled();
+
   });
 
 });
