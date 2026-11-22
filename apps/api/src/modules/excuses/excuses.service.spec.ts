@@ -124,7 +124,7 @@ const notificationsStub = {
 };
 
 function service(tx: Record<string, unknown>) {
-  return new ExcusesService(mockPrisma(tx) as never, { write: auditWrite } as never, notificationsStub as never);
+  return new ExcusesService(mockPrisma(tx) as never, { writeInTransaction: auditWrite } as never, notificationsStub as never);
 }
 
 describe('ExcusesService.decide — approval flips attendance (mocked prisma)', () => {
@@ -189,9 +189,11 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
     expect(result.studentName).toBe('Maria Santos');
     expect(result.sectionName).toBe('St. Luke');
     expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object), attendanceRecord: expect.any(Object) }),
       expect.objectContaining({ action: 'excuse.decided', entity: 'ExcuseLetter' }),
     );
     expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object), attendanceRecord: expect.any(Object) }),
       expect.objectContaining({
         action: 'attendance.excused',
         meta: expect.objectContaining({ excuseLetterId: 'ex-1', count: 2 }),
@@ -220,6 +222,7 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
     expect(result.attendanceUpdated).toBe(0);
     expect(result.decisionNote).toBe(NO_ATTENDANCE_HINT);
     expect(auditWrite).not.toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({ action: 'attendance.excused' }),
     );
   });
@@ -356,6 +359,7 @@ describe('ExcusesService.submit — guardian ownership and the duplicate rule', 
     expect(view.studentName).toBe('Maria Santos');
     expect(view.date).toBe('2026-10-13');
     expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object) }),
       expect.objectContaining({
         action: 'excuse.submitted',
         entity: 'ExcuseLetter',
