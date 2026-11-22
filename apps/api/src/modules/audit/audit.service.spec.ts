@@ -102,12 +102,16 @@ describe('audit organization snapshots', () => {
     })).rejects.toThrow('Audit actor no longer exists.');
     expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
-  it('filters network history by event-time organization and falls back only for legacy null snapshots', async () => {
+  it('scopes campus and network history by event-time organization under RLS', async () => {
     const auditLog = { findMany: jest.fn().mockResolvedValue([]) };
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      auditLog,
+    };
     const prisma = {
       user: { findUnique: jest.fn().mockResolvedValue({ organizationId: 'org-current' }) },
-      campus: { findMany: jest.fn().mockResolvedValue([]) },
-      auditLog,
+      campus: { findMany: jest.fn() },
+      $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
     };
     const service = new AuditService(prisma as never);
 
@@ -117,22 +121,27 @@ describe('audit organization snapshots', () => {
       campusId: null,
     } as never);
 
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(String(tx.$executeRaw.mock.calls[0][0])).toContain('app.organization_id');
     expect(auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         AND: [
           {},
-          { campusId: null },
           {
             OR: [
               { organizationId: 'org-current' },
-              { organizationId: null, actor: { is: { organizationId: 'org-current' } } },
+              {
+                organizationId: null,
+                campusId: null,
+                actor: { is: { organizationId: 'org-current' } },
+              },
             ],
           },
         ],
       },
     }));
+    expect(prisma.campus.findMany).not.toHaveBeenCalled();
   });
-
   it('fails closed when a network reader has no organization assignment', async () => {
     const auditLog = { findMany: jest.fn() };
     const prisma = {
