@@ -43,26 +43,45 @@ function row(overrides: Partial<Row>): Row {
 }
 
 async function buildController(txAnnouncement: Record<string, jest.Mock>, plainAnnouncement: Record<string, jest.Mock>) {
-  const tx = { $executeRaw: jest.fn().mockResolvedValue(1), announcement: txAnnouncement };
+  const transactions: Array<{ $executeRaw: jest.Mock; announcement: Record<string, jest.Mock> }> = [];
   const moduleRef = await Test.createTestingModule({
     controllers: [AnnouncementsController],
   })
     .useMocker((token) => {
       if (token === PrismaService) {
         return {
-          $transaction: jest.fn(async (cb: (t: typeof tx) => unknown) => cb(tx)),
+          $transaction: jest.fn(async (cb: (t: any) => unknown) => {
+            // withTenant sets the tenant GUC before invoking its callback;
+            // network writes intentionally use this transaction without that step.
+            const tx: { $executeRaw: jest.Mock; announcement: Record<string, jest.Mock> } = {
+              $executeRaw: jest.fn().mockImplementation(async () => {
+                tx.announcement = txAnnouncement;
+                return 1;
+              }),
+              announcement: plainAnnouncement,
+            };
+            transactions.push(tx);
+            return cb(tx);
+          }),
           announcement: plainAnnouncement,
         };
       }
       if (token === AuditService) {
-        return { write: jest.fn().mockResolvedValue(undefined) };
+        return {
+          write: jest.fn(),
+          writeInTransaction: jest.fn().mockResolvedValue(undefined),
+        };
       }
       return jest.fn();
     })
     .compile();
   return {
     controller: moduleRef.get(AnnouncementsController),
-    audit: moduleRef.get(AuditService) as unknown as { write: jest.Mock },
+    audit: moduleRef.get(AuditService) as unknown as {
+      write: jest.Mock;
+      writeInTransaction: jest.Mock;
+    },
+    transactions,
   };
 }
 
@@ -115,7 +134,7 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
     expect(result.pinned).toBe(true);
     expect(result.suspensionDate).toBe(TODAY);
     expect(result.scope).toBe('campus');
-    expect(audit.write).toHaveBeenCalledWith(
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'announcement.suspension', campusId: CAMPUS_ID }),
     );
   });
@@ -172,7 +191,7 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
       expect.objectContaining({ where: { title: suspensionTitle(TODAY), campusId: null } }),
     );
     expect(result.scope).toBe('network');
-    expect(audit.write).toHaveBeenCalledWith(
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'announcement.suspension', campusId: null }),
     );
   });
@@ -208,6 +227,29 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
         controller.createSuspension({ date: '2026-02-30', reason: 'x' }, user()),
       ).rejects.toThrow(/real calendar day/),
     );
+  });
+});
+
+describe('AnnouncementsController — POST /announcements', () => {
+  it('commits a campus announcement and its audit entry on the same tenant transaction', async () => {
+    const created = row({ id: 'ann-created', title: 'Campus update' });
+    const txAnn = { create: jest.fn().mockResolvedValue(created) };
+    const { controller, audit, transactions } = await buildController(txAnn, {});
+
+    await tenantStorage.run({ campusId: CAMPUS_ID }, () =>
+      controller.create({ title: 'Campus update', body: 'A notice.' }, user()),
+    );
+
+    expect(txAnn.create).toHaveBeenCalledTimes(1);
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      transactions[0],
+      expect.objectContaining({
+        action: 'announcement.published',
+        entityId: 'ann-created',
+        campusId: CAMPUS_ID,
+      }),
+    );
+    expect(audit.write).not.toHaveBeenCalled();
   });
 });
 
@@ -289,6 +331,55 @@ describe('AnnouncementsController — GET /announcements?suspension=1', () => {
       { publishedAt: 'desc' },
     ]);
     expect(result.map((r: { id: string }) => r.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('AnnouncementsController — DELETE /announcements/:id', () => {
+  it('deletes a campus announcement and appends the audit row in the same tenant transaction', async () => {
+    const owned = { ...row({ title: 'Campus update' }), authorId: 'user-1' };
+    const plain = { findUnique: jest.fn().mockResolvedValue(null) };
+    const txAnn = {
+      findUnique: jest.fn().mockResolvedValue(owned),
+      delete: jest.fn().mockResolvedValue(owned),
+    };
+    const { controller, audit, transactions } = await buildController(txAnn, plain);
+
+    await tenantStorage.run({ campusId: CAMPUS_ID }, () => controller.remove('ann-1', user()));
+
+    expect(txAnn.delete).toHaveBeenCalledWith({ where: { id: 'ann-1' } });
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      transactions[0],
+      expect.objectContaining({
+        action: 'announcement.deleted',
+        entityId: 'ann-1',
+        campusId: CAMPUS_ID,
+      }),
+    );
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it('keeps network-wide deletion outside tenant scope but atomic with its audit row', async () => {
+    const networkRow = { ...row({ campusId: null, title: 'Network update' }), authorId: 'user-1' };
+    const plain = {
+      findUnique: jest.fn().mockResolvedValue(networkRow),
+      delete: jest.fn().mockResolvedValue(networkRow),
+    };
+    const { controller, audit, transactions } = await buildController({}, plain);
+
+    await controller.remove('ann-1', user({ role: 'SUPER_ADMIN', campusId: null }));
+
+    expect(plain.delete).toHaveBeenCalledWith({ where: { id: 'ann-1' } });
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      transactions[0],
+      expect.objectContaining({
+        action: 'announcement.deleted',
+        entityId: 'ann-1',
+        campusId: null,
+      }),
+    );
+    // No set_config call: a network write uses $transaction directly, not withTenant.
+    expect(transactions[0].$executeRaw).not.toHaveBeenCalled();
+    expect(audit.write).not.toHaveBeenCalled();
   });
 });
 
