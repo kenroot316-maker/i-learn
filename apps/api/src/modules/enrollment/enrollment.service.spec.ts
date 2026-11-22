@@ -55,7 +55,7 @@ describe('EnrollmentService capacity enforcement', () => {
         callback(tx),
       ),
     };
-    const audit = { write: jest.fn() };
+    const audit = { writeInTransaction: jest.fn() };
     const service = new EnrollmentService(prisma as never, audit as never);
 
     await expect(
@@ -75,7 +75,7 @@ describe('EnrollmentService capacity enforcement', () => {
       where: { sectionId: 'section-1', status: EnrollmentStatus.ENROLLED },
     });
     expect(enrollmentUpdate).not.toHaveBeenCalled();
-    expect(audit.write).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 });
 
@@ -108,5 +108,81 @@ describe('EnrollmentService candidate year ownership', () => {
       select: { id: true },
     });
     expect(studentFindMany).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('EnrollmentService atomic audit writes', () => {
+  it('does not return a created enrollment when its audit append fails', async () => {
+    const row = {
+      id: 'enrollment-new',
+      status: EnrollmentStatus.ENROLLED,
+      createdAt: new Date('2026-11-22T00:00:00.000Z'),
+      student: {
+        id: 'student-1',
+        lrn: '123456789012',
+        person: { firstName: 'Mia', lastName: 'Santos', middleName: null },
+      },
+      section: {
+        id: 'section-1',
+        name: 'Amethyst',
+        gradeLevel: 'G7',
+        levelType: 'JHS',
+        program: null,
+      },
+      academicYear: { id: 'year-1', code: '2026-2027' },
+    };
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRawUnsafe: jest.fn().mockResolvedValue([{ id: 'section-1' }]),
+      section: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'section-1',
+          name: 'Amethyst',
+          gradeLevel: 'G7',
+          levelType: 'JHS',
+          program: null,
+          capacity: 30,
+          academicYearId: 'year-1',
+        }),
+      },
+      student: { findUnique: jest.fn().mockResolvedValue({ id: 'student-1' }) },
+      enrollment: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        count: jest.fn().mockResolvedValue(0),
+        create: jest.fn().mockResolvedValue(row),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)),
+    };
+    const audit = {
+      writeInTransaction: jest.fn().mockRejectedValue(new Error('audit insert failed')),
+    };
+    const service = new EnrollmentService(prisma as never, audit as never);
+
+    await expect(
+      service.create(
+        'campus-1',
+        { studentId: 'student-1', sectionId: 'section-1' } as never,
+        { sub: 'registrar-1', role: 'REGISTRAR', name: 'Registrar' } as never,
+      ),
+    ).rejects.toThrow('audit insert failed');
+
+    expect(tx.enrollment.create).toHaveBeenCalledTimes(1);
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        action: 'enrollment.created',
+        entity: 'Enrollment',
+        entityId: row.id,
+        meta: expect.objectContaining({
+          studentId: row.student.id,
+          sectionId: row.section.id,
+          academicYearCode: row.academicYear.code,
+        }),
+      }),
+    );
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 });
