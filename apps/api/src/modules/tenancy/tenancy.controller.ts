@@ -24,6 +24,16 @@ import { CreateCampusDto, CreateOrganizationDto } from './tenancy.dto';
 
 const LEVEL_TYPES = ['JHS', 'SHS', 'COLLEGE'] as const;
 
+const CAMPUS_DIRECTORY_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  levelTypes: true,
+  faithFormationEnabled: true,
+  featureFlags: true,
+  createdAt: true,
+};
+
 export class SchoolControlsDto {
   @IsIn(['ALLOW_FLAG', 'BLOCK'])
   outWithoutIn!: 'ALLOW_FLAG' | 'BLOCK';
@@ -116,7 +126,7 @@ export class TenancyController {
         }
         return tx.campus.findMany({
           where: { organizationId: actor.organizationId },
-          select,
+          select: CAMPUS_DIRECTORY_SELECT,
           orderBy: { name: 'asc' },
         });
       });
@@ -126,7 +136,7 @@ export class TenancyController {
       !isNetworkRole ? { id: req.user.campusId! } : undefined;
     return this.prisma.campus.findMany({
       ...(where ? { where } : {}),
-      select,
+      select: CAMPUS_DIRECTORY_SELECT,
       orderBy: { name: 'asc' },
     });
   }
