@@ -150,3 +150,8 @@ The retry of failed verification job for run `44968798378` completed as failure 
 - Network reads now query campus and network audit rows by the event-time `organizationId` in one transaction, setting a transaction-local `app.organization_id` only after resolving the caller's current organization.
 - Updated the AuditLog RLS read policy to admit rows matching that transaction-local organization scope. The write check remains unchanged: campus rows still require the exact tenant, and network rows can only be written without a tenant session.
 - Added unit coverage for the organization GUC, event-time snapshot filter, legacy network-row fallback, and fail-closed unassigned readers. The disposable CI workflow reapplies the RLS policy before its RLS verification matrix; this exact-head run remains pending and no test result is claimed.
+
+## Explicit campus-filter history consistency (2026-11-22)
+- Closed a follow-on inconsistency in `GET /audit?campusId=...`: the unfiltered network feed used event-time organization ownership, but an explicit campus filter still authorized against the campus's current organization. After a transfer, this hid the former organization's historical events and risked making the new organization appear to own the prior trail.
+- The filtered network read now sets the same transaction-local organization scope and requires both the requested campus ID and event-time `organizationId` to match. It does not rely on current campus ownership. RLS remains active for the query.
+- Added a regression test for a transferred campus filter. Fetch-back and CI status are pending; no tests are claimed as passing.
