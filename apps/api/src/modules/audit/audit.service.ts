@@ -9,6 +9,8 @@ import { AuthUser } from '../auth/jwt-auth.guard';
 export interface AuditEntry {
   /** Null = network-wide event; set = campus-scoped event (RLS-checked write). */
   campusId?: string | null;
+  /** Immutable organization scope captured when the event is written. */
+  organizationId?: string | null;
   userId: string;
   actorName: string;
   action: string;
@@ -57,8 +59,15 @@ export class AuditService {
   /** Record a mutation. Never throws into the caller's response path on its own — call and await normally so failures surface. */
   async write(entry: AuditEntry): Promise<void> {
     const campusId = entry.campusId ?? null;
+    // Capture organization ownership at event time. Campus events follow the
+    // campus; network events follow the actor. Reads must not reclassify old
+    // audit rows when an account is later transferred to another organization.
+    const organizationId = entry.organizationId ?? (campusId
+      ? (await this.prisma.campus.findUnique({ where: { id: campusId }, select: { organizationId: true } }))?.organizationId ?? null
+      : (await this.prisma.user.findUnique({ where: { id: entry.userId }, select: { organizationId: true } }))?.organizationId ?? null);
     const data = {
       campusId,
+      organizationId,
       userId: entry.userId,
       actorName: entry.actorName,
       action: entry.action,
@@ -164,7 +173,19 @@ export class AuditService {
     );
     const network = await this.prisma.auditLog.findMany({
       // Network-level events have no campusId; scope them through their actor.
-      where: { ...where, campusId: null, actor: { is: { organizationId } } },
+      where: {
+        AND: [
+          where,
+          { campusId: null },
+          {
+            OR: [
+              { organizationId },
+              // Compatibility for legacy rows not yet backfilled by migration.
+              { organizationId: null, actor: { is: { organizationId } } },
+            ],
+          },
+        ],
+      },
       orderBy,
       take,
     });
