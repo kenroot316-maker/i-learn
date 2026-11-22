@@ -1,12 +1,13 @@
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.0.0/firebase-app.js';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {
   getMessaging,
   isWindowSupported,
   onMessage,
   onRegistered,
+  onUnregistered,
   register,
   unregister,
-} from 'https://www.gstatic.com/firebasejs/13.0.0/firebase-messaging.js';
+} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-messaging.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyAbi1qfw3hWdu7UznjoOL6OWgIGTQRxmtg',
@@ -23,10 +24,12 @@ const app = initializeApp(firebaseConfig);
 
 let messaging = null;
 let initialization = null;
+let lastState = null;
 
 function emit(state, extra = {}) {
+  lastState = { state, ...extra };
   window.dispatchEvent(new CustomEvent('i-learn:push-state', {
-    detail: { state, ...extra },
+    detail: lastState,
   }));
 }
 
@@ -66,6 +69,7 @@ async function saveInstallation(fid) {
 
 async function registerBrowser() {
   if (!messaging) return;
+  emit('registering', { message: 'Registering this browser with Firebase…' });
   const serviceWorkerRegistration = await navigator.serviceWorker.register(
     '/firebase-messaging-sw.js',
     { scope: '/' },
@@ -74,7 +78,6 @@ async function registerBrowser() {
     vapidKey: VAPID_KEY,
     serviceWorkerRegistration,
   });
-  emit('registering', { message: 'Registering this browser with Firebase…' });
 }
 
 async function initialize() {
@@ -92,6 +95,18 @@ async function initialize() {
       saveInstallation(fid).catch((error) => {
         emit('error', { message: error instanceof Error ? error.message : 'Browser registration failed.' });
       });
+    });
+    onUnregistered(messaging, (fid) => {
+      if (localStorage.getItem('aass.pushFid') === fid) {
+        localStorage.removeItem('aass.pushFid');
+      }
+      // Keep the server-side installation list in sync when Firebase rotates
+      // or removes an installation outside the explicit user "Turn off" action.
+      fetch(INSTALLATION_ENDPOINT, {
+        method: 'DELETE',
+        headers: requestHeaders(),
+        body: JSON.stringify({ fid }),
+      }).catch(() => undefined);
     });
     onMessage(messaging, (payload) => {
       const data = payload.data || {};
@@ -125,8 +140,7 @@ async function initialize() {
 }
 
 async function enable() {
-  const supported = await isWindowSupported();
-  if (!supported) {
+  if (typeof Notification === 'undefined') {
     emit('unsupported', { message: 'This browser does not support web push notifications.' });
     return;
   }
@@ -136,9 +150,12 @@ async function enable() {
     return;
   }
 
-  const permission = Notification.permission === 'granted'
-    ? 'granted'
-    : await Notification.requestPermission();
+  // Call requestPermission() before the first await so browser user-gesture
+  // requirements are satisfied by the Enable push button click.
+  const permissionRequest = Notification.permission === 'granted'
+    ? Promise.resolve('granted')
+    : Notification.requestPermission();
+  const permission = await permissionRequest;
 
   if (permission !== 'granted') {
     emit('prompt', { message: 'Notification permission was not granted. You can enable it in browser settings.' });
@@ -171,5 +188,15 @@ async function disable() {
   emit('disabled', { message: 'Push notifications are turned off on this browser.' });
 }
 
-window.iLearnPush = { enable, disable, refresh: initialize };
+async function refresh() {
+  const ready = await initialize();
+  // A remounted account page may subscribe after initialization has finished.
+  // Replay the latest state so the control does not hang on its loading label.
+  if (lastState) {
+    window.dispatchEvent(new CustomEvent('i-learn:push-state', { detail: lastState }));
+  }
+  return ready;
+}
+
+window.iLearnPush = { enable, disable, refresh };
 void initialize();

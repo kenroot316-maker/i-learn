@@ -115,6 +115,15 @@ export class NotificationsService {
       });
       if (!actor) throw new ForbiddenException('An active campus account is required for push notifications.');
 
+      // FCM can upload the same FID during routine startup syncs. Read the
+      // current same-campus owner first so audit events represent new links or
+      // an account reassignment, not every token refresh.
+      const existing = await tx.$queryRaw<Array<{ userId: string }>>`
+        SELECT "userId"
+        FROM "NotificationInstallation"
+        WHERE "fid" = ${fid}
+        FOR UPDATE`;
+
       let rows: Array<{ fid: string }>;
       try {
         rows = await tx.$queryRaw<Array<{ fid: string }>>`
@@ -141,15 +150,17 @@ export class NotificationsService {
         );
       }
 
-      await this.audit.writeInTransaction(tx, {
-        campusId,
-        userId,
-        actorName: actor.name ?? actor.email,
-        action: 'notification.push-enabled',
-        entity: 'NotificationInstallation',
-        entityId: null,
-        meta: { provider: 'FCM' },
-      });
+      if (existing.length === 0 || existing[0].userId !== userId) {
+        await this.audit.writeInTransaction(tx, {
+          campusId,
+          userId,
+          actorName: actor.name ?? actor.email,
+          action: 'notification.push-enabled',
+          entity: 'NotificationInstallation',
+          entityId: null,
+          meta: { provider: 'FCM' },
+        });
+      }
 
       return { registered: true, pushReady: this.firebasePush.isConfigured() };
     });
