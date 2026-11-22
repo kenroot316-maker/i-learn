@@ -19,7 +19,8 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Prisma, Role } from '@prisma/client';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import { RateLimiter } from '../../common/rate-limiter';
 import { requireTenantCampusId } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
 import { PrismaService } from '../../common/prisma.service';
@@ -239,8 +240,14 @@ export class MediaController {
   async serve(
     @Param('id') id: string,
     @Query('token') token: string | undefined,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
+    // Signed URLs are bearer credentials, but the serving route is still
+    // internet-reachable. Apply a generous per-source ceiling before HMAC,
+    // database, or byte-read work; edge/distributed enforcement is separate.
+    const sourceIp = req.ip || req.socket?.remoteAddress || 'unknown';
+    RateLimiter.check(`media:serve:${sourceIp}`, 300, 60_000);
     const payload = verifyMediaToken(token);
     if (!payload || payload.assetId !== id) {
       throw new NotFoundException('Media not found');
