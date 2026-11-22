@@ -185,6 +185,35 @@ describe('audit organization snapshots', () => {
     expect(prisma.campus.findFirst).not.toHaveBeenCalled();
   });
 
+  it('rejects a network audit read when the caller session generation is stale', async () => {
+    const auditLog = { findMany: jest.fn() };
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{
+        role: 'HR_OFFICER',
+        campusId: null,
+        organizationId: 'org-new',
+        active: true,
+        sessionGeneration: 9,
+      }]),
+      $executeRaw: jest.fn(),
+      auditLog,
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
+    };
+    const service = new AuditService(prisma as never);
+
+    await expect(service.readVisible({
+      sub: 'hr-reader',
+      role: 'HR_OFFICER',
+      campusId: null,
+      sessionGeneration: 8,
+    } as never)).rejects.toThrow('Your account permissions changed. Refresh and try again.');
+
+    expect(auditLog.findMany).not.toHaveBeenCalled();
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+  });
+
   it('fails closed when a network reader has no organization assignment', async () => {
     const auditLog = { findMany: jest.fn() };
     const tx = {
