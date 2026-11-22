@@ -148,7 +148,11 @@ export class MediaService {
     try {
       await writeFile(absolute, file!.buffer, { flag: 'wx' });
     } catch (error) {
-      await rm(absolute, { force: true }).catch(() => undefined);
+      // EEXIST means wx did not open the target; preserve that pre-existing
+      // asset instead of treating it as a partial file from this upload.
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+        await rm(absolute, { force: true }).catch(() => undefined);
+      }
       throw error;
     }
 
