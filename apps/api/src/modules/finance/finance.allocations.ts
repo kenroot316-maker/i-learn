@@ -886,7 +886,7 @@ export async function buildStudentStatement(
       paidAt: p.paidAt.toISOString(),
       allocations: displayedAllocations.map((a) => ({
         assessmentItemId: a.assessmentItemId,
-        itemName: 'assessmentItem' in a ? a.assessmentItem.name : a.itemName,
+        itemName: a.itemName,
         amount: a.amount,
       })),
       unallocated: statementUnallocatedCredit(p.status, p.amount, displayedAllocations.map((allocation) => allocation.amount)),
