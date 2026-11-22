@@ -86,8 +86,12 @@ export class MediaController {
     const resolvedKind = this.resolveKind(kind, req.user);
 
     try {
-      return await withTenant(this.prisma, campusId, (tx) =>
-        this.media.createAsset(tx, campusId, file, resolvedKind, req.user.sub),
+      return await this.media.withAssetCleanup((registerAsset) =>
+        withTenant(this.prisma, campusId, async (tx) => {
+          const asset = await this.media.createAsset(tx, campusId, file, resolvedKind, req.user.sub);
+          registerAsset({ campusId, storageKey: asset.storageKey });
+          return asset;
+        }),
       );
     } catch (error) {
       if (error instanceof BadImageError) throw new BadRequestException(error.message);
