@@ -322,7 +322,8 @@ export default function FinanceReportsPage() {
             {collections.loading ? (
               <Skeleton className="h-64 rounded-2xl" />
             ) : collections.error ? null : data && (data.rows.length > 0 || data.refundRows.length > 0) ? (
-              <TableWrap>
+              <>
+                <TableWrap>
                 <Table>
                   <THead>
                     <TR>
@@ -407,6 +408,7 @@ export default function FinanceReportsPage() {
                   </Card>
                 </div>
               )}
+              </>
             ) : (
               <Card>
                 <EmptyState
