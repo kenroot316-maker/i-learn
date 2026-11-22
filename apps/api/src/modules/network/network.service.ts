@@ -1,11 +1,12 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { Prisma, Role } from '@prisma/client';
 import {
   AcademicLevelType,
   AttendanceStatus,
   EnrollmentStatus,
   GradeComponent,
   PaymentStatus,
+  Prisma,
+  Role,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { AuthUser } from '../auth/jwt-auth.guard';
@@ -25,12 +26,12 @@ import {
  * — plus one org-level totals row.
  *
  * TENANCY
- * Every campus's figures are computed inside withTenant(campusId), because RLS
- * hides campus rows from a session that has not selected that tenant. There is
- * deliberately no tenant-less aggregate: the same query run per campus is the
- * sanctioned shape (docs/04 §2), and two campuses cost two short transactions,
- * not N+1 — each campus does a fixed handful of grouped queries, never one
- * query per student or per section.
+ * Every campus's figures are computed after setting app.tenant_id to that
+ * campus on the same transaction that locks and validates the network caller.
+ * This keeps the caller's organization authorization stable for the entire
+ * report and preserves RLS isolation. Campus reads are sequential because
+ * tenant GUC changes share one transaction connection; each campus still uses
+ * a fixed handful of grouped queries, never one query per student or section.
  *
  * WHICH CAMPUSES
  * The caller's own organization's campuses when the account carries one
