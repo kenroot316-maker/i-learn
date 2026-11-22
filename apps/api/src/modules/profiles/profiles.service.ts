@@ -81,7 +81,7 @@ export class ProfilesService {
       .map(([key]) => key);
   }
 
-  private assertAvatarAsset(
+  private async assertAvatarAsset(
     tx: Prisma.TransactionClient,
     campusId: string,
     assetId: string,
