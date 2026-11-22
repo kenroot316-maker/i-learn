@@ -351,7 +351,8 @@ export default function FinancePaymentsPage() {
       {historyLoading ? (
         <Skeleton className="h-72 rounded-2xl" />
       ) : historyError && !rows.length ? null : rows.length ? (
-        <TableWrap>
+        <>
+          <TableWrap>
           <Table>
             <THead>
               <TR>
@@ -493,6 +494,7 @@ export default function FinancePaymentsPage() {
           </p>
           {hasMore && <Button variant="secondary" onClick={loadMore} loading={loadingMore} disabled={loadingMore}>Load more receipts</Button>}
         </div>
+        </>
       ) : (
         <Card>
           <EmptyState
