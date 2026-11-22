@@ -198,14 +198,16 @@ export async function writeDocumentBytes(
 export async function cleanupDocumentBytesOnFailure<T>(
   operation: (registerWritten: (written: WrittenDocument) => void) => Promise<T>,
 ): Promise<T> {
-  let written: WrittenDocument | null = null;
+  const written: WrittenDocument[] = [];
   try {
     return await operation((document) => {
-      written = document;
+      written.push(document);
     });
   } catch (error) {
-    if (written?.absolutePath) {
-      await rm(written.absolutePath, { force: true }).catch(() => undefined);
+    for (const document of written) {
+      if (document.absolutePath) {
+        await rm(document.absolutePath, { force: true }).catch(() => undefined);
+      }
     }
     throw error;
   }
