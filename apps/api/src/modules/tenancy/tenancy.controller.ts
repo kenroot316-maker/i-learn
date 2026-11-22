@@ -92,33 +92,41 @@ export class TenancyController {
       req.user.role === Role.SUPER_ADMIN || req.user.role === Role.HR_OFFICER;
     if (!isNetworkRole && !req.user.campusId) return [];
 
-    // HR is a network role within its assigned organization, not a global
-    // cross-organization directory. SUPER_ADMIN retains the global directory.
-    let where: Prisma.CampusWhereInput | undefined;
+    // HR directory reads hold the actor row lock until the campus list is
+    // returned. A concurrent organization reassignment/deactivation waits;
+    // an earlier change is detected through the live account/session checks.
     if (req.user.role === Role.HR_OFFICER) {
-      const account = await this.prisma.user.findUnique({
-        where: { id: req.user.sub },
-        select: { organizationId: true },
+      return this.prisma.$transaction(async (tx) => {
+        const actors = await tx.$queryRaw<Array<{
+          role: string; campusId: string | null; organizationId: string | null;
+          active: boolean; sessionGeneration: number;
+        }>>`
+          SELECT "role", "campusId", "organizationId", "active", "sessionGeneration"
+            FROM "User" WHERE "id" = ${req.user.sub} FOR SHARE
+        `;
+        const actor = actors[0];
+        if (!actor || !actor.active || actor.role !== Role.HR_OFFICER ||
+          actor.campusId !== null ||
+          (req.user.sessionGeneration !== undefined &&
+            actor.sessionGeneration !== req.user.sessionGeneration)) {
+          throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
+        }
+        if (!actor.organizationId) {
+          throw new ForbiddenException('Your network account is not assigned to an organization.');
+        }
+        return tx.campus.findMany({
+          where: { organizationId: actor.organizationId },
+          select,
+          orderBy: { name: 'asc' },
+        });
       });
-      if (!account?.organizationId) {
-        throw new ForbiddenException('Your network account is not assigned to an organization.');
-      }
-      where = { organizationId: account.organizationId };
-    } else if (!isNetworkRole) {
-      where = { id: req.user.campusId! };
     }
 
+    const where: Prisma.CampusWhereInput | undefined =
+      !isNetworkRole ? { id: req.user.campusId! } : undefined;
     return this.prisma.campus.findMany({
       ...(where ? { where } : {}),
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        levelTypes: true,
-        faithFormationEnabled: true,
-        featureFlags: true,
-        createdAt: true,
-      },
+      select,
       orderBy: { name: 'asc' },
     });
   }
@@ -145,21 +153,47 @@ export class TenancyController {
       }
     }
     if (req.user.role === Role.HR_OFFICER) {
-      const account = await this.prisma.user.findUnique({
-        where: { id: req.user.sub },
-        select: { organizationId: true },
+      // Keep both the HR organization and campus ownership stable until all
+      // campus detail counts have completed. Campus transfers/deactivation
+      // cannot race between authorization and the tenant-scoped reads.
+      return this.prisma.$transaction(async (tx) => {
+        const actors = await tx.$queryRaw<Array<{
+          role: string; campusId: string | null; organizationId: string | null;
+          active: boolean; sessionGeneration: number;
+        }>>`
+          SELECT "role", "campusId", "organizationId", "active", "sessionGeneration"
+            FROM "User" WHERE "id" = ${req.user.sub} FOR SHARE
+        `;
+        const actor = actors[0];
+        if (!actor || !actor.active || actor.role !== Role.HR_OFFICER ||
+          actor.campusId !== null ||
+          (req.user.sessionGeneration !== undefined &&
+            actor.sessionGeneration !== req.user.sessionGeneration)) {
+          throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
+        }
+        if (!actor.organizationId) {
+          throw new ForbiddenException('Your network account is not assigned to an organization.');
+        }
+        const campusRows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "Campus"
+           WHERE "id" = ${id} AND "organizationId" = ${actor.organizationId}
+           FOR SHARE
+        `;
+        if (!campusRows.length) {
+          throw new ForbiddenException('You cannot view campuses outside your organization.');
+        }
+        const campus = await tx.campus.findUnique({ where: { id } });
+        if (!campus) throw new NotFoundException('Campus not found');
+        const [students, academicYears, sections, users] = await Promise.all([
+          withTenant(this.prisma, id, (tenantTx) => tenantTx.student.count()),
+          withTenant(this.prisma, id, (tenantTx) => tenantTx.academicYear.count()),
+          withTenant(this.prisma, id, (tenantTx) => tenantTx.section.count()),
+          this.prisma.user.count({ where: { campusId: id } }),
+        ]);
+        return { ...campus, counts: { students, academicYears, sections, users } };
       });
-      if (!account?.organizationId) {
-        throw new ForbiddenException('Your network account is not assigned to an organization.');
-      }
-      const inOrganization = await this.prisma.campus.findFirst({
-        where: { id, organizationId: account.organizationId },
-        select: { id: true },
-      });
-      if (!inOrganization) {
-        throw new ForbiddenException('You cannot view campuses outside your organization.');
-      }
     }
+
     const campus = await this.prisma.campus.findUnique({ where: { id } });
     if (!campus) throw new NotFoundException('Campus not found');
 
