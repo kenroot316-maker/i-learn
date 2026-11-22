@@ -12,17 +12,32 @@ const ME = 'user-me';
 const caller = { sub: 'registrar-user-1', email: 'registrar@aass.local', role: 'REGISTRAR', name: 'Rina Reyes' };
 
 /** A prisma double where withTenant() runs its fn against the same mock tx. */
+let lastTenantTx: Record<string, unknown> | null = null;
+
 function mockPrisma(tx: Record<string, unknown>) {
   return {
-    $transaction: (fn: (mock: unknown) => unknown) =>
-      Promise.resolve(fn({ $executeRaw: async () => 0, ...tx })),
+    $transaction: (fn: (mock: unknown) => unknown) => {
+      const client = { $executeRaw: async () => 0, ...tx };
+      lastTenantTx = client;
+      return Promise.resolve(fn(client));
+    },
   };
 }
 
 const auditWrite = jest.fn().mockResolvedValue(undefined);
+const auditWriteInTransaction = jest.fn().mockResolvedValue(undefined);
+
+beforeEach(() => {
+  auditWrite.mockReset().mockResolvedValue(undefined);
+  auditWriteInTransaction.mockReset().mockResolvedValue(undefined);
+  lastTenantTx = null;
+});
 
 function service(tx: Record<string, unknown>) {
-  return new NotificationsService(mockPrisma(tx) as never, { write: auditWrite } as never);
+  return new NotificationsService(
+    mockPrisma(tx) as never,
+    { write: auditWrite, writeInTransaction: auditWriteInTransaction } as never,
+  );
 }
 
 /* ---------------------------------- emit ----------------------------------- */
@@ -274,9 +289,30 @@ describe('NotificationsService.announce — the campus broadcast', () => {
       expect(row.title).toBe('Enrollment for SY 2027 opens Monday');
       expect(row.campusId).toBe(CAMPUS);
     }
-    expect(auditWrite).toHaveBeenCalledWith(
+    expect(auditWriteInTransaction).toHaveBeenCalledWith(
+      lastTenantTx,
       expect.objectContaining({ action: 'notification.announced', entity: 'Notification' }),
     );
+    expect(auditWrite).not.toHaveBeenCalled();
+  });
+
+  it('does not report a notification broadcast when its in-transaction audit append fails', async () => {
+    const auditFailure = new Error('audit append unavailable');
+    auditWriteInTransaction.mockRejectedValueOnce(auditFailure);
+    const findMany = jest.fn().mockResolvedValue([{ id: 'u-1' }]);
+    const createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = { user: { findMany }, notification: { createMany } };
+
+    await expect(
+      service(tx).announce(CAMPUS, { title: 'Campus update' }, caller as never),
+    ).rejects.toBe(auditFailure);
+
+    expect(createMany).toHaveBeenCalledTimes(1);
+    expect(auditWriteInTransaction).toHaveBeenCalledWith(
+      lastTenantTx,
+      expect.objectContaining({ action: 'notification.announced', meta: expect.objectContaining({ delivered: 1 }) }),
+    );
+    expect(auditWrite).not.toHaveBeenCalled();
   });
 
   it('a campus with no users delivers nothing and still audits', async () => {
@@ -288,9 +324,11 @@ describe('NotificationsService.announce — the campus broadcast', () => {
 
     expect(result).toEqual({ delivered: 0 });
     expect(createMany).not.toHaveBeenCalled();
-    expect(auditWrite).toHaveBeenCalledWith(
+    expect(auditWriteInTransaction).toHaveBeenCalledWith(
+      lastTenantTx,
       expect.objectContaining({ action: 'notification.announced', meta: expect.objectContaining({ delivered: 0 }) }),
     );
+    expect(auditWrite).not.toHaveBeenCalled();
   });
 });
 
