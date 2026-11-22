@@ -381,6 +381,52 @@ describe('UsersController session generation', () => {
     expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
+  it('prevents a campus admin from creating another campus administrator', async () => {
+    const campusAdmin = {
+      sub: 'campus-admin',
+      email: 'campus-admin@example.test',
+      name: 'Campus Admin',
+      role: Role.CAMPUS_ADMIN,
+      campusId: 'campus-main',
+    };
+
+    await expect(
+      controller.create(
+        {
+          email: 'new.campus.admin@example.test',
+          name: 'New Campus Admin',
+          role: Role.CAMPUS_ADMIN,
+          campusId: 'campus-main',
+          password: 'A-strong-new-password-42',
+        },
+        { user: campusAdmin } as never,
+      ),
+    ).rejects.toThrow('assigned by a SUPER_ADMIN');
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('prevents a campus admin from promoting a staff account to campus administrator', async () => {
+    const campusAdmin = {
+      sub: 'campus-admin',
+      email: 'campus-admin@example.test',
+      name: 'Campus Admin',
+      role: Role.CAMPUS_ADMIN,
+      campusId: 'campus-main',
+    };
+
+    await expect(
+      controller.update(
+        target.id,
+        { role: Role.CAMPUS_ADMIN },
+        { user: campusAdmin } as never,
+      ),
+    ).rejects.toThrow('assigned by a SUPER_ADMIN');
+
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
+  });
+
   it('blocks generic creation of student and parent accounts without verified record linking', async () => {
     await expect(
       controller.create(
