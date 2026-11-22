@@ -300,16 +300,32 @@ export class UsersController {
     }
     let created: { id: string };
     try {
-      created = await this.prisma.user.create({
-        data: {
-          email: dto.email,
-          name: dto.name,
-          role: dto.role,
+      created = await this.prisma.$transaction(async (tx) => {
+        const account = await tx.user.create({
+          data: {
+            email: dto.email,
+            name: dto.name,
+            role: dto.role,
+            campusId,
+            passwordHash,
+            organizationId: orgId,
+          },
+          select: { id: true },
+        });
+        await this.audit.writeInTransaction(tx, {
           campusId,
-          passwordHash,
-          organizationId: orgId,
-        },
-        select: { id: true },
+          userId: caller.sub,
+          actorName: caller.name ?? caller.email,
+          action: 'user.created',
+          entity: 'User',
+          entityId: account.id,
+          meta: {
+            email: dto.email,
+            role: dto.role,
+            passwordIssued: generatedPassword ? 'generated' : 'admin-set',
+          },
+        });
+        return account;
       });
     } catch (e) {
       if (
@@ -321,20 +337,6 @@ export class UsersController {
       throw e;
     }
 
-    await this.audit.write({
-      campusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'user.created',
-      entity: 'User',
-      entityId: created.id,
-      meta: {
-        email: dto.email,
-        role: dto.role,
-        // That a password was issued and how — never its value.
-        passwordIssued: generatedPassword ? 'generated' : 'admin-set',
-      },
-    });
     const row = await this.byId(created.id);
     return generatedPassword ? { ...row, generatedPassword } : row;
   }
@@ -446,41 +448,43 @@ export class UsersController {
     data.organizationId = nextOrganizationId;
     if (scopeChanged) data.sessionGeneration = { increment: 1 };
 
-    const changed = await this.prisma.user.updateMany({
-      where: {
-        id,
-        role: target.role,
-        campusId: target.campusId,
-        organizationId: target.organizationId,
-        active: target.active,
-        sessionGeneration: target.sessionGeneration,
-      },
-      data,
-    });
-    if (changed.count !== 1) {
-      throw new ConflictException(
-        'The account changed while this update was being processed. Refresh and try again.',
-      );
-    }
-    await this.audit.write({
-      campusId: nextCampusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'user.updated',
-      entity: 'User',
-      entityId: id,
-      meta: {
-        email: target.email,
-        changes: {
-          ...(dto.name !== undefined ? { name: dto.name } : {}),
-          ...(dto.role !== undefined ? { role: dto.role } : {}),
-          ...(dto.active !== undefined ? { active: dto.active } : {}),
-          ...(dto.campusId !== undefined ? { campusId: dto.campusId } : {}),
-          ...(nextOrganizationId !== target.organizationId
-            ? { organizationId: nextOrganizationId }
-            : {}),
+    await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.user.updateMany({
+        where: {
+          id,
+          role: target.role,
+          campusId: target.campusId,
+          organizationId: target.organizationId,
+          active: target.active,
+          sessionGeneration: target.sessionGeneration,
         },
-      },
+        data,
+      });
+      if (changed.count !== 1) {
+        throw new ConflictException(
+          'The account changed while this update was being processed. Refresh and try again.',
+        );
+      }
+      await this.audit.writeInTransaction(tx, {
+        campusId: nextCampusId,
+        userId: caller.sub,
+        actorName: caller.name ?? caller.email,
+        action: 'user.updated',
+        entity: 'User',
+        entityId: id,
+        meta: {
+          email: target.email,
+          changes: {
+            ...(dto.name !== undefined ? { name: dto.name } : {}),
+            ...(dto.role !== undefined ? { role: dto.role } : {}),
+            ...(dto.active !== undefined ? { active: dto.active } : {}),
+            ...(dto.campusId !== undefined ? { campusId: dto.campusId } : {}),
+            ...(nextOrganizationId !== target.organizationId
+              ? { organizationId: nextOrganizationId }
+              : {}),
+          },
+        },
+      });
     });
     return this.byId(id);
   }
@@ -602,7 +606,7 @@ export class UsersController {
         }
       }
 
-      return tx.user.updateMany({
+      const changed = await tx.user.updateMany({
         where: {
           id,
           passwordHash: target.passwordHash,
@@ -616,26 +620,25 @@ export class UsersController {
           sessionGeneration: { increment: 1 },
         },
       });
+      if (changed.count !== 1) {
+        throw new ConflictException(
+          'The account changed during this reset. Refresh the account and try again.',
+        );
+      }
+      await this.audit.writeInTransaction(tx, {
+        campusId: target.campusId,
+        userId: caller.sub,
+        actorName: caller.name ?? caller.email,
+        action: 'user.password_reset',
+        entity: 'User',
+        entityId: target.id,
+        meta: {
+          email: target.email,
+          passwordIssued: explicit === undefined ? 'generated' : 'admin-set',
+        },
+      });
+      return changed;
     });
-    if (changed.count !== 1) {
-      throw new ConflictException(
-        'The account changed during this reset. Refresh the account and try again.',
-      );
-    }
-
-    await this.audit.write({
-      campusId: target.campusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'user.password_reset',
-      entity: 'User',
-      entityId: target.id,
-      meta: {
-        email: target.email,
-        passwordIssued: explicit === undefined ? 'generated' : 'admin-set',
-      },
-    });
-
     return explicit === undefined ? { generatedPassword: password } : {};
   }
 
