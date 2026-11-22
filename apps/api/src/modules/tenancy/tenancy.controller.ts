@@ -32,7 +32,7 @@ const CAMPUS_DIRECTORY_SELECT = {
   faithFormationEnabled: true,
   featureFlags: true,
   createdAt: true,
-};
+} as const;
 
 export class SchoolControlsDto {
   @IsIn(['ALLOW_FLAG', 'BLOCK'])
