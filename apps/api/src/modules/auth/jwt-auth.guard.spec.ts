@@ -62,6 +62,7 @@ describe('JwtAuthGuard current-account validation', () => {
       role: account.role,
       campusId: account.campusId,
       name: account.name,
+      sessionGeneration: account.sessionGeneration,
     });
   });
 
