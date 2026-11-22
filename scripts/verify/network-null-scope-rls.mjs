@@ -128,6 +128,13 @@ async function main() {
   check('campus tenant cannot read network audit rows',
     campusAuditRead.ok && campusAuditRead.stdout.endsWith('0'),
     campusAuditRead.ok ? campusAuditRead.stdout : campusAuditRead.error);
+  const ownCampusAuditRead = run(APP, APP_PW, `BEGIN;
+    SELECT set_config('app.tenant_id','${campusId}',true);
+    SELECT count(*) FROM "AuditLog" WHERE "id"='${campusEventAuditId}';
+    ROLLBACK;`);
+  check('campus tenant can read its own campus audit history',
+    ownCampusAuditRead.ok && ownCampusAuditRead.stdout.endsWith('1'),
+    ownCampusAuditRead.ok ? ownCampusAuditRead.stdout : ownCampusAuditRead.error);
 
   const networkAuditRead = run(APP, APP_PW, `BEGIN;
     SELECT set_config('app.organization_id','${organizationId}',true);
