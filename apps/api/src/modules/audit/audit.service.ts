@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
+import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
 
 /** Payload for one governance audit entry (one per mutating endpoint call). */
