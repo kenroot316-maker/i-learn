@@ -53,10 +53,10 @@ describe('GradingService atomic audit writes', () => {
       writeInTransaction: jest.fn().mockRejectedValue(new Error('audit store unavailable')),
     };
     const service = new GradingService(prisma as never, audit as never, {} as never);
-    jest.spyOn(service, 'resolveScope').mockResolvedValue(scope as never);
-    jest.spyOn(service, 'lockGradebookScope').mockResolvedValue(undefined);
-    jest.spyOn(service, 'assertUnlocked').mockResolvedValue(undefined);
-    jest.spyOn(service, 'invalidateReviewFamily').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'resolveScope').mockResolvedValue(scope as never);
+    jest.spyOn(service as any, 'lockGradebookScope').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'assertUnlocked').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'invalidateReviewFamily').mockResolvedValue(undefined);
 
     await expect(
       service.saveScores(
@@ -114,10 +114,10 @@ describe('GradingService atomic audit writes', () => {
       writeInTransaction: jest.fn().mockRejectedValue(new Error('audit store unavailable')),
     };
     const service = new GradingService({} as never, audit as never, {} as never);
-    jest.spyOn(service, 'resolveScope').mockResolvedValue(scope as never);
-    jest.spyOn(service, 'lockGradebookScope').mockResolvedValue(undefined);
-    jest.spyOn(service, 'assertUnlocked').mockResolvedValue(undefined);
-    jest.spyOn(service, 'invalidateReviewFamily').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'resolveScope').mockResolvedValue(scope as never);
+    jest.spyOn(service as any, 'lockGradebookScope').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'assertUnlocked').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'invalidateReviewFamily').mockResolvedValue(undefined);
 
     await expect(
       service.pushComponentAggregateInTransaction(
