@@ -139,3 +139,8 @@ A second review found a concurrency gap in the initial organization snapshot imp
 ### CI retry result correction
 
 The retry of failed verification job for run `44968798378` completed as failure (attempt 2) within seconds. It again has no recorded step summaries; the integration job remains skipped. The job-log endpoint returns a missing-log response. This confirms no typecheck, unit tests, build, or integration steps were recorded; it does not identify the underlying GitHub runner/provisioning cause.
+
+## Network audit read regression coverage (2026-11-22)
+- Added unit coverage asserting network audit reads include the immutable event-time `organizationId` filter and only use the actor-organization fallback for legacy rows whose snapshot is null.
+- Added a fail-closed test for network readers without an organization assignment, ensuring no audit or campus query proceeds.
+- Fetch-back verified the test file. The exact-head CI run was queued after the commit; no test result is claimed until it completes.
