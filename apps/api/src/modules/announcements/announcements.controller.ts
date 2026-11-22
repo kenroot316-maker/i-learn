@@ -214,20 +214,40 @@ export class AnnouncementsController {
     // Network-wide writes must run OUTSIDE withTenant (WITH CHECK allows null
     // campusId only without a tenant session); campus rows via withTenant.
     const row = campusId
-      ? await withTenant(this.prisma, campusId, (tx) =>
-          tx.announcement.create({ data, include }),
-        )
-      : await this.prisma.announcement.create({ data, include });
-
-    await this.audit.write({
-      campusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'announcement.published',
-      entity: 'Announcement',
-      entityId: row.id,
-      meta: { title: row.title, audience: row.audience, scope: campusId ? 'campus' : 'network' },
-    });
+      ? await withTenant(this.prisma, campusId, async (tx) => {
+          const created = await tx.announcement.create({ data, include });
+          await this.audit.writeInTransaction(tx, {
+            campusId,
+            userId: caller.sub,
+            actorName: caller.name ?? caller.email,
+            action: 'announcement.published',
+            entity: 'Announcement',
+            entityId: created.id,
+            meta: {
+              title: created.title,
+              audience: created.audience,
+              scope: 'campus',
+            },
+          });
+          return created;
+        })
+      : await this.prisma.$transaction(async (tx) => {
+          const created = await tx.announcement.create({ data, include });
+          await this.audit.writeInTransaction(tx, {
+            campusId: null,
+            userId: caller.sub,
+            actorName: caller.name ?? caller.email,
+            action: 'announcement.published',
+            entity: 'Announcement',
+            entityId: created.id,
+            meta: {
+              title: created.title,
+              audience: created.audience,
+              scope: 'network',
+            },
+          });
+          return created;
+        });
     // In-app notification (PO wave 2.1): campus announcements land in every
     // audience member's inbox, mirroring the portal-visibility rule. Network
     // rows (campusId null) have no single tenant to fan out into — they stay
@@ -310,25 +330,42 @@ export class AnnouncementsController {
     };
     const include = { author: { select: { name: true } } };
     const row = campusId
-      ? await withTenant(this.prisma, campusId, (tx) =>
-          tx.announcement.create({ data, include }),
-        )
-      : await this.prisma.announcement.create({ data, include });
-
-    await this.audit.write({
-      campusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'announcement.suspension',
-      entity: 'Announcement',
-      entityId: row.id,
-      meta: {
-        date: dto.date,
-        title: row.title,
-        levels: dto.levels ?? null,
-        scope: campusId ? 'campus' : 'network',
-      },
-    });
+      ? await withTenant(this.prisma, campusId, async (tx) => {
+          const created = await tx.announcement.create({ data, include });
+          await this.audit.writeInTransaction(tx, {
+            campusId,
+            userId: caller.sub,
+            actorName: caller.name ?? caller.email,
+            action: 'announcement.suspension',
+            entity: 'Announcement',
+            entityId: created.id,
+            meta: {
+              date: dto.date,
+              title: created.title,
+              levels: dto.levels ?? null,
+              scope: 'campus',
+            },
+          });
+          return created;
+        })
+      : await this.prisma.$transaction(async (tx) => {
+          const created = await tx.announcement.create({ data, include });
+          await this.audit.writeInTransaction(tx, {
+            campusId: null,
+            userId: caller.sub,
+            actorName: caller.name ?? caller.email,
+            action: 'announcement.suspension',
+            entity: 'Announcement',
+            entityId: created.id,
+            meta: {
+              date: dto.date,
+              title: created.title,
+              levels: dto.levels ?? null,
+              scope: 'network',
+            },
+          });
+          return created;
+        });
     // Suspension of classes is the #1 PH-relevant broadcast — it MUST reach
     // every inbox on the campus, not just the portal banner. Campus rows fan
     // out to everyone ('ALL' audience); network rows stay portal-only.
@@ -422,21 +459,25 @@ export class AnnouncementsController {
       throw new ForbiddenException('Only the author, a network admin, or the owning campus admin can delete an announcement.');
     }
 
+    const removeInTransaction = async (tx: Prisma.TransactionClient) => {
+      await tx.announcement.delete({ where: { id } });
+      await this.audit.writeInTransaction(tx, {
+        campusId: scopeCampusId,
+        userId: caller.sub,
+        actorName: caller.name ?? caller.email,
+        action: 'announcement.deleted',
+        entity: 'Announcement',
+        entityId: id,
+        meta: { title: row.title },
+      });
+    };
     if (scopeCampusId) {
-      await withTenant(this.prisma, scopeCampusId, (tx) => tx.announcement.delete({ where: { id } }));
+      await withTenant(this.prisma, scopeCampusId, removeInTransaction);
     } else {
-      await this.prisma.announcement.delete({ where: { id } });
+      // Network-wide announcements need the same atomicity, but deliberately
+      // remain outside tenant scope so the network RLS policy is unchanged.
+      await this.prisma.$transaction(removeInTransaction);
     }
-
-    await this.audit.write({
-      campusId: scopeCampusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'announcement.deleted',
-      entity: 'Announcement',
-      entityId: id,
-      meta: { title: row.title },
-    });
     return { ok: true };
   }
 
