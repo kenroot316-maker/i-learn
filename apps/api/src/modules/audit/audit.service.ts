@@ -166,22 +166,36 @@ export class AuditService {
     // Network-level roles (SUPER_ADMIN, HR_OFFICER) are still bounded by
     // their organization. A missing organization assignment must fail closed;
     // it must never turn a network feed into a cross-organization data export.
-    const callerAccount = await this.prisma.user.findUnique({
-      where: { id: caller.sub },
-      select: { organizationId: true },
-    });
-    const organizationId = callerAccount?.organizationId;
-    if (!organizationId) {
-      throw new ForbiddenException('Your network account is not assigned to an organization.');
-    }
-
-    if (filters.campusId) {
-      // A campus may have moved organizations. An explicit campus filter must
-      // follow the same event-time ownership rule as the unfiltered network
-      // feed, not current Campus.organizationId. This also prevents the new
-      // organization from inheriting the former organization's audit history.
-      return this.prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
+    return this.prisma.$transaction(async (tx) => {
+      const actors = await tx.$queryRaw<Array<{
+        role: string;
+        campusId: string | null;
+        organizationId: string | null;
+        active: boolean;
+        sessionGeneration: number;
+      }>>`
+        SELECT "role", "campusId", "organizationId", "active", "sessionGeneration"
+          FROM "User"
+         WHERE "id" = ${caller.sub}
+         FOR SHARE
+      `;
+      const actor = actors[0];
+      if (
+        !actor ||
+        !actor.active ||
+        actor.role !== caller.role ||
+        actor.campusId !== (caller.campusId ?? null) ||
+        (caller.sessionGeneration !== undefined &&
+          actor.sessionGeneration !== caller.sessionGeneration)
+      ) {
+        throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
+      }
+      const organizationId = actor.organizationId;
+      if (!organizationId) {
+        throw new ForbiddenException('Your network account is not assigned to an organization.');
+      }
+      await tx.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
+      if (filters.campusId) {
         return tx.auditLog.findMany({
           where: {
             AND: [
@@ -193,14 +207,7 @@ export class AuditService {
           orderBy,
           take,
         });
-      });
-    }
-    // Scope campus AND network history by the organization captured when the
-    // event was written. This intentionally preserves a former organization's
-    // audit trail after a campus is transferred; current Campus ownership must
-    // not reclassify historical events.
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
+      }
       return tx.auditLog.findMany({
         where: {
           AND: [
@@ -208,7 +215,6 @@ export class AuditService {
             {
               OR: [
                 { organizationId },
-                // Compatibility for legacy network rows not yet backfilled.
                 { organizationId: null, campusId: null, actor: { is: { organizationId } } },
               ],
             },
