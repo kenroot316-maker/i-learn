@@ -348,7 +348,7 @@ describe('AnnouncementsController — DELETE /announcements/:id', () => {
 
     expect(txAnn.delete).toHaveBeenCalledWith({ where: { id: 'ann-1' } });
     expect(audit.writeInTransaction).toHaveBeenCalledWith(
-      transactions[0],
+      transactions[1],
       expect.objectContaining({
         action: 'announcement.deleted',
         entityId: 'ann-1',
