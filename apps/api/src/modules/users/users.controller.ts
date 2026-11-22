@@ -507,6 +507,7 @@ export class UsersController {
     });
     if (!target) throw new NotFoundException('User not found');
 
+    let hrOrganizationId: string | null = null;
     if (caller.role === Role.HR_OFFICER) {
       const account = await this.prisma.user.findUnique({
         where: { id: caller.sub },
@@ -515,7 +516,8 @@ export class UsersController {
       if (!account?.organizationId) {
         throw new ForbiddenException('Your network account is not assigned to an organization.');
       }
-      if (target.campus?.organizationId !== account.organizationId) {
+      hrOrganizationId = account.organizationId;
+      if (target.campus?.organizationId !== hrOrganizationId) {
         throw new ForbiddenException('You can only reset passwords for users in your organization.');
       }
     }
@@ -561,19 +563,59 @@ export class UsersController {
     // Re-check the exact credential and authorization scope that were read
     // above. A competing reset, self-service password change, role change, or
     // campus/organization move must not be overwritten using stale authority.
-    const changed = await this.prisma.user.updateMany({
-      where: {
-        id,
-        passwordHash: target.passwordHash,
-        sessionGeneration: target.sessionGeneration,
-        role: target.role,
-        campusId: target.campusId,
-        organizationId: target.organizationId,
-      },
-      data: {
-        passwordHash,
-        sessionGeneration: { increment: 1 },
-      },
+    const changed = await this.prisma.$transaction(async (tx) => {
+      if (caller.role === Role.HR_OFFICER && hrOrganizationId) {
+        // Keep the authority and the target campus in the same organization
+        // for the entire mutation. A campus transfer or HR reassignment waits
+        // for these row locks; the compare-and-swap below still protects the
+        // target account itself from concurrent role/campus/password changes.
+        const hrRows = await tx.$queryRaw<Array<{
+          role: string;
+          organizationId: string | null;
+          active: boolean;
+        }>>`
+          SELECT "role", "organizationId", "active"
+            FROM "User"
+           WHERE "id" = ${caller.sub}
+           FOR SHARE
+        `;
+        if (
+          !hrRows.length ||
+          hrRows[0].role !== Role.HR_OFFICER ||
+          !hrRows[0].active ||
+          hrRows[0].organizationId !== hrOrganizationId
+        ) {
+          throw new ForbiddenException('Your network account organization changed. Refresh and try again.');
+        }
+
+        const campusRows = target.campusId
+          ? await tx.$queryRaw<Array<{ id: string }>>`
+              SELECT "id"
+                FROM "Campus"
+               WHERE "id" = ${target.campusId}
+                 AND "organizationId" = ${hrOrganizationId}
+               FOR SHARE
+            `
+          : [];
+        if (!campusRows.length) {
+          throw new ForbiddenException('You can only reset passwords for users in your organization.');
+        }
+      }
+
+      return tx.user.updateMany({
+        where: {
+          id,
+          passwordHash: target.passwordHash,
+          sessionGeneration: target.sessionGeneration,
+          role: target.role,
+          campusId: target.campusId,
+          organizationId: target.organizationId,
+        },
+        data: {
+          passwordHash,
+          sessionGeneration: { increment: 1 },
+        },
+      });
     });
     if (changed.count !== 1) {
       throw new ConflictException(
