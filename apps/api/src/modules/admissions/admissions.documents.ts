@@ -18,7 +18,7 @@
  * pipeline feeds documents back to families and staff in a browser.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { MAX_IMAGE_BYTES, type UploadedImage, sniffImage } from '../media/image-file';
 
@@ -174,4 +174,26 @@ export async function writeDocumentBytes(
   // `wx` — never overwrite. The key is a fresh UUID, so a collision is a bug.
   await writeFile(absolutePath, buffer, { flag: 'wx' });
   return { storageKey: filename, absolutePath, checksum, byteSize: buffer.length };
+}
+
+
+/**
+ * Remove a disk upload if any later database operation in its transaction
+ * fails. The caller must invoke this inside the transaction callback so a
+ * thrown error rolls the transaction back before control returns to the route.
+ * Cleanup is best-effort and never replaces the original database error.
+ * DB-backed uploads have no filesystem path and need no compensating action.
+ */
+export async function cleanupDocumentBytesOnFailure<T>(
+  written: WrittenDocument,
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (written.absolutePath) {
+      await rm(written.absolutePath, { force: true }).catch(() => undefined);
+    }
+    throw error;
+  }
 }
