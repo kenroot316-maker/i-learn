@@ -212,7 +212,7 @@ describe('UsersController session generation', () => {
         sessionGeneration: target.sessionGeneration,
       }),
     }));
-    expect(audit.write).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
   it('increments session generation when organization scope changes', async () => {
@@ -243,7 +243,7 @@ describe('UsersController session generation', () => {
       ),
     ).rejects.toBeInstanceOf(ConflictException);
 
-    expect(audit.write).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
   it('increments the session generation when an administrator resets a password', async () => {
@@ -343,7 +343,7 @@ describe('UsersController session generation', () => {
     ).rejects.toThrow('You can only reset passwords for users in your organization.');
 
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
-    expect(audit.write).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
   it('blocks generic creation of student and parent accounts without verified record linking', async () => {
@@ -374,7 +374,7 @@ describe('UsersController session generation', () => {
     ).rejects.toThrow('verified school-record linking workflow');
 
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
-    expect(audit.write).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
   it('blocks assigning the student role through generic account management', async () => {
@@ -383,7 +383,7 @@ describe('UsersController session generation', () => {
     ).rejects.toThrow('verified school-record linking workflow');
 
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
-    expect(audit.write).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
 });
