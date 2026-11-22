@@ -122,7 +122,7 @@ export class AdmissionsService {
         });
         if (!asset) throw new BadRequestException('The selected banner asset does not belong to this campus.');
       }
-      return tx.admissionWindow.create({
+      const created = await tx.admissionWindow.create({
         data: {
           campusId,
           name: dto.name.trim(),
@@ -138,17 +138,17 @@ export class AdmissionsService {
           status: (dto.status ?? 'OPEN') as never,
         },
       });
-    });
-
-    await this.record(campusId, caller, 'admissions.window_created', 'AdmissionWindow', created.id, {
-      after: admissionWindowAuditSnapshot(created),
+      await this.record(tx, campusId, caller, 'admissions.window_created', 'AdmissionWindow', created.id, {
+        after: admissionWindowAuditSnapshot(created),
+      });
+      return created;
     });
     return admissionWindowPayload(created);
   }
 
   /** Update a window under a row lock so submissions cannot race its capacity or lifecycle. */
   async updateWindow(campusId: string, id: string, dto: UpdateWindowDto, caller: AuthUser) {
-    const { before, after } = await withTenant(this.prisma, campusId, async (tx) => {
+    const after = await withTenant(this.prisma, campusId, async (tx) => {
       const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT "id" FROM "AdmissionWindow" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
       if (!locked) throw new NotFoundException('Admission window not found');
@@ -182,7 +182,7 @@ export class AdmissionsService {
         });
         if (!asset) throw new BadRequestException('The selected banner asset does not belong to this campus.');
       }
-      const after = await tx.admissionWindow.update({
+      const updated = await tx.admissionWindow.update({
         where: { id },
         data: {
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
@@ -198,12 +198,11 @@ export class AdmissionsService {
           ...(dto.status !== undefined ? { status: dto.status as never } : {}),
         },
       });
-      return { before, after };
-    });
-
-    await this.record(campusId, caller, 'admissions.window_updated', 'AdmissionWindow', id, {
-      before: admissionWindowAuditSnapshot(before),
-      after: admissionWindowAuditSnapshot(after),
+      await this.record(tx, campusId, caller, 'admissions.window_updated', 'AdmissionWindow', id, {
+        before: admissionWindowAuditSnapshot(before),
+        after: admissionWindowAuditSnapshot(updated),
+      });
+      return updated;
     });
     return admissionWindowPayload(after);
   }
@@ -437,6 +436,15 @@ export class AdmissionsService {
         reviewedById: caller.sub,
         decisionNote: dto.note ?? null,
       };
+      const recordDecision = (provisionedStudentId: string | null) =>
+        this.record(tx, campusId, caller, 'admissions.decision', 'Application', id, {
+          action: dto.action,
+          ...(dto.reason !== undefined ? { reason: dto.reason } : {}),
+          ...(dto.note !== undefined ? { note: dto.note } : {}),
+          ...(dto.requirementCodes !== undefined ? { requirementCodes: dto.requirementCodes } : {}),
+          ...(dto.dueAt !== undefined ? { dueAt: dto.dueAt } : {}),
+          ...(provisionedStudentId ? { provisionedStudentId } : {}),
+        });
 
       if (dto.action === 'ACCEPT') {
         if (application.provisionedStudentId) {
@@ -464,11 +472,13 @@ export class AdmissionsService {
             meta: { action: 'ACCEPT', provisioned: true } as Prisma.InputJsonValue,
           },
         });
-        return {
+        const result = {
           status: updated.status,
           provisionedStudentId: updated.provisionedStudentId,
           student: provisioned.student,
         };
+        await recordDecision(result.provisionedStudentId);
+        return result;
       }
 
       if (dto.action === 'WAITLIST') {
@@ -477,7 +487,9 @@ export class AdmissionsService {
           data: { status: AdmissionStatus.WAITLISTED, decisionReason: dto.reason ?? null, ...review },
         });
         await this.decisionEvent(tx, campusId, id, 'WAITLIST');
-        return { status: updated.status, provisionedStudentId: null, student: null };
+        const result = { status: updated.status, provisionedStudentId: null, student: null };
+        await recordDecision(null);
+        return result;
       }
 
       if (dto.action === 'REJECT') {
@@ -491,7 +503,9 @@ export class AdmissionsService {
           data: { status: AdmissionStatus.REJECTED, decisionReason: dto.reason, ...review },
         });
         await this.decisionEvent(tx, campusId, id, 'REJECT');
-        return { status: updated.status, provisionedStudentId: null, student: null };
+        const result = { status: updated.status, provisionedStudentId: null, student: null };
+        await recordDecision(null);
+        return result;
       }
 
       // REQUEST_DOCS — back to the family with a named list. With no codes the
@@ -528,16 +542,9 @@ export class AdmissionsService {
         data: { status: AdmissionStatus.NEEDS_DOCUMENTS, decisionReason: dto.note ?? null, ...review },
       });
       await this.decisionEvent(tx, campusId, id, 'REQUEST_DOCS', targets.length);
-      return { status: updated.status, provisionedStudentId: null, student: null };
-    });
-
-    await this.record(campusId, caller, 'admissions.decision', 'Application', id, {
-      action: dto.action,
-      ...(dto.reason !== undefined ? { reason: dto.reason } : {}),
-      ...(dto.note !== undefined ? { note: dto.note } : {}),
-      ...(dto.requirementCodes !== undefined ? { requirementCodes: dto.requirementCodes } : {}),
-      ...(dto.dueAt !== undefined ? { dueAt: dto.dueAt } : {}),
-      ...(result.provisionedStudentId ? { provisionedStudentId: result.provisionedStudentId } : {}),
+      const result = { status: updated.status, provisionedStudentId: null, student: null };
+      await recordDecision(null);
+      return result;
     });
 
     return result;
@@ -584,12 +591,12 @@ export class AdmissionsService {
           meta: { reason: dto.reason } as Prisma.InputJsonValue,
         },
       });
+      await this.record(tx, campusId, caller, 'admissions.reopened', 'Application', id, {
+        reason: dto.reason,
+      });
       return AdmissionStatus.UNDER_REVIEW;
     });
 
-    await this.record(campusId, caller, 'admissions.reopened', 'Application', id, {
-      reason: dto.reason,
-    });
     return { status };
   }
 
@@ -629,8 +636,9 @@ export class AdmissionsService {
 
     const created = await withTenant(this.prisma, campusId, async (tx) => {
       await this.requireWindow(tx, campusId, windowId);
+      let created;
       try {
-        return await tx.admissionRequirement.create({
+        created = await tx.admissionRequirement.create({
           data: {
             campusId,
             windowId,
@@ -656,18 +664,18 @@ export class AdmissionsService {
         }
         throw error;
       }
-    });
-
-    await this.record(campusId, caller, 'admissions.requirement_created', 'AdmissionRequirement', created.id, {
-      windowId,
-      code: created.code,
-      label: created.label,
-      mode: created.mode,
-      required: created.required,
-      isSubmitBlocker: created.required,
-      levelTypes: created.levelTypes,
-      applicantTypes: created.applicantTypes,
-      order: created.order,
+      await this.record(tx, campusId, caller, 'admissions.requirement_created', 'AdmissionRequirement', created.id, {
+        windowId,
+        code: created.code,
+        label: created.label,
+        mode: created.mode,
+        required: created.required,
+        isSubmitBlocker: created.required,
+        levelTypes: created.levelTypes,
+        applicantTypes: created.applicantTypes,
+        order: created.order,
+      });
+      return created;
     });
     return requirementPayload(created);
   }
@@ -678,11 +686,14 @@ export class AdmissionsService {
     dto: UpdateRequirementDto,
     caller: AuthUser,
   ) {
-    const { before, after } = await withTenant(this.prisma, campusId, async (tx) => {
+    const after = await withTenant(this.prisma, campusId, async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "AdmissionRequirement" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Requirement not found');
       const before = await tx.admissionRequirement.findFirst({ where: { id, campusId } });
       if (!before) throw new NotFoundException('Requirement not found');
 
-      const after = await tx.admissionRequirement.update({
+      const updated = await tx.admissionRequirement.update({
         where: { id },
         data: {
           ...(dto.label !== undefined ? { label: dto.label } : {}),
@@ -697,20 +708,22 @@ export class AdmissionsService {
           ...(dto.order !== undefined ? { order: dto.order } : {}),
         },
       });
-      return { before, after };
-    });
-
-    // The before/after pair is the C5 meta convention: the audit drawer turns
-    // these two keys into a side-by-side diff instead of raw JSON.
-    await this.record(campusId, caller, 'admissions.requirement_updated', 'AdmissionRequirement', id, {
-      before: requirementAuditSnapshot(before),
-      after: requirementAuditSnapshot(after),
+      // The before/after pair is the C5 meta convention: the audit drawer turns
+      // these two keys into a side-by-side diff instead of raw JSON.
+      await this.record(tx, campusId, caller, 'admissions.requirement_updated', 'AdmissionRequirement', id, {
+        before: requirementAuditSnapshot(before),
+        after: requirementAuditSnapshot(updated),
+      });
+      return updated;
     });
     return requirementPayload(after);
   }
 
   async deleteRequirement(campusId: string, id: string, caller: AuthUser) {
-    const before = await withTenant(this.prisma, campusId, async (tx) => {
+    await withTenant(this.prisma, campusId, async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "AdmissionRequirement" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Requirement not found');
       const before = await tx.admissionRequirement.findFirst({
         where: { id, campusId },
         include: { _count: { select: { documents: true } } },
@@ -729,11 +742,9 @@ export class AdmissionsService {
       }
 
       await tx.admissionRequirement.delete({ where: { id } });
-      return before;
-    });
-
-    await this.record(campusId, caller, 'admissions.requirement_deleted', 'AdmissionRequirement', id, {
-      before: requirementAuditSnapshot(before),
+      await this.record(tx, campusId, caller, 'admissions.requirement_deleted', 'AdmissionRequirement', id, {
+        before: requirementAuditSnapshot(before),
+      });
     });
     return { ok: true };
   }
@@ -861,15 +872,15 @@ export class AdmissionsService {
         });
       }
 
-      return { id: row.id, code: row.requirement.code, before: beforeStatus, after: dto.status };
-    });
-
-    await this.record(campusId, caller, 'admissions.document_marked', 'ApplicationDocument', result.id, {
-      applicationId,
-      requirementCode: result.code,
-      before: { status: result.before },
-      after: { status: result.after },
-      ...(dto.note !== undefined ? { note: dto.note } : {}),
+      const result = { id: row.id, code: row.requirement.code, before: beforeStatus, after: dto.status };
+      await this.record(tx, campusId, caller, 'admissions.document_marked', 'ApplicationDocument', result.id, {
+        applicationId,
+        requirementCode: result.code,
+        before: { status: result.before },
+        after: { status: result.after },
+        ...(dto.note !== undefined ? { note: dto.note } : {}),
+      });
+      return result;
     });
 
     return {
@@ -888,28 +899,25 @@ export class AdmissionsService {
    * untouched — the code gates START, never READ (docs/08 §4.1).
    */
   async rotateCampusCode(campusId: string, caller: AuthUser) {
-    const campus = await this.prisma.campus.findUnique({
-      where: { id: campusId },
-      select: { id: true, admissionCode: true },
-    });
-    if (!campus) throw new NotFoundException('Campus not found');
-
     const admissionCode = await this.freshCode();
-    await this.prisma.campus.update({ where: { id: campusId }, data: { admissionCode } });
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const [campus] = await tx.$queryRaw<Array<{ admissionCode: string | null }>>`
+        SELECT "admissionCode" FROM "Campus" WHERE "id" = ${campusId} FOR UPDATE`;
+      if (!campus) throw new NotFoundException('Campus not found');
 
-    await withTenant(this.prisma, campusId, (tx) =>
-      tx.admissionEvent.create({
+      await tx.campus.update({ where: { id: campusId }, data: { admissionCode } });
+      await tx.admissionEvent.create({
         data: {
           campusId,
           kind: 'ROTATED',
           meta: { hadCode: Boolean(campus.admissionCode) } as Prisma.InputJsonValue,
         },
-      }),
-    );
-    await this.record(campusId, caller, 'admissions.campus_code_rotated', 'Campus', campusId, {
-      hadCode: Boolean(campus.admissionCode),
+      });
+      await this.record(tx, campusId, caller, 'admissions.campus_code_rotated', 'Campus', campusId, {
+        hadCode: Boolean(campus.admissionCode),
+      });
+      return { admissionCode, campus: { id: campusId, admissionCode } };
     });
-    return { admissionCode, campus: { id: campusId, admissionCode } };
   }
 
   /* -------------------------------- helpers -------------------------------- */
@@ -1096,6 +1104,7 @@ export class AdmissionsService {
   }
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -1103,7 +1112,7 @@ export class AdmissionsService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,
