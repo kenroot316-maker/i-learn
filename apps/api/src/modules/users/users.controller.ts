@@ -714,8 +714,14 @@ export class UsersController {
 
   /** Organization id for network-level accounts (single-org demo network). */
   private async callerOrgId(): Promise<string | null> {
-    const org = await this.prisma.organization.findFirst({ select: { id: true } });
-    return org?.id ?? null;
+    // Preserve the old implicit assignment only for a genuinely single-org
+    // installation. In a multi-org network, an unordered findFirst silently
+    // assigns a new HR account to an arbitrary tenant.
+    const organizations = await this.prisma.organization.findMany({
+      select: { id: true },
+      take: 2,
+    });
+    return organizations.length === 1 ? organizations[0].id : null;
   }
 
   private scopeWhere(
