@@ -301,6 +301,7 @@ export class UsersController {
     let created: { id: string };
     try {
       created = await this.prisma.$transaction(async (tx) => {
+        await this.lockActorForMutation(tx, caller);
         const account = await tx.user.create({
           data: {
             email: dto.email,
@@ -449,6 +450,7 @@ export class UsersController {
     if (scopeChanged) data.sessionGeneration = { increment: 1 };
 
     await this.prisma.$transaction(async (tx) => {
+      await this.lockActorForMutation(tx, caller);
       const changed = await tx.user.updateMany({
         where: {
           id,
@@ -568,27 +570,11 @@ export class UsersController {
     // above. A competing reset, self-service password change, role change, or
     // campus/organization move must not be overwritten using stale authority.
     const changed = await this.prisma.$transaction(async (tx) => {
+      const actor = await this.lockActorForMutation(tx, caller);
       if (caller.role === Role.HR_OFFICER && hrOrganizationId) {
-        // Keep the authority and the target campus in the same organization
-        // for the entire mutation. A campus transfer or HR reassignment waits
-        // for these row locks; the compare-and-swap below still protects the
-        // target account itself from concurrent role/campus/password changes.
-        const hrRows = await tx.$queryRaw<Array<{
-          role: string;
-          organizationId: string | null;
-          active: boolean;
-        }>>`
-          SELECT "role", "organizationId", "active"
-            FROM "User"
-           WHERE "id" = ${caller.sub}
-           FOR SHARE
-        `;
-        if (
-          !hrRows.length ||
-          hrRows[0].role !== Role.HR_OFFICER ||
-          !hrRows[0].active ||
-          hrRows[0].organizationId !== hrOrganizationId
-        ) {
+        // Keep the HR authority and target campus in the same organization
+        // for the entire mutation. The actor row is already locked and checked.
+        if (actor.organizationId !== hrOrganizationId) {
           throw new ForbiddenException('Your network account organization changed. Refresh and try again.');
         }
 
@@ -643,6 +629,46 @@ export class UsersController {
   }
 
   /* ------------------------------- helpers -------------------------------- */
+
+  /**
+   * Serialize privileged account mutations against caller deactivation,
+   * role changes, and campus reassignment. JWT authorization is refreshed at
+   * request start; this row lock keeps that authority valid until commit.
+   */
+  private async lockActorForMutation(
+    tx: Prisma.TransactionClient,
+    caller: AuthUser,
+  ): Promise<{
+    role: string;
+    campusId: string | null;
+    organizationId: string | null;
+    active: boolean;
+  }> {
+    const rows = await tx.$queryRaw<Array<{
+      role: string;
+      campusId: string | null;
+      organizationId: string | null;
+      active: boolean;
+    }>>`
+      SELECT "role", "campusId", "organizationId", "active"
+        FROM "User"
+       WHERE "id" = ${caller.sub}
+       FOR SHARE
+    `;
+    const actor = rows[0];
+    if (
+      !actor ||
+      !actor.active ||
+      actor.role !== caller.role ||
+      actor.campusId !== (caller.campusId ?? null)
+    ) {
+      throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
+    }
+    if (caller.role === Role.CAMPUS_ADMIN && actor.campusId !== this.ownCampus(caller)) {
+      throw new ForbiddenException('Your campus assignment changed. Refresh and try again.');
+    }
+    return actor;
+  }
 
   private ownCampus(caller: AuthUser): string {
     const own = tenantStorage.getStore()?.campusId ?? caller.campusId ?? null;
