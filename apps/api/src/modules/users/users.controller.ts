@@ -494,7 +494,7 @@ export class UsersController {
       nextCampusId !== target.campusId ||
       nextOrganizationId !== target.organizationId ||
       (dto.active !== undefined && dto.active !== target.active);
-    const data: Prisma.UserUpdateManyMutationInput = {};
+    const data: Prisma.UserUncheckedUpdateManyInput = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.role !== undefined) data.role = dto.role;
     if (dto.active !== undefined) data.active = dto.active;
