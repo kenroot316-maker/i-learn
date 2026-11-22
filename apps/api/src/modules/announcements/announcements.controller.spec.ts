@@ -42,7 +42,11 @@ function row(overrides: Partial<Row>): Row {
   };
 }
 
-async function buildController(txAnnouncement: Record<string, jest.Mock>, plainAnnouncement: Record<string, jest.Mock>) {
+async function buildController(
+  txAnnouncement: Record<string, jest.Mock>,
+  plainAnnouncement: Record<string, jest.Mock>,
+  writeInTransaction = jest.fn().mockResolvedValue(undefined),
+) {
   const transactions: Array<{ $executeRaw: jest.Mock; announcement: Record<string, jest.Mock> }> = [];
   const moduleRef = await Test.createTestingModule({
     controllers: [AnnouncementsController],
@@ -69,7 +73,7 @@ async function buildController(txAnnouncement: Record<string, jest.Mock>, plainA
       if (token === AuditService) {
         return {
           write: jest.fn(),
-          writeInTransaction: jest.fn().mockResolvedValue(undefined),
+          writeInTransaction,
         };
       }
       return jest.fn();
@@ -233,6 +237,32 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
 });
 
 describe('AnnouncementsController — POST /announcements', () => {
+  it('does not report an announcement published when its audit append fails', async () => {
+    const auditFailure = new Error('audit append unavailable');
+    const writeInTransaction = jest.fn().mockRejectedValue(auditFailure);
+    const txAnn = {
+      create: jest.fn().mockResolvedValue(row({ id: 'ann-created', title: 'Campus update' })),
+    };
+    const { controller, audit, transactions } = await buildController(txAnn, {}, writeInTransaction);
+
+    await expect(
+      tenantStorage.run({ campusId: CAMPUS_ID }, () =>
+        controller.create({ title: 'Campus update', body: 'A notice.' }, user()),
+      ),
+    ).rejects.toBe(auditFailure);
+
+    expect(txAnn.create).toHaveBeenCalledTimes(1);
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      transactions[0],
+      expect.objectContaining({
+        action: 'announcement.published',
+        entityId: 'ann-created',
+        campusId: CAMPUS_ID,
+      }),
+    );
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
   it('commits a campus announcement and its audit entry on the same tenant transaction', async () => {
     const created = row({ id: 'ann-created', title: 'Campus update' });
     const txAnn = { create: jest.fn().mockResolvedValue(created) };
