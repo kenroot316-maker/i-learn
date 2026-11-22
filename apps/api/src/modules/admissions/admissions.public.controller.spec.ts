@@ -30,4 +30,27 @@ describe('AdmissionsPublicController client IP throttling', () => {
 
     expect(admissions.resolve).toHaveBeenCalledTimes(30);
   });
+
+  it('caps signed applicant-document downloads before invoking the file service', async () => {
+    const admissions = {
+      serveDocument: jest.fn().mockResolvedValue({
+        bytes: Buffer.from('image-bytes'),
+        mimeType: 'image/png',
+        fileName: 'proof.png',
+        disposition: 'inline',
+      }),
+    };
+    const controller = new AdmissionsPublicController(admissions as never);
+    const req = { ip: '198.51.100.41', socket: { remoteAddress: '10.0.0.5' }, headers: {} };
+    const res = { set: jest.fn() };
+
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      await controller.serveDocument('asset-1', 'signed-token', req as never, res as never);
+    }
+
+    await expect(
+      controller.serveDocument('asset-1', 'signed-token', req as never, res as never),
+    ).rejects.toMatchObject({ status: 429 });
+    expect(admissions.serveDocument).toHaveBeenCalledTimes(120);
+  });
 });
