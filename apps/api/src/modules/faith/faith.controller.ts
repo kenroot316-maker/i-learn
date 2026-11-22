@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -471,15 +472,31 @@ export class FaithController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize whole-roster saves for this event. Without the row lock, two
+      // overlapping submissions can interleave their per-student upserts and
+      // leave a mixed snapshot that matches neither operator's saved roster.
+      const [eventLock] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "FormationEvent"
+        WHERE "id" = ${id} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!eventLock) throw new NotFoundException('Event not found');
+
       const event = await tx.formationEvent.findFirst({ where: { id, campusId } });
       if (!event) throw new NotFoundException('Event not found');
+
+      // One entry per student is required. A duplicate would otherwise be
+      // silently upserted twice (last value wins) while the audit reports both.
+      const submittedIds = dto.entries.map((entry) => entry.studentId);
+      const submittedStudentIds = [...new Set(submittedIds)];
+      if (submittedStudentIds.length !== submittedIds.length) {
+        throw new BadRequestException('An event attendance submission cannot include a learner more than once.');
+      }
 
       // RetreatAttendance has its own campusId, but its student foreign key is
       // a globally unique Student id rather than a (campusId, studentId) pair.
       // RLS on RetreatAttendance therefore cannot prevent a caller from
       // attaching a foreign-campus student id to a local event unless we
       // validate every submitted student against the active tenant first.
-      const submittedStudentIds = [...new Set(dto.entries.map((entry) => entry.studentId))];
       const localStudents = await tx.student.findMany({
         where: { id: { in: submittedStudentIds }, campusId },
         select: { id: true },
@@ -569,6 +586,14 @@ export class FaithController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize competing reviewer submissions so each reads the status
+      // committed by the previous reviewer before writing its own decision.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "ServiceHourLog"
+        WHERE "id" = ${id} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Service hour log not found');
+
       const log = await tx.serviceHourLog.findFirst({ where: { id, campusId, student: { campusId } } });
       if (!log) throw new NotFoundException('Service hour log not found');
       const reviewed = await tx.serviceHourLog.update({
