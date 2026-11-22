@@ -10,6 +10,8 @@ export interface AuthUser {
   role: string;
   campusId?: string | null;
   name?: string;
+  /** Persisted epoch used to reject requests racing with disable/re-enable or password reset. */
+  sessionGeneration?: number;
 }
 
 interface VerifiedClaims {
@@ -77,6 +79,7 @@ export class JwtAuthGuard implements CanActivate {
       role: account.role,
       campusId: account.campusId,
       name: account.name,
+      sessionGeneration: account.sessionGeneration,
     } satisfies AuthUser;
 
     // Now that the caller is known, pin the tenant to current account data.
