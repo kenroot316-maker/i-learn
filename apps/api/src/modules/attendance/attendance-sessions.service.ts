@@ -89,8 +89,9 @@ export class AttendanceSessionsService {
         );
       }
 
+      let created: Awaited<ReturnType<typeof tx.attendanceSession.create>>;
       try {
-        const created = await tx.attendanceSession.create({
+        created = await tx.attendanceSession.create({
           data: {
             campusId,
             sectionId: scope.sectionId,
@@ -103,12 +104,6 @@ export class AttendanceSessionsService {
             openedById: caller.sub,
           },
         });
-        await this.record(tx, campusId, caller, 'attendance.session.open', created.id, {
-          sectionId: created.sectionId,
-          loadId: created.loadId,
-          date: isoDay(date),
-        });
-        return created;
       } catch (error) {
         // P2002 = the partial unique index beat us: two opens raced. The
         // database is the guard, so surface it as the same 409 a sequential
@@ -118,6 +113,12 @@ export class AttendanceSessionsService {
         }
         throw error;
       }
+      await this.record(tx, campusId, caller, 'attendance.session.open', created.id, {
+        sectionId: created.sectionId,
+        loadId: created.loadId,
+        date: isoDay(date),
+      });
+      return created;
     });
 
     // The same shape `close` and `GET /sessions/:id` return, with `created`
