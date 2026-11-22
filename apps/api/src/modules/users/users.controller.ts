@@ -201,7 +201,12 @@ export class UsersController {
     @Query() query: ListUsersDto,
     @Req() req: { user: AuthUser },
   ): Promise<UserRow[]> {
-    let rows: any[];
+    let rows: Prisma.UserGetPayload<{
+      include: {
+        campus: { select: { name: true } };
+        organization: { select: { name: true } };
+      };
+    }>[];
     if (req.user.role === Role.HR_OFFICER) {
       // Lock the HR account while resolving its organization and reading the
       // directory. A concurrent organization reassignment waits for this
