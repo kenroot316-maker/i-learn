@@ -194,7 +194,7 @@ export class EnrollmentService {
   /* ------------------------------- enrollment ------------------------------ */
 
   async create(campusId: string, dto: EnrollStudentDto, caller: AuthUser) {
-    const created = await withTenant(this.prisma, campusId, async (tx) => {
+    return withTenant(this.prisma, campusId, async (tx) => {
       // Serialize capacity-consuming writes so concurrent requests cannot both
       // observe the final seat as available.
       await this.lockSectionCapacity(tx, dto.sectionId);
@@ -221,16 +221,14 @@ export class EnrollmentService {
         data: { campusId, studentId: dto.studentId, sectionId: section.id, academicYearId },
         include: { student: { include: { person: true } }, section: true, academicYear: true },
       });
+      await this.record(tx, campusId, caller, 'enrollment.created', 'Enrollment', row.id, {
+        studentId: row.student.id,
+        sectionId: row.section.id,
+        sectionName: row.section.name,
+        academicYearCode: row.academicYear.code,
+      });
       return this.toEnrollmentDto(row);
     });
-
-    await this.record(campusId, caller, 'enrollment.created', 'Enrollment', created.id, {
-      studentId: created.student.id,
-      sectionId: created.section.id,
-      sectionName: created.section.name,
-      academicYearCode: created.academicYear.code,
-    });
-    return created;
   }
 
   async batch(campusId: string, dto: BatchEnrollDto, caller: AuthUser) {
@@ -286,17 +284,17 @@ export class EnrollmentService {
         enrolled += 1;
         created.push({ studentId, enrollmentId: row.id });
       }
+      await this.record(tx, campusId, caller, 'enrollment.created', 'Enrollment', null, {
+        batch: true,
+        sectionId: section.id,
+        sectionName: section.name,
+        created: created.length,
+        skipped: skipped.length,
+        studentIds: created.map((row) => row.studentId),
+      });
       return { section, created, skipped };
     });
 
-    await this.record(campusId, caller, 'enrollment.created', 'Enrollment', null, {
-      batch: true,
-      sectionId: result.section.id,
-      sectionName: result.section.name,
-      created: result.created.length,
-      skipped: result.skipped.length,
-      studentIds: result.created.map((row) => row.studentId),
-    });
     return {
       section: { id: result.section.id, name: result.section.name },
       created: result.created,
@@ -354,25 +352,26 @@ export class EnrollmentService {
         data,
         include: { student: { include: { person: true } }, section: true, academicYear: true },
       });
+      const statusChanged = dto.status !== undefined && dto.status !== enrollment.status;
+      await this.record(
+        tx,
+        campusId,
+        caller,
+        statusChanged ? 'enrollment.status_changed' : 'enrollment.reassigned',
+        'Enrollment',
+        updated.id,
+        {
+          studentId: updated.studentId,
+          statusFrom: enrollment.status,
+          statusTo: updated.status,
+          sectionFrom: enrollment.section.name,
+          sectionTo: updated.section.name,
+          note: dto.note,
+        },
+      );
       return { before: enrollment, movedTo, updated: this.toEnrollmentDto(updated) };
     });
 
-    const statusChanged = dto.status !== undefined && dto.status !== result.before.status;
-    await this.record(
-      campusId,
-      caller,
-      statusChanged ? 'enrollment.status_changed' : 'enrollment.reassigned',
-      'Enrollment',
-      result.updated.id,
-      {
-        studentId: result.updated.student.id,
-        statusFrom: result.before.status,
-        statusTo: result.updated.status,
-        sectionFrom: result.before.section.name,
-        sectionTo: result.updated.section.name,
-        note: dto.note,
-      },
-    );
     return result.updated;
   }
 
@@ -683,6 +682,7 @@ export class EnrollmentService {
   }
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -690,7 +690,7 @@ export class EnrollmentService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,
