@@ -117,6 +117,7 @@ async function main() {
     true);
   const campusAuditRead = run(APP, APP_PW, `BEGIN;
     SELECT set_config('app.tenant_id','${campusId}',true);
+    SELECT set_config('app.organization_id','${organizationId}',true);
     SELECT count(*) FROM "AuditLog" WHERE "id"='${scopedAuditId}';
     ROLLBACK;`);
   check('campus tenant cannot read network audit rows',
