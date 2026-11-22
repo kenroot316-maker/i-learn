@@ -185,28 +185,28 @@ async function main() {
 
   const targetSection = sections.find((row) => row.name === 'Amethyst');
   const gradeLoad = teacherLoads.loads.find((row) => row.subject?.code === 'MAT-G7');
-  const maria = students.find((row) => row.firstName === 'Maria' && row.lastName === 'Santos');
+  const mariaStudent = students.find((row) => row.firstName === 'Maria' && row.lastName === 'Santos');
   check('seeded test academic fixtures include Amethyst, MAT-G7 and Maria',
-    Boolean(targetSection && gradeLoad && maria));
+    Boolean(targetSection && gradeLoad && mariaStudent));
 
-  if (!targetSection || !gradeLoad || !maria) {
+  if (!targetSection || !gradeLoad || !mariaStudent) {
     throw new Error('Required isolated academic fixture is missing; inspect the test seed.');
   }
 
   // Registrar enrollment views: roster/profile/SF1 and downloadable report.
   const [profileResponse, sf1Response, sf1CsvResponse] = await Promise.all([
-    call(registrar.token, `/enrollment/students/${maria.id}`),
+    call(registrar.token, `/enrollment/students/${mariaStudent.id}`),
     call(registrar.token, `/enrollment/sf1?${query({ sectionId: targetSection.id })}`),
     call(registrar.token, `/enrollment/sf1.csv?${query({ sectionId: targetSection.id })}`),
   ]);
   const profile = requireStatus('registrar can open the complete learner 360 profile', profileResponse, [200]);
   const sf1 = requireStatus('registrar can open the DepEd SF1 roster', sf1Response, [200]);
   check('SF1 includes the seeded learner and a correct non-empty summary',
-    sf1.rows?.some((row) => row.studentId === maria.id) && sf1.summary?.total > 0);
+    sf1.rows?.some((row) => row.studentId === mariaStudent.id) && sf1.summary?.total > 0);
   check('SF1 CSV is delivered as a spreadsheet download',
     sf1CsvResponse.status === 200 && /text\/csv/i.test(sf1CsvResponse.contentType));
   check('student 360 profile includes academic, attendance, grade and finance panels',
-    Boolean(profile.student?.id === maria.id && profile.current && profile.attendance &&
+    Boolean(profile.student?.id === mariaStudent.id && profile.current && profile.attendance &&
       profile.grades && profile.finance && Array.isArray(profile.guardians)));
 
   // Registrar batch endpoint should be idempotent for an already-enrolled
@@ -214,17 +214,17 @@ async function main() {
   const batchPath = '/enrollment/batch';
   const forbiddenBatch = await call(faculty.token, batchPath, {
     method: 'POST',
-    body: { studentIds: [maria.id], sectionId: targetSection.id },
+    body: { studentIds: [mariaStudent.id], sectionId: targetSection.id },
   });
   check('faculty cannot batch-enroll learners', forbiddenBatch.status === 403);
   const duplicateBatch = requireStatus('registrar duplicate batch enrollment is accepted as a safe no-op',
     await call(registrar.token, batchPath, {
       method: 'POST',
-      body: { studentIds: [maria.id], sectionId: targetSection.id },
+      body: { studentIds: [mariaStudent.id], sectionId: targetSection.id },
     }), [201]);
   check('duplicate learner is reported as skipped rather than enrolled twice',
     duplicateBatch.created?.length === 0 &&
-    duplicateBatch.skipped?.some((row) => row.studentId === maria.id));
+    duplicateBatch.skipped?.some((row) => row.studentId === mariaStudent.id));
 
   // Gradebook lifecycle: invalid score → saved components → transmuted final →
   // registrar review → lock → denied edit → faculty request → approved unlock.
@@ -235,7 +235,7 @@ async function main() {
   if (!termId) throw new Error('MAT-G7 load did not include a term id.');
   const sheetBefore = requireStatus('faculty can open the MAT-G7 gradebook sheet',
     await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
-  const mariaRow = sheetBefore.rows?.find((row) => row.studentId === maria.id);
+  const mariaRow = sheetBefore.rows?.find((row) => row.studentId === mariaStudent.id);
   if (!mariaRow?.enrollmentId) throw new Error('Maria is missing from the MAT-G7 active gradebook.');
   check('gradebook returns enrolled students and scoring components',
     sheetBefore.rows.length > 0 && sheetBefore.weights?.WW === 40 &&
@@ -494,7 +494,7 @@ async function main() {
   // different application/student row, so only the shared Section lock can
   // prevent both stale capacity checks from succeeding.
   const capacityCandidates = (candidates.candidates ?? [])
-    .filter((student) => student.id !== maria.id)
+    .filter((student) => student.id !== mariaStudent.id)
     .slice(0, 2);
   if (capacityCandidates.length === 2) {
     requireStatus('registrar can set the isolated capacity-race section to one seat',
