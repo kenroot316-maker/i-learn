@@ -12,7 +12,7 @@ describe('TenancyController campus directory', () => {
     campus: { findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     user: { findUnique: jest.fn(), count: jest.fn() },
   };
-  const audit = { write: jest.fn() };
+  const audit = { write: jest.fn(), writeInTransaction: jest.fn() };
   let controller: TenancyController;
 
   const select = {
@@ -60,10 +60,80 @@ describe('TenancyController campus directory', () => {
       id: 'campus-a',
       featureFlags: { attendance: { outWithoutIn: 'BLOCK' } },
     });
-    expect(audit.write).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'campus.school_controls.updated',
-      campusId: 'campus-a',
-    }));
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        action: 'campus.school_controls.updated',
+        campusId: 'campus-a',
+      }),
+    );
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it('updates campus metadata and appends its audit row on the same locked transaction', async () => {
+    tx.$queryRaw.mockResolvedValueOnce([{ id: 'campus-a' }]);
+    const updated = { id: 'campus-a', name: 'Updated Campus' };
+    tx.campus.update.mockResolvedValueOnce(updated);
+
+    const result = await controller.updateCampus(
+      'campus-a',
+      { name: 'Updated Campus', faithFormationEnabled: false },
+      {
+        user: {
+          sub: 'network-admin',
+          email: 'admin@example.test',
+          role: Role.SUPER_ADMIN,
+          campusId: null,
+          name: 'Network Admin',
+        },
+      } as never,
+    );
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(String(tx.$queryRaw.mock.calls[0][0].join(' '))).toContain('FOR UPDATE');
+    expect(tx.campus.update).toHaveBeenCalledWith({
+      where: { id: 'campus-a' },
+      data: { name: 'Updated Campus', faithFormationEnabled: false },
+    });
+    expect(result).toEqual(updated);
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        action: 'campus.updated',
+        entity: 'Campus',
+        entityId: 'campus-a',
+        campusId: 'campus-a',
+      }),
+    );
+    expect(audit.write).not.toHaveBeenCalled();
+  });
+
+  it('does not resolve School Controls when the in-transaction audit append fails', async () => {
+    const auditFailure = new Error('audit append unavailable');
+    audit.writeInTransaction.mockRejectedValueOnce(auditFailure);
+
+    await expect(
+      controller.updateSchoolControls(
+        'campus-a',
+        { outWithoutIn: 'BLOCK' },
+        {
+          user: {
+            sub: 'network-admin',
+            email: 'admin@example.test',
+            role: Role.SUPER_ADMIN,
+            campusId: null,
+            name: 'Network Admin',
+          },
+        } as never,
+      ),
+    ).rejects.toBe(auditFailure);
+
+    expect(tx.campus.update).toHaveBeenCalledTimes(1);
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ action: 'campus.school_controls.updated' }),
+    );
+    expect(audit.write).not.toHaveBeenCalled();
   });
 
   it('limits a campus-bound account to its own campus and returns only session fields', async () => {
