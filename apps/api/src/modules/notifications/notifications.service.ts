@@ -165,6 +165,49 @@ export class NotificationsService {
   }
 
   /**
+   * Resolve the student's current family recipients and insert their inbox rows
+   * under the SAME tenant transaction. Keeping the relationship row locks until
+   * after createMany prevents a guardian unlink/relink from slipping between
+   * recipient discovery and delivery.
+   */
+  async emitForFamily(
+    campusId: string,
+    studentId: string,
+    payload: NotificationPayload,
+  ): Promise<number> {
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const students = await tx.$queryRaw<Array<{ userId: string | null }>>`
+        SELECT s."userId"
+        FROM "Student" s
+        WHERE s."id" = ${studentId}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF s`;
+      const links = await tx.$queryRaw<Array<{ userId: string | null }>>`
+        SELECT g."userId"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."studentId" = ${studentId}
+          AND g."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs, g, s`;
+      const recipients = [...new Set(
+        [students[0]?.userId ?? null, ...links.map((link) => link.userId)]
+          .filter((id): id is string => !!id && id.trim() !== ''),
+      )];
+      if (recipients.length === 0) return 0;
+      const activeUsers = await tx.user.findMany({
+        where: { id: { in: recipients }, campusId, active: true },
+        select: { id: true },
+      });
+      if (activeUsers.length === 0) return 0;
+      const written = await tx.notification.createMany({
+        data: activeUsers.map((user) => this.row(campusId, user.id, payload)),
+      });
+      return written.count;
+    });
+  }
+  /**
    * Fan an announcement into inboxes, honouring the Announcement.audience
    * contract: 'ALL' reaches every active campus user; otherwise only users
    * whose Role is listed (same `audience has caller.role` rule the list
