@@ -571,7 +571,7 @@ export class ReportsService {
     enrollment: {
       id: string;
       status: EnrollmentStatus;
-      academicYear: { id: string; code: string };
+      academicYear: { id: string; code: string; startsAt: Date; endsAt: Date };
       section: {
         id: string;
         name: string;
