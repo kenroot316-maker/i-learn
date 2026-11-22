@@ -18,6 +18,7 @@ import { PrismaService } from '../../common/prisma.service';
 import { assertFeatureEnabled } from '../../common/feature-flags';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
+import { AuditService } from '../audit/audit.service';
 import { isoDay, manilaDayOf } from '../academic/academic.util';
 import { RateLimiter } from '../../common/rate-limiter';
 import {
@@ -134,14 +135,10 @@ export interface CandidateInput {
 
 @Injectable()
 export class ElectionsService {
-  /**
-   * AuditService is deliberately NOT injected here, unlike every other feature
-   * service. Its `write()` opens its own transaction, so using it from inside
-   * these handlers would commit an audit row separately from the mutation it
-   * describes — and for a rolled-back cast, leave an entry claiming a vote that
-   * never happened. `auditIn()` below writes through the caller's own tx.
-   */
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   /* ======================================================================= */
   /* Shared plumbing                                                         */
@@ -241,12 +238,9 @@ export class ElectionsService {
   }
 
   /**
-   * Audit inside the caller's transaction, not through AuditService.
-   *
-   * Deliberate: AuditService.write() opens its OWN transaction, which for the
-   * cast would mean an audit row committed separately from the ballot — and for
-   * a rolled-back cast, an audit entry claiming a vote that never happened. Here
-   * the entry commits or rolls back with the thing it describes.
+   * Delegate to AuditService's transaction-bound writer. Do not call write(),
+   * which opens a separate transaction and could leave audit evidence for a
+   * ballot or lifecycle change that later rolls back.
    */
   private async auditIn(
     tx: Prisma.TransactionClient,
@@ -256,16 +250,14 @@ export class ElectionsService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await tx.auditLog.create({
-      data: {
-        campusId,
-        userId: caller.sub,
-        actorName: caller.name ?? caller.email ?? caller.sub,
-        action,
-        entity: 'Election',
-        entityId,
-        meta: meta as Prisma.InputJsonValue | undefined,
-      },
+    await this.audit.writeInTransaction(tx, {
+      campusId,
+      userId: caller.sub,
+      actorName: caller.name ?? caller.email ?? caller.sub,
+      action,
+      entity: 'Election',
+      entityId,
+      meta,
     });
   }
 
