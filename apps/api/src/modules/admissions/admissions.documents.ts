@@ -177,7 +177,11 @@ export async function writeDocumentBytes(
   try {
     await writeFile(absolutePath, buffer, { flag: 'wx' });
   } catch (error) {
-    await rm(absolutePath, { force: true }).catch(() => undefined);
+    // EEXIST means wx never opened our target; it belongs to an existing
+    // asset and must not be removed as if it were a partial write.
+    if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+      await rm(absolutePath, { force: true }).catch(() => undefined);
+    }
     throw error;
   }
   return { storageKey: filename, absolutePath, checksum, byteSize: buffer.length };
