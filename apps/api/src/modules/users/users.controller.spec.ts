@@ -172,6 +172,24 @@ describe('UsersController session generation', () => {
     expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
+  it('rolls an account update back when its in-transaction audit append fails', async () => {
+    audit.writeInTransaction.mockRejectedValueOnce(new Error('audit store unavailable'));
+
+    await expect(
+      controller.update(target.id, { name: 'Must not commit without audit' }, { user: admin } as never),
+    ).rejects.toThrow('audit store unavailable');
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.user.updateMany).toHaveBeenCalledTimes(1);
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      transactionClient,
+      expect.objectContaining({
+        action: 'user.updated',
+        entityId: target.id,
+      }),
+    );
+  });
+
   it('blocks a campus admin update if the target is moved after the campus check', async () => {
     const campusAdmin = {
       sub: 'campus-admin',
