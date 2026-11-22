@@ -46,6 +46,7 @@ const RATE = {
   document: { limit: 30, windowMs: 60_000 },
   submit: { limit: 10, windowMs: 60_000 },
   claim: { limit: 30, windowMs: 60_000 },
+  documentServe: { limit: 120, windowMs: 60_000 },
 } as const;
 
 /**
@@ -238,8 +239,10 @@ export class AdmissionsPublicController {
   async serveDocument(
     @Param('assetId') assetId: string,
     @Query('token') token: string | undefined,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
+    this.limit('documentServe', req);
     const served = await this.admissions.serveDocument(assetId, token);
     const safeName = served.fileName.replace(/["\\\r\n]/g, '_');
     res.set({
