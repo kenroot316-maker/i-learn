@@ -148,7 +148,7 @@ export class NotificationsService {
         FROM "Student" s
         WHERE s."id" = ${studentId}
           AND s."campusId" = ${campusId}
-        FOR KEY SHARE OF s`;
+        FOR SHARE OF s`;
       const links = await tx.$queryRaw<Array<{ userId: string | null }>>`
         SELECT g."userId"
         FROM "GuardianStudent" gs
@@ -157,7 +157,7 @@ export class NotificationsService {
         WHERE gs."studentId" = ${studentId}
           AND g."campusId" = ${campusId}
           AND s."campusId" = ${campusId}
-        FOR KEY SHARE OF gs, g, s`;
+        FOR SHARE OF gs, g, s`;
       return [students[0]?.userId ?? null, ...links.map((link) => link.userId)].filter(
         (id): id is string => !!id,
       );
@@ -181,7 +181,7 @@ export class NotificationsService {
         FROM "Student" s
         WHERE s."id" = ${studentId}
           AND s."campusId" = ${campusId}
-        FOR KEY SHARE OF s`;
+        FOR SHARE OF s`;
       const links = await tx.$queryRaw<Array<{ userId: string | null }>>`
         SELECT g."userId"
         FROM "GuardianStudent" gs
@@ -190,7 +190,7 @@ export class NotificationsService {
         WHERE gs."studentId" = ${studentId}
           AND g."campusId" = ${campusId}
           AND s."campusId" = ${campusId}
-        FOR KEY SHARE OF gs, g, s`;
+        FOR SHARE OF gs, g, s`;
       const recipients = [...new Set(
         [students[0]?.userId ?? null, ...links.map((link) => link.userId)]
           .filter((id): id is string => !!id && id.trim() !== ''),
