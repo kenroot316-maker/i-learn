@@ -185,39 +185,29 @@ export class AuditService {
         tx.auditLog.findMany({ where: { ...where, campusId: campus.id }, orderBy, take }),
       );
     }
-    const campuses = await this.prisma.campus.findMany({
-      where: { organizationId },
-      select: { id: true },
+    // Scope campus AND network history by the organization captured when the
+    // event was written. This intentionally preserves a former organization's
+    // audit trail after a campus is transferred; current Campus ownership must
+    // not reclassify historical events.
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
+      return tx.auditLog.findMany({
+        where: {
+          AND: [
+            where,
+            {
+              OR: [
+                { organizationId },
+                // Compatibility for legacy network rows not yet backfilled.
+                { organizationId: null, campusId: null, actor: { is: { organizationId } } },
+              ],
+            },
+          ],
+        },
+        orderBy,
+        take,
+      });
     });
-    const perCampus = await Promise.all(
-      campuses.map((campus) =>
-        withTenant(this.prisma, campus.id, (tx) =>
-          tx.auditLog.findMany({ where: { ...where, campusId: campus.id }, orderBy, take }),
-        ),
-      ),
-    );
-    const network = await this.prisma.auditLog.findMany({
-      // Network-level events have no campusId; prefer the immutable event-time
-      // organization snapshot, with a current-actor fallback for legacy rows.
-      where: {
-        AND: [
-          where,
-          { campusId: null },
-          {
-            OR: [
-              { organizationId },
-              // Compatibility for legacy rows not yet backfilled by migration.
-              { organizationId: null, actor: { is: { organizationId } } },
-            ],
-          },
-        ],
-      },
-      orderBy,
-      take,
-    });
-    return [...network, ...perCampus.flat()]
-      .sort(compareAuditRows)
-      .slice(0, take);
   }
 }
 
