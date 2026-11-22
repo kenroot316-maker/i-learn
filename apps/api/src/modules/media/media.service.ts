@@ -143,7 +143,14 @@ export class MediaService {
 
     await mkdir(directory, { recursive: true });
     const absolute = join(directory, storageKey);
-    await writeFile(absolute, file!.buffer, { flag: 'wx' });
+    // A failed write may leave a partial file before createAsset() can
+    // return the storage key to the controller's outer transaction guard.
+    try {
+      await writeFile(absolute, file!.buffer, { flag: 'wx' });
+    } catch (error) {
+      await rm(absolute, { force: true }).catch(() => undefined);
+      throw error;
+    }
 
     try {
       const asset = await tx.mediaAsset.create({ data: rowData });
