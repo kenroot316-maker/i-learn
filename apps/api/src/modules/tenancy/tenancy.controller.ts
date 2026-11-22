@@ -224,9 +224,6 @@ export class TenancyController {
     @Body() dto: UpdateCampusDto,
     @Req() req: { user: AuthUser },
   ) {
-    const campus = await this.prisma.campus.findUnique({ where: { id } });
-    if (!campus) throw new NotFoundException('Campus not found');
-
     const data: Prisma.CampusUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.faithFormationEnabled !== undefined) {
@@ -239,26 +236,32 @@ export class TenancyController {
       data.levelTypes = dto.levelTypes as AcademicLevelType[];
     }
 
-    const updated = await this.prisma.campus.update({ where: { id }, data });
-    await this.audit.write({
-      campusId: id,
-      userId: req.user.sub,
-      actorName: req.user.name ?? req.user.email,
-      action: 'campus.updated',
-      entity: 'Campus',
-      entityId: id,
-      meta: {
-        changes: {
-          ...(dto.name !== undefined ? { name: dto.name } : {}),
-          ...(dto.faithFormationEnabled !== undefined
-            ? { faithFormationEnabled: dto.faithFormationEnabled }
-            : {}),
-          ...(dto.featureFlags !== undefined ? { featureFlags: 'edited' } : {}),
-          ...(dto.levelTypes !== undefined ? { levelTypes: dto.levelTypes } : {}),
+    return this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Campus" WHERE "id" = ${id} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Campus not found');
+
+      const updated = await tx.campus.update({ where: { id }, data });
+      await this.audit.writeInTransaction(tx, {
+        campusId: id,
+        userId: req.user.sub,
+        actorName: req.user.name ?? req.user.email,
+        action: 'campus.updated',
+        entity: 'Campus',
+        entityId: id,
+        meta: {
+          changes: {
+            ...(dto.name !== undefined ? { name: dto.name } : {}),
+            ...(dto.faithFormationEnabled !== undefined
+              ? { faithFormationEnabled: dto.faithFormationEnabled }
+              : {}),
+            ...(dto.featureFlags !== undefined ? { featureFlags: 'edited' } : {}),
+            ...(dto.levelTypes !== undefined ? { levelTypes: dto.levelTypes } : {}),
+          },
         },
-      },
+      });
+      return updated;
     });
-    return updated;
   }
   /** Campus operational rules; campus admins are restricted to their own campus. */
   @Patch('campuses/:id/school-controls')
@@ -275,7 +278,7 @@ export class TenancyController {
     // Lock the Campus row before reading and merging the JSON document. A
     // concurrent School Controls change must not overwrite unrelated feature
     // flags with a stale snapshot (or vice versa).
-    const updated = await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT "id" FROM "Campus" WHERE "id" = ${id} FOR UPDATE
       `;
@@ -297,18 +300,18 @@ export class TenancyController {
         ...current,
         attendance: { ...attendance, outWithoutIn: dto.outWithoutIn },
       };
-      return tx.campus.update({
+      const updated = await tx.campus.update({
         where: { id },
         data: { featureFlags: featureFlags as Prisma.InputJsonValue },
         select: { id: true, featureFlags: true },
       });
+      await this.audit.writeInTransaction(tx, {
+        campusId: id, userId: req.user.sub, actorName: req.user.name ?? req.user.email,
+        action: 'campus.school_controls.updated', entity: 'Campus', entityId: id,
+        meta: { attendance: { outWithoutIn: dto.outWithoutIn } },
+      });
+      return updated;
     });
-    await this.audit.write({
-      campusId: id, userId: req.user.sub, actorName: req.user.name ?? req.user.email,
-      action: 'campus.school_controls.updated', entity: 'Campus', entityId: id,
-      meta: { attendance: { outWithoutIn: dto.outWithoutIn } },
-    });
-    return updated;
   }
 
 }
