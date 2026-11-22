@@ -227,7 +227,7 @@ export class ProfilesService {
             WHERE gs."studentId" = ${student.id}
               AND g."userId" = ${caller.sub}
               AND g."campusId" = ${campusId}
-            FOR KEY SHARE OF gs`;
+            FOR SHARE OF gs, g`;
           isParent = Boolean(link);
         }
         if (!isParent) throw new NotFoundException('Profile not found');
