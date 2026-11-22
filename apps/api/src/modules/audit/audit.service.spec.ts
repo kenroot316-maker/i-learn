@@ -166,6 +166,7 @@ describe('audit organization snapshots', () => {
     expect(auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         AND: [
+          {},
           { campusId: 'transferred-campus' },
           { organizationId: 'former-org' },
         ],
