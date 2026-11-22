@@ -44,9 +44,17 @@ const NETWORK_ROLES: readonly Role[] = [Role.SUPER_ADMIN, Role.HR_OFFICER];
 // dedicated, verified account-linking workflow may do that.
 const RECORD_LINKED_ROLES: readonly Role[] = [Role.STUDENT, Role.PARENT];
 
-/** Roles a campus admin may create/assign — everything except network roles. */
+/**
+ * Roles a campus admin may create/assign. Campus administrator seats are
+ * network-governed: allowing a campus admin to mint another campus admin
+ * would let a tenant delegate its own top-level authority without oversight.
+ * Student/parent identities are excluded because they require verified links.
+ */
 const CAMPUS_ASSIGNABLE = Object.values(Role).filter(
-  (r) => !NETWORK_ROLES.includes(r),
+  (r) =>
+    !NETWORK_ROLES.includes(r) &&
+    !RECORD_LINKED_ROLES.includes(r) &&
+    r !== Role.CAMPUS_ADMIN,
 );
 
 export class ListUsersDto {
@@ -255,9 +263,9 @@ export class UsersController {
     let campusId = dto.campusId ?? null;
     if (caller.role === Role.CAMPUS_ADMIN) {
       campusId = this.ownCampus(caller);
-      if (NETWORK_ROLES.includes(dto.role)) {
+      if (!CAMPUS_ASSIGNABLE.includes(dto.role)) {
         throw new ForbiddenException(
-          'Campus admins cannot create network-level roles.',
+          'Campus admins cannot create this role. Campus administrator and network roles are assigned by a SUPER_ADMIN.',
         );
       }
     }
@@ -372,9 +380,9 @@ export class UsersController {
           'Campus admins can only manage users on their own campus.',
         );
       }
-      if (dto.role && NETWORK_ROLES.includes(dto.role)) {
+      if (dto.role && !CAMPUS_ASSIGNABLE.includes(dto.role)) {
         throw new ForbiddenException(
-          'Campus admins cannot assign network-level roles.',
+          'Campus admins cannot assign this role. Campus administrator and network roles are assigned by a SUPER_ADMIN.',
         );
       }
       // Clearing campusId is how the tenant guard is escaped — a campus-less
