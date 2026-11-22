@@ -55,8 +55,25 @@ export function compareAuditRows<T extends { createdAt: Date; id: string }>(a: T
 export class AuditService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Record a mutation. Never throws into the caller's response path on its own — call and await normally so failures surface. */
+  /** Record a mutation in its own transaction. */
   async write(entry: AuditEntry): Promise<void> {
+    const campusId = entry.campusId ?? null;
+    if (campusId) {
+      await withTenant(this.prisma, campusId, (tx) => this.writeInTransaction(tx, entry));
+      return;
+    }
+    await this.prisma.$transaction((tx) => this.writeInTransaction(tx, entry));
+  }
+
+  /**
+   * Append an audit entry inside the caller's transaction. Security-sensitive
+   * mutations use this so the state change and its evidence are all-or-nothing.
+   * The transaction must not be committed until this method resolves.
+   */
+  async writeInTransaction(
+    tx: Prisma.TransactionClient,
+    entry: AuditEntry,
+  ): Promise<void> {
     const campusId = entry.campusId ?? null;
     const baseData = {
       campusId,
@@ -69,38 +86,29 @@ export class AuditService {
     };
 
     if (campusId) {
-      // Lock the campus row and insert the audit record in the same tenant
-      // transaction. A concurrent campus transfer cannot change the snapshot
-      // between the ownership read and the event write.
-      await withTenant(this.prisma, campusId, async (tx) => {
-        const rows = await tx.$queryRaw<Array<{ organizationId: string }>>`
-          SELECT "organizationId"
-            FROM "Campus"
-           WHERE "id" = ${campusId}
-           FOR SHARE
-        `;
-        if (!rows.length) throw new ForbiddenException('Audit campus no longer exists.');
-        await tx.auditLog.create({
-          data: { ...baseData, organizationId: entry.organizationId ?? rows[0].organizationId },
-        });
+      await tx.$executeRaw`SELECT set_config('app.tenant_id', ${campusId}, true)`;
+      const rows = await tx.$queryRaw<Array<{ organizationId: string }>>`
+        SELECT "organizationId"
+          FROM "Campus"
+         WHERE "id" = ${campusId}
+         FOR SHARE
+      `;
+      if (!rows.length) throw new ForbiddenException('Audit campus no longer exists.');
+      await tx.auditLog.create({
+        data: { ...baseData, organizationId: entry.organizationId ?? rows[0].organizationId },
       });
       return;
     }
 
-    // Network events use the same lock-and-insert pattern for the actor.
-    // This prevents a concurrent organization reassignment from reclassifying
-    // the event while its organization snapshot is being captured.
-    await this.prisma.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ organizationId: string | null }>>`
-        SELECT "organizationId"
-          FROM "User"
-         WHERE "id" = ${entry.userId}
-         FOR SHARE
-      `;
-      if (!rows.length) throw new ForbiddenException('Audit actor no longer exists.');
-      await tx.auditLog.create({
-        data: { ...baseData, organizationId: entry.organizationId ?? rows[0].organizationId },
-      });
+    const rows = await tx.$queryRaw<Array<{ organizationId: string | null }>>`
+      SELECT "organizationId"
+        FROM "User"
+       WHERE "id" = ${entry.userId}
+       FOR SHARE
+    `;
+    if (!rows.length) throw new ForbiddenException('Audit actor no longer exists.');
+    await tx.auditLog.create({
+      data: { ...baseData, organizationId: entry.organizationId ?? rows[0].organizationId },
     });
   }
 
