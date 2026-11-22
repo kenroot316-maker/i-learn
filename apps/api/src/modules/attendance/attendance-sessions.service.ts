@@ -90,7 +90,7 @@ export class AttendanceSessionsService {
       }
 
       try {
-        return await tx.attendanceSession.create({
+        const created = await tx.attendanceSession.create({
           data: {
             campusId,
             sectionId: scope.sectionId,
@@ -103,6 +103,12 @@ export class AttendanceSessionsService {
             openedById: caller.sub,
           },
         });
+        await this.record(tx, campusId, caller, 'attendance.session.open', created.id, {
+          sectionId: created.sectionId,
+          loadId: created.loadId,
+          date: isoDay(date),
+        });
+        return created;
       } catch (error) {
         // P2002 = the partial unique index beat us: two opens raced. The
         // database is the guard, so surface it as the same 409 a sequential
@@ -112,12 +118,6 @@ export class AttendanceSessionsService {
         }
         throw error;
       }
-    });
-
-    await this.record(campusId, caller, 'attendance.session.open', result.id, {
-      sectionId: result.sectionId,
-      loadId: result.loadId,
-      date: isoDay(date),
     });
 
     // The same shape `close` and `GET /sessions/:id` return, with `created`
@@ -159,15 +159,16 @@ export class AttendanceSessionsService {
       if (found.status === SessionStatus.CLOSED) {
         throw new ConflictException('That session is already closed.');
       }
-      return tx.attendanceSession.update({
+      const closed = await tx.attendanceSession.update({
         where: { id: sessionId },
         data: { status: SessionStatus.CLOSED, closedAt: new Date() },
       });
+      await this.record(tx, campusId, caller, 'attendance.session.close', closed.id, {
+        date: isoDay(closed.date),
+      });
+      return closed;
     });
 
-    await this.record(campusId, caller, 'attendance.session.close', session.id, {
-      date: isoDay(session.date),
-    });
     return this.board(campusId, sessionId, caller);
   }
 
@@ -625,13 +626,14 @@ export class AttendanceSessionsService {
   /* -------------------------------- helpers -------------------------------- */
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,
