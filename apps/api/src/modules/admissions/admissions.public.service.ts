@@ -1319,12 +1319,13 @@ export class AdmissionsPublicService {
           registerWritten,
         );
         const application = await tx.application.findFirst({
-        where: { id: located.row.id, campusId: located.campusId },
-        select: { id: true, windowId: true, levelType: true, applicantType: true },
-      });
-      if (!application) this.notFound();
-      const items = await this.checklist(tx, located.campusId, application);
-      const item = items.find((entry) => entry.code === requirementCode);
+          where: { id: located.row.id, campusId: located.campusId },
+          select: { id: true, windowId: true, levelType: true, applicantType: true },
+        });
+        if (!application) this.notFound();
+        const items = await this.checklist(tx, located.campusId, application);
+        const item = items.find((entry) => entry.code === requirementCode);
+
         return toDocumentView(
           item ?? {
             code: requirementCode,
