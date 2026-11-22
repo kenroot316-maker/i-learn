@@ -44,7 +44,7 @@ describe('UsersController session generation', () => {
     $queryRaw: jest.fn(),
     user: { updateMany: jest.fn() },
   };
-  const audit = { write: jest.fn() };
+  const audit = { write: jest.fn(), writeInTransaction: jest.fn().mockResolvedValue(undefined) };
   let controller: UsersController;
 
   beforeEach(() => {
@@ -62,6 +62,7 @@ describe('UsersController session generation', () => {
       campus: { name: 'Main Campus' },
     });
     audit.write.mockResolvedValue(undefined);
+    audit.writeInTransaction.mockResolvedValue(undefined);
     controller = new UsersController(prisma as never, audit as never);
   });
 
@@ -168,7 +169,7 @@ describe('UsersController session generation', () => {
       controller.update(target.id, { name: 'Changed by stale request' }, { user: admin } as never),
     ).rejects.toBeInstanceOf(ConflictException);
 
-    expect(audit.write).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
   it('blocks a campus admin update if the target is moved after the campus check', async () => {
