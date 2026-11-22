@@ -1546,9 +1546,8 @@ export class TasksService {
       if (!entries.length) throw new BadRequestException('There is nothing to push yet — no learner has a graded score for this component.');
       const input = { loadId: initial.sectionSubjectId, component: initial.component, entries, sourceTaskId: taskId };
       const gradebook = await this.grading.pushComponentAggregateInTransaction(tx, campusId, input, caller);
-      return { ...gradebook, computed, input };
+      return { ...gradebook, computed };
     });
-    await this.grading.recordComponentAggregatePush(campusId, caller, prepared.input, prepared.audit);
     return { ...prepared.value, settled: prepared.computed.students.filter((student) => student.baseScore === 0).length, includedTasks: prepared.computed.includedTasks };
   }
 
