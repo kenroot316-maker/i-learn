@@ -311,13 +311,62 @@ describe('NotificationsService.familyUserIds — relationship isolation', () => 
     const studentSql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
     expect(studentSql).toContain('FROM "Student" s');
     expect(studentSql).toContain('s."campusId"');
-    expect(studentSql).toContain('FOR KEY SHARE OF s');
+    expect(studentSql).toContain('FOR SHARE OF s');
     const guardianSql = (queryRaw.mock.calls[1][0] as TemplateStringsArray).join('?');
     expect(guardianSql).toContain('INNER JOIN "Guardian"');
     expect(guardianSql).toContain('INNER JOIN "Student"');
     expect(guardianSql).toContain('g."campusId"');
     expect(guardianSql).toContain('s."campusId"');
-    expect(guardianSql).toContain('FOR KEY SHARE OF gs');
+    expect(guardianSql).toContain('FOR SHARE OF gs');
     expect(recipients).toEqual(['student-user', 'parent-user-1', 'parent-user-2']);
+  });
+});
+
+describe('NotificationsService.emitForFamily — atomic relationship delivery', () => {
+  it('holds student and guardian relationship locks through active-user validation and inbox insertion', async () => {
+    const queryRaw = jest.fn()
+      .mockResolvedValueOnce([{ userId: 'student-user' }])
+      .mockResolvedValueOnce([{ userId: 'parent-user' }]);
+    const findMany = jest.fn().mockResolvedValue([
+      { id: 'student-user' },
+      { id: 'parent-user' },
+    ]);
+    const createMany = jest.fn().mockResolvedValue({ count: 2 });
+    const tx = { $queryRaw: queryRaw, user: { findMany }, notification: { createMany } };
+
+    const written = await service(tx).emitForFamily(CAMPUS, 'student-1', {
+      type: 'PAYMENT_RECORDED',
+      title: 'Payment received',
+    });
+
+    expect(written).toBe(2);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    expect((queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?'))
+      .toContain('FOR SHARE OF s');
+    const relationshipSql = (queryRaw.mock.calls[1][0] as TemplateStringsArray).join('?');
+    expect(relationshipSql).toContain('FOR SHARE OF gs, g, s');
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['student-user', 'parent-user'] }, campusId: CAMPUS, active: true },
+      select: { id: true },
+    });
+    expect(createMany).toHaveBeenCalledTimes(1);
+    expect(createMany.mock.calls[0][0].data.map((row: { userId: string }) => row.userId))
+      .toEqual(['student-user', 'parent-user']);
+  });
+
+  it('does not create inbox rows when the student has no linked family accounts', async () => {
+    const queryRaw = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    const findMany = jest.fn();
+    const createMany = jest.fn();
+    const tx = { $queryRaw: queryRaw, user: { findMany }, notification: { createMany } };
+
+    const written = await service(tx).emitForFamily(CAMPUS, 'student-1', {
+      type: 'EXCUSE_DECISION',
+      title: 'Excuse reviewed',
+    });
+
+    expect(written).toBe(0);
+    expect(findMany).not.toHaveBeenCalled();
+    expect(createMany).not.toHaveBeenCalled();
   });
 });
