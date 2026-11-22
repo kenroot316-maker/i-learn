@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { UsersController } from './users.controller';
 import { KNOWN_DEFAULT_PASSWORD } from './passwords';
@@ -37,6 +37,7 @@ describe('UsersController session generation', () => {
     },
     organization: {
       findFirst: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([{ id: 'org-main' }]),
       findUnique: jest.fn().mockResolvedValue({ id: 'org-new' }),
     },
   };
@@ -484,6 +485,29 @@ describe('UsersController session generation', () => {
 
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(audit.writeInTransaction).not.toHaveBeenCalled();
+  });
+
+
+  it('requires an explicit organization when creating a network account in a multi-org network', async () => {
+    prisma.organization.findMany.mockResolvedValueOnce([
+      { id: 'org-main' },
+      { id: 'org-secondary' },
+    ]);
+
+    await expect(
+      controller.create(
+        {
+          email: 'new.hr@example.test',
+          name: 'New HR Officer',
+          role: Role.HR_OFFICER,
+          password: 'A-strong-new-password-42',
+        },
+        { user: admin } as never,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
 
