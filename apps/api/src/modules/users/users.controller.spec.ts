@@ -46,6 +46,7 @@ describe('UsersController session generation', () => {
       campusId: null,
       organizationId: 'org-main',
       active: true,
+      sessionGeneration: 0,
     }]),
     user: { updateMany: jest.fn() },
   };
@@ -187,6 +188,24 @@ describe('UsersController session generation', () => {
 
     await expect(
       controller.update(target.id, { name: 'Must not run after revocation' }, { user: admin } as never),
+    ).rejects.toThrow('Your account permissions changed');
+
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects a request whose session was revoked after JWT validation', async () => {
+    const staleAdmin = { ...admin, sessionGeneration: 3 };
+    transactionClient.$queryRaw.mockResolvedValueOnce([{
+      role: Role.SUPER_ADMIN,
+      campusId: null,
+      organizationId: 'org-main',
+      active: true,
+      sessionGeneration: 4,
+    }]);
+
+    await expect(
+      controller.update(target.id, { name: 'Stale session request' }, { user: staleAdmin } as never),
     ).rejects.toThrow('Your account permissions changed');
 
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
