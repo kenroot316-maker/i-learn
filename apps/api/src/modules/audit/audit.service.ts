@@ -2,7 +2,6 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
-import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
 
 /** Payload for one governance audit entry (one per mutating endpoint call). */
@@ -57,11 +56,6 @@ export class AuditService {
 
   /** Record a mutation in its own transaction. */
   async write(entry: AuditEntry): Promise<void> {
-    const campusId = entry.campusId ?? null;
-    if (campusId) {
-      await withTenant(this.prisma, campusId, (tx) => this.writeInTransaction(tx, entry));
-      return;
-    }
     await this.prisma.$transaction((tx) => this.writeInTransaction(tx, entry));
   }
 
