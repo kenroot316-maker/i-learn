@@ -144,3 +144,9 @@ The retry of failed verification job for run `44968798378` completed as failure 
 - Added unit coverage asserting network audit reads include the immutable event-time `organizationId` filter and only use the actor-organization fallback for legacy rows whose snapshot is null.
 - Added a fail-closed test for network readers without an organization assignment, ensuring no audit or campus query proceeds.
 - Fetch-back verified the test file. The exact-head CI run was queued after the commit; no test result is claimed until it completes.
+
+## Event-time organization scope for campus audit history (2026-11-22)
+- Closed a visibility inconsistency: network audit reads previously selected campuses by their current organization, even though campus audit rows now carry an event-time organization snapshot. A campus transfer could therefore reclassify historical audit events.
+- Network reads now query campus and network audit rows by the event-time `organizationId` in one transaction, setting a transaction-local `app.organization_id` only after resolving the caller's current organization.
+- Updated the AuditLog RLS read policy to admit rows matching that transaction-local organization scope. The write check remains unchanged: campus rows still require the exact tenant, and network rows can only be written without a tenant session.
+- Added unit coverage for the organization GUC, event-time snapshot filter, legacy network-row fallback, and fail-closed unassigned readers. The disposable CI workflow reapplies the RLS policy before its RLS verification matrix; this exact-head run remains pending and no test result is claimed.
