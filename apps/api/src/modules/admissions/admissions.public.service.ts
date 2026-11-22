@@ -744,7 +744,6 @@ export class AdmissionsPublicService {
     dto: DocumentUploadDto,
     file: UploadedDocument | undefined,
     ip: string | null,
-    registerWritten: (written: WrittenDocument) => void,
   ) {
     const sniffed = this.sniffOrThrow(file);
     const located = await this.locatePublic(reference, dto.code, dto.draftToken);
@@ -799,6 +798,7 @@ export class AdmissionsPublicService {
     sniffed: SniffedDocument,
     file: UploadedDocument | undefined,
     ip: string | null,
+    registerWritten: (written: WrittenDocument) => void,
   ) {
     // An upload must finish before submit or fail after it; never attach a
     // late document to an already-submitted application.
@@ -830,62 +830,62 @@ export class AdmissionsPublicService {
     // The outer cleanup wrapper surrounds withTenant() itself, so it also
     // compensates if Prisma rejects while committing after this callback returns.
     const asset = await tx.mediaAsset.create({
-        data: {
-          campusId,
-          kind: 'APPLICANT_DOCUMENT',
+      data: {
+        campusId,
+        kind: 'APPLICANT_DOCUMENT',
+        mimeType: sniffed.mimeType,
+        byteSize: written.byteSize,
+        width: sniffed.width,
+        height: sniffed.height,
+        checksum: written.checksum,
+        storageKey: written.storageKey,
+        bytes: written.bytes,
+        originalName: file!.originalname?.slice(0, 255) ?? null,
+      },
+      select: { id: true },
+    });
+
+    // Read first, then create or update — never upsert on a nullable-keyed
+    // unique. Here the key is (applicationId, requirementId), both non-null.
+    const existingRow = await tx.applicationDocument.findFirst({
+      where: { applicationId: application.id, requirementId: requirement.id },
+      select: { id: true },
+    });
+    const row = existingRow
+      ? await tx.applicationDocument.update({
+          where: { id: existingRow.id },
+          data: {
+            status: 'UPLOADED',
+            assetId: asset.id,
+            receivedAt: new Date(),
+            deferredUntil: null,
+            reviewerNote: null,
+          },
+        })
+      : await tx.applicationDocument.create({
+          data: {
+            campusId,
+            applicationId: application.id,
+            requirementId: requirement.id,
+            status: 'UPLOADED',
+            assetId: asset.id,
+            receivedAt: new Date(),
+          },
+        });
+
+    await tx.admissionEvent.create({
+      data: {
+        campusId,
+        applicationId: application.id,
+        kind: 'UPLOADED',
+        ipHash: this.ipHash(ip),
+        meta: {
+          requirementCode,
           mimeType: sniffed.mimeType,
           byteSize: written.byteSize,
-          width: sniffed.width,
-          height: sniffed.height,
-          checksum: written.checksum,
-          storageKey: written.storageKey,
-          bytes: written.bytes,
-          originalName: file!.originalname?.slice(0, 255) ?? null,
-        },
-        select: { id: true },
-      });
-
-      // Read first, then create or update — never upsert on a nullable-keyed
-      // unique. Here the key is (applicationId, requirementId), both non-null.
-      const existingRow = await tx.applicationDocument.findFirst({
-        where: { applicationId: application.id, requirementId: requirement.id },
-        select: { id: true },
-      });
-      const row = existingRow
-        ? await tx.applicationDocument.update({
-            where: { id: existingRow.id },
-            data: {
-              status: 'UPLOADED',
-              assetId: asset.id,
-              receivedAt: new Date(),
-              deferredUntil: null,
-              reviewerNote: null,
-            },
-          })
-        : await tx.applicationDocument.create({
-            data: {
-              campusId,
-              applicationId: application.id,
-              requirementId: requirement.id,
-              status: 'UPLOADED',
-              assetId: asset.id,
-              receivedAt: new Date(),
-            },
-          });
-
-      await tx.admissionEvent.create({
-        data: {
-          campusId,
-          applicationId: application.id,
-          kind: 'UPLOADED',
-          ipHash: this.ipHash(ip),
-          meta: {
-            requirementCode,
-            mimeType: sniffed.mimeType,
-            byteSize: written.byteSize,
-          } as Prisma.InputJsonValue,
-        },
-      });
+        } as Prisma.InputJsonValue,
+      },
+    });
 
     return {
       requirementCode,
@@ -1304,46 +1304,49 @@ export class AdmissionsPublicService {
     const located = await this.probeByCredential(reference, credential);
     if (!located) this.notFound();
 
-    return withTenant(this.prisma, located.campusId, async (tx) => {
-      await this.assertWindowActive(tx, located.campusId, located.row.windowId);
+    return cleanupDocumentBytesOnFailure((registerWritten) =>
+      withTenant(this.prisma, located.campusId, async (tx) => {
+        await this.assertWindowActive(tx, located.campusId, located.row.windowId);
 
-      const result = await this.uploadTx(
-        tx,
-        located.campusId,
-        located.row.id,
-        requirementCode,
-        sniffed,
-        file,
-        ip,
-      );
-      const application = await tx.application.findFirst({
+        const result = await this.uploadTx(
+          tx,
+          located.campusId,
+          located.row.id,
+          requirementCode,
+          sniffed,
+          file,
+          ip,
+          registerWritten,
+        );
+        const application = await tx.application.findFirst({
         where: { id: located.row.id, campusId: located.campusId },
         select: { id: true, windowId: true, levelType: true, applicantType: true },
       });
       if (!application) this.notFound();
       const items = await this.checklist(tx, located.campusId, application);
       const item = items.find((entry) => entry.code === requirementCode);
-      return toDocumentView(
-        item ?? {
-          code: requirementCode,
-          label: requirementCode,
-          description: null,
-          mode: 'UPLOAD',
-          required: true,
-          guidance: null,
-          order: 0,
-          status: result.status,
-          deferredUntil: null,
-          reviewerNote: null,
-          filename: result.filename,
-          byteSize: result.byteSize,
-          documentUrl: null,
-          id: null,
-          requirementId: '',
-          receivedAt: null,
-        },
-      );
-    });
+        return toDocumentView(
+          item ?? {
+            code: requirementCode,
+            label: requirementCode,
+            description: null,
+            mode: 'UPLOAD',
+            required: true,
+            guidance: null,
+            order: 0,
+            status: result.status,
+            deferredUntil: null,
+            reviewerNote: null,
+            filename: result.filename,
+            byteSize: result.byteSize,
+            documentUrl: null,
+            id: null,
+            requirementId: '',
+            receivedAt: null,
+          },
+        );
+      }),
+    );
   }
 
   /** Defer with a header credential. No date → the window's close, as always. */
