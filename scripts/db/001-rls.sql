@@ -142,7 +142,14 @@ ALTER TABLE "AuditLog" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "AuditLog" FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS auditlog_tenant_isolation ON "AuditLog";
 CREATE POLICY auditlog_tenant_isolation ON "AuditLog"
-  USING ("campusId" IS NULL OR "campusId" = NULLIF(current_setting('app.tenant_id', true), ''))
+  USING (
+    "campusId" IS NULL
+    OR "campusId" = NULLIF(current_setting('app.tenant_id', true), '')
+    -- Network audit readers set this only after their account's organization
+    -- has been resolved and authorized by AuditService. The event-time
+    -- snapshot prevents campus transfers from reclassifying old audit rows.
+    OR "organizationId" = NULLIF(current_setting('app.organization_id', true), '')
+  )
   WITH CHECK (
     "campusId" = NULLIF(current_setting('app.tenant_id', true), '')
     OR ("campusId" IS NULL AND NULLIF(current_setting('app.tenant_id', true), '') IS NULL)
