@@ -4,6 +4,7 @@ import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
+import { AuditService } from '../audit/audit.service';
 import { MEDIA_TOKEN_TTL_SECONDS, signMediaToken } from '../media/media-signing';
 
 /** Roles allowed to edit the official (registrar-managed) identity block. */
@@ -68,7 +69,17 @@ interface PersonRow {
 
 @Injectable()
 export class ProfilesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** Only fields actually supplied by the caller belong in the audit record. */
+  private changedFields(dto: object): string[] {
+    return Object.entries(dto)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key);
+  }
 
   private assertAvatarAsset(
     tx: Prisma.TransactionClient,
@@ -280,12 +291,22 @@ export class ProfilesService {
     dto: { email?: string; phone?: string; address?: string; photoAssetId?: string | null },
   ): Promise<ProfileView> {
     const current = await this.findSelf(caller);
+    // Staff profiles only support photo changes; ignore contact fields that
+    // are not written by this endpoint so the audit trail never claims them.
+    const touched = current.personId
+      ? this.changedFields(dto)
+      : this.changedFields({ photoAssetId: dto.photoAssetId });
+    if (touched.length === 0) return current;
 
-    // Nothing to write. Returning early also spares a tenant-less caller (a
-    // network account with no campus selected) from a requireCampus() failure
-    // for a request that changes nothing.
-    const writable = [dto.email, dto.phone, dto.address, dto.photoAssetId];
-    if (writable.every((value) => value === undefined)) return current;
+    const auditEntry = {
+      campusId: current.campusId,
+      userId: caller.sub,
+      actorName: current.displayName,
+      action: 'profile.self.update',
+      entity: 'Person',
+      entityId: current.personId ?? caller.sub,
+      meta: { fields: touched },
+    };
 
     if (current.personId) {
       // Bind the write to the campus resolved from the caller's own account,
@@ -327,13 +348,14 @@ export class ProfilesService {
             ...(dto.photoAssetId !== undefined ? { photoAssetId: dto.photoAssetId } : {}),
           },
         });
+        await this.audit.writeInTransaction(tx, auditEntry);
       });
     } else if (dto.photoAssetId !== undefined) {
       const campusId = current.campusId;
       if (campusId) {
-        // Keep the asset lock and the User reference write in one transaction.
-        // Releasing the lock after validation but before update would reopen the
-        // delete/attach race this guard is intended to close.
+        // Keep the asset lock, user reference write, and audit record in one
+        // transaction so neither the avatar reference nor its evidence can
+        // commit independently.
         await withTenant(this.prisma, campusId, async (tx) => {
           const account = await tx.user.findFirst({
             where: { id: caller.sub, campusId, active: true },
@@ -347,15 +369,20 @@ export class ProfilesService {
             where: { id: caller.sub },
             data: { photoAssetId: dto.photoAssetId },
           });
+          await this.audit.writeInTransaction(tx, auditEntry);
         });
       } else {
         if (dto.photoAssetId) {
           throw new BadRequestException('A campus-owned avatar is required for this profile.');
         }
-        // A campus-less network account can only clear a legacy reference.
-        await this.prisma.user.update({
-          where: { id: caller.sub },
-          data: { photoAssetId: null },
+        // Network-scoped accounts can only clear a legacy campus-owned photo.
+        // Keep the update and network audit append in the same transaction.
+        await this.prisma.$transaction(async (tx) => {
+          await tx.user.update({
+            where: { id: caller.sub },
+            data: { photoAssetId: null },
+          });
+          await this.audit.writeInTransaction(tx, auditEntry);
         });
       }
     }
@@ -381,6 +408,8 @@ export class ProfilesService {
     },
   ): Promise<ProfileView> {
     const campusId = this.requireCampus();
+    const suppliedFields = this.changedFields(dto);
+    if (suppliedFields.length === 0) return this.findPerson(personId, caller);
 
     await withTenant(this.prisma, campusId, async (tx) => {
       const person = await tx.person.findUnique({ where: { id: personId } });
@@ -433,6 +462,28 @@ export class ProfilesService {
           }
           throw error;
         }
+      }
+
+      // LRN is not writable for a guardian record; do not claim it changed.
+      const auditedFields = this.changedFields({
+        ...dto,
+        ...(student ? {} : { lrn: undefined }),
+      });
+      if (auditedFields.length > 0) {
+        await this.audit.writeInTransaction(tx, {
+          campusId,
+          userId: caller.sub,
+          actorName: caller.name ?? caller.email,
+          action: 'profile.official.update',
+          entity: 'Person',
+          entityId: personId,
+          meta: {
+            fields: auditedFields,
+            subject: [dto.firstName ?? person.firstName, dto.lastName ?? person.lastName]
+              .filter(Boolean)
+              .join(' '),
+          },
+        });
       }
     });
 
