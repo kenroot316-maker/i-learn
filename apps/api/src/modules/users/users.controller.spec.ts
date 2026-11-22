@@ -41,7 +41,12 @@ describe('UsersController session generation', () => {
     },
   };
   const transactionClient = {
-    $queryRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([{
+      role: Role.SUPER_ADMIN,
+      campusId: null,
+      organizationId: 'org-main',
+      active: true,
+    }]),
     user: { updateMany: jest.fn() },
   };
   const audit = { write: jest.fn(), writeInTransaction: jest.fn().mockResolvedValue(undefined) };
@@ -172,6 +177,22 @@ describe('UsersController session generation', () => {
     expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
 
+  it('rejects an account mutation when the acting administrator was revoked after JWT validation', async () => {
+    transactionClient.$queryRaw.mockResolvedValueOnce([{
+      role: Role.SUPER_ADMIN,
+      campusId: null,
+      organizationId: 'org-main',
+      active: false,
+    }]);
+
+    await expect(
+      controller.update(target.id, { name: 'Must not run after revocation' }, { user: admin } as never),
+    ).rejects.toThrow('Your account permissions changed');
+
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
+  });
+
   it('rolls an account update back when its in-transaction audit append fails', async () => {
     audit.writeInTransaction.mockRejectedValueOnce(new Error('audit store unavailable'));
 
@@ -198,6 +219,12 @@ describe('UsersController session generation', () => {
       role: Role.CAMPUS_ADMIN,
       campusId: 'campus-main',
     };
+    transactionClient.$queryRaw.mockResolvedValueOnce([{
+      role: Role.CAMPUS_ADMIN,
+      campusId: 'campus-main',
+      organizationId: null,
+      active: true,
+    }]);
     prisma.user.updateMany.mockResolvedValueOnce({ count: 0 });
 
     await expect(
@@ -289,6 +316,7 @@ describe('UsersController session generation', () => {
     transactionClient.$queryRaw
       .mockResolvedValueOnce([{
         role: Role.HR_OFFICER,
+        campusId: null,
         organizationId: 'org-main',
         active: true,
       }])
