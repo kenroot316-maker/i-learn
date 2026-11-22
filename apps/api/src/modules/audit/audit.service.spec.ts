@@ -102,4 +102,53 @@ describe('audit organization snapshots', () => {
     })).rejects.toThrow('Audit actor no longer exists.');
     expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
+  it('filters network history by event-time organization and falls back only for legacy null snapshots', async () => {
+    const auditLog = { findMany: jest.fn().mockResolvedValue([]) };
+    const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: 'org-current' }) },
+      campus: { findMany: jest.fn().mockResolvedValue([]) },
+      auditLog,
+    };
+    const service = new AuditService(prisma as never);
+
+    await service.readVisible({
+      sub: 'network-admin',
+      role: 'SUPER_ADMIN',
+      campusId: null,
+    } as never);
+
+    expect(auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        AND: [
+          {},
+          { campusId: null },
+          {
+            OR: [
+              { organizationId: 'org-current' },
+              { organizationId: null, actor: { is: { organizationId: 'org-current' } } },
+            ],
+          },
+        ],
+      },
+    }));
+  });
+
+  it('fails closed when a network reader has no organization assignment', async () => {
+    const auditLog = { findMany: jest.fn() };
+    const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: null }) },
+      campus: { findMany: jest.fn() },
+      auditLog,
+    };
+    const service = new AuditService(prisma as never);
+
+    await expect(service.readVisible({
+      sub: 'unassigned-admin',
+      role: 'SUPER_ADMIN',
+      campusId: null,
+    } as never)).rejects.toThrow('Your network account is not assigned to an organization.');
+    expect(auditLog.findMany).not.toHaveBeenCalled();
+    expect(prisma.campus.findMany).not.toHaveBeenCalled();
+  });
+
 });
