@@ -20,11 +20,13 @@ describe('audit feed ordering', () => {
 
 
 describe('audit organization snapshots', () => {
-  it('stores the actor organization on network events at write time', async () => {
-    const prisma = {
-      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: 'org-at-event-time' }) },
-      campus: { findUnique: jest.fn() },
+  it('locks the actor and inserts a network event in one transaction', async () => {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ organizationId: 'org-at-event-time' }]),
       auditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
     };
     const service = new AuditService(prisma as never);
 
@@ -37,11 +39,9 @@ describe('audit organization snapshots', () => {
       entityId: 'target-1',
     });
 
-    expect(prisma.user.findUnique).toHaveBeenCalledWith({
-      where: { id: 'actor-1' },
-      select: { organizationId: true },
-    });
-    expect(prisma.auditLog.create).toHaveBeenCalledWith({
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(String(tx.$queryRaw.mock.calls[0][0])).toContain('FOR SHARE');
+    expect(tx.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         campusId: null,
         organizationId: 'org-at-event-time',
@@ -49,19 +49,17 @@ describe('audit organization snapshots', () => {
         action: 'user.updated',
       }),
     });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
-  it('stores the campus organization rather than the actor organization on campus events', async () => {
+  it('locks the campus and inserts a campus event in the tenant transaction', async () => {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ organizationId: 'campus-org-at-event-time' }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
     const prisma = {
-      user: { findUnique: jest.fn() },
-      campus: { findUnique: jest.fn().mockResolvedValue({ organizationId: 'campus-org-at-event-time' }) },
-      auditLog: { create: jest.fn() },
-      $transaction: jest.fn(async (callback: (tx: unknown) => Promise<unknown>) =>
-        callback({
-          $executeRaw: jest.fn().mockResolvedValue(1),
-          auditLog: { create: prisma.auditLog.create },
-        }),
-      ),
+      $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
     };
     const service = new AuditService(prisma as never);
 
@@ -74,16 +72,34 @@ describe('audit organization snapshots', () => {
       entityId: 'student-1',
     });
 
-    expect(prisma.campus.findUnique).toHaveBeenCalledWith({
-      where: { id: 'campus-1' },
-      select: { organizationId: true },
-    });
-    expect(prisma.auditLog.create).toHaveBeenCalledWith({
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(String(tx.$queryRaw.mock.calls[0][0])).toContain('FOR SHARE');
+    expect(tx.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         campusId: 'campus-1',
         organizationId: 'campus-org-at-event-time',
       }),
     });
-    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed if the actor row disappeared before a network event', async () => {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      auditLog: { create: jest.fn() },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: unknown) => Promise<unknown>) => callback(tx)),
+    };
+    const service = new AuditService(prisma as never);
+
+    await expect(service.write({
+      campusId: null,
+      userId: 'missing-actor',
+      actorName: 'Missing',
+      action: 'user.updated',
+      entity: 'User',
+    })).rejects.toThrow('Audit actor no longer exists.');
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
 });
