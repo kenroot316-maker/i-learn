@@ -369,8 +369,7 @@ export class ExcusesService {
     // the verdict without refreshing the portal. Best-effort by design — a
     // failed emit never undoes the already-durable decision.
     try {
-      const recipients = await this.notifications.familyUserIds(campusId, result.view.studentId);
-      await this.notifications.emit(campusId, recipients, {
+      await this.notifications.emitForFamily(campusId, result.view.studentId, {
         type: 'EXCUSE_DECISION',
         title: `Excuse letter ${decision.toLowerCase()} — ${result.view.studentName}`,
         body: `${result.view.date}${result.view.decisionNote ? ` · ${result.view.decisionNote}` : ''}`,
