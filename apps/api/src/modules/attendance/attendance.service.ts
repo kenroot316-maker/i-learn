@@ -264,23 +264,22 @@ export class AttendanceService {
           created += 1;
         }
       }
+      await this.record(tx, campusId, caller, 'attendance.marked', 'AttendanceRecord', null, {
+        date: isoDay(date),
+        kind: scope.kind,
+        sectionId: scope.sectionId,
+        sectionName: scope.sectionName,
+        loadId: scope.loadId,
+        subjectCode: scope.subjectCode,
+        created,
+        updated,
+        changes,
+        present: tally.PRESENT,
+        late: tally.LATE,
+        absent: tally.ABSENT,
+        excused: tally.EXCUSED,
+      });
       return { scope, created, updated, tally, changes };
-    });
-
-    await this.record(campusId, caller, 'attendance.marked', 'AttendanceRecord', null, {
-      date: isoDay(date),
-      kind: result.scope.kind,
-      sectionId: result.scope.sectionId,
-      sectionName: result.scope.sectionName,
-      loadId: result.scope.loadId,
-      subjectCode: result.scope.subjectCode,
-      created: result.created,
-      updated: result.updated,
-      changes: result.changes,
-      present: result.tally.PRESENT,
-      late: result.tally.LATE,
-      absent: result.tally.ABSENT,
-      excused: result.tally.EXCUSED,
     });
 
     return {
@@ -643,6 +642,7 @@ export class AttendanceService {
   }
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -650,7 +650,7 @@ export class AttendanceService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,
