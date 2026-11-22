@@ -542,24 +542,23 @@ export class GradingService {
         // reviews them again; audit events retain the earlier approval history.
         await this.invalidateReviewFamily(tx, scope);
       }
+      await this.recordInTransaction(tx, campusId, caller, 'grade.scores_saved', 'Grade', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        before: {
+          cells: wanted.size,
+          filled: filledBefore,
+          empty: wanted.size - filledBefore,
+        },
+        after: {
+          saved,
+          cleared,
+          untouched: wanted.size - saved - cleared,
+        },
+        changes,
+      });
       return { scope, saved, cleared, submitted: wanted.size, filledBefore, changes };
-    });
-
-    await this.record(campusId, caller, 'grade.scores_saved', 'Grade', result.scope.loadId, {
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      before: {
-        cells: result.submitted,
-        filled: result.filledBefore,
-        empty: result.submitted - result.filledBefore,
-      },
-      after: {
-        saved: result.saved,
-        cleared: result.cleared,
-        untouched: result.submitted - result.saved - result.cleared,
-      },
-      changes: result.changes,
     });
     return result;
   }
@@ -833,6 +832,20 @@ export class GradingService {
         },
       });
 
+      await this.recordInTransaction(tx, campusId, caller, 'grade.finalized', 'Grade', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        before: { reviewStatus: reviewBefore?.status ?? ClassRecordReviewStatus.DRAFT, finalGrades: finalGradesBefore },
+        after: {
+          reviewStatus: ClassRecordReviewStatus.FINALIZED,
+          finalGrades: finalized.length,
+          skipped: skipped.length,
+          ...(mapehRollup
+            ? { mapehRolledUp: mapehRollup.rolledUp, mapehSkipped: mapehRollup.skipped.length }
+            : {}),
+        },
+      });
       return {
         scope,
         finalized,
@@ -843,20 +856,6 @@ export class GradingService {
       };
     });
 
-    await this.record(campusId, caller, 'grade.finalized', 'Grade', result.scope.loadId, {
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      before: { reviewStatus: result.reviewBefore, finalGrades: result.finalGradesBefore },
-      after: {
-        reviewStatus: ClassRecordReviewStatus.FINALIZED,
-        finalGrades: result.finalized.length,
-        skipped: result.skipped.length,
-        ...(result.mapeh
-          ? { mapehRolledUp: result.mapeh.rolledUp, mapehSkipped: result.mapeh.skipped.length }
-          : {}),
-      },
-    });
     // In-app notification (PO wave 2.1): leadership sees the submission in
     // their approvals queue without polling. Best-effort — never fails the
     // finalize that already committed.
@@ -918,6 +917,14 @@ export class GradingService {
         where: { ...where, lockedAt: null },
         data: { lockedAt: new Date(), lockedById: caller.sub },
       });
+      await this.recordInTransaction(tx, campusId, caller, 'grade.locked', 'Grade', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        before: { reviewStatus: review?.status ?? ClassRecordReviewStatus.DRAFT, lockedRows: lockedBefore },
+        after: { status: 'LOCKED', lockedRows: total },
+        reviewedBy: review?.reviewedByName ?? null,
+      });
       return {
         scope,
         locked: updated.count,
@@ -928,14 +935,6 @@ export class GradingService {
       };
     });
 
-    await this.record(campusId, caller, 'grade.locked', 'Grade', result.scope.loadId, {
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      before: { reviewStatus: result.reviewStatus, lockedRows: result.lockedBefore },
-      after: { status: 'LOCKED', lockedRows: result.total },
-      reviewedBy: result.reviewedByName,
-    });
     return {
       loadId: result.scope.loadId,
       locked: result.locked,
@@ -965,17 +964,17 @@ export class GradingService {
         where: { ...where, lockedAt: { not: null } },
         data: { lockedAt: null, lockedById: null },
       });
+      await this.recordInTransaction(tx, campusId, caller, 'grade.unlocked', 'Grade', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        breakGlass: true,
+        before: { lockedRows: updated.count },
+        after: { lockedRows: 0 },
+      });
       return { scope, unlocked: updated.count, total };
     });
 
-    await this.record(campusId, caller, 'grade.unlocked', 'Grade', result.scope.loadId, {
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      breakGlass: true,
-      before: { lockedRows: result.unlocked },
-      after: { lockedRows: 0 },
-    });
     return {
       loadId: result.scope.loadId,
       unlocked: result.unlocked,
@@ -1032,24 +1031,18 @@ export class GradingService {
           reviewedByName: caller.name ?? caller.email,
         },
       });
-      return { review, scope, previous: existing?.status ?? ClassRecordReviewStatus.DRAFT };
-    });
-
-    await this.record(
-      campusId,
-      caller,
-      'grade.review_reviewed',
-      'ClassRecordReview',
-      result.scope.loadId,
-      {
-        subjectCode: result.scope.subjectCode,
-        sectionName: result.scope.sectionName,
-        termCode: result.scope.termCode,
-        before: { status: result.previous },
+      const previous = existing?.status ?? ClassRecordReviewStatus.DRAFT;
+      await this.recordInTransaction(tx, campusId, caller, 'grade.review_reviewed', 'ClassRecordReview', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        before: { status: previous },
         after: { status: ClassRecordReviewStatus.REVIEWED },
         ...(dto.note ? { note: dto.note.slice(0, 240) } : {}),
-      },
-    );
+      });
+      return { review, scope, previous };
+    });
+
     return {
       sectionSubjectId: result.scope.loadId,
       termId: result.scope.termId,
@@ -1165,22 +1158,15 @@ export class GradingService {
           reason: dto.reason.trim(),
         },
       });
+      await this.recordInTransaction(tx, campusId, caller, 'grade.unlock_requested', 'GradeUnlockRequest', request.id, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        reason: request.reason.slice(0, 160),
+      });
       return { request, scope };
     });
 
-    await this.record(
-      campusId,
-      caller,
-      'grade.unlock_requested',
-      'GradeUnlockRequest',
-      result.request.id,
-      {
-        subjectCode: result.scope.subjectCode,
-        sectionName: result.scope.sectionName,
-        termCode: result.scope.termCode,
-        reason: result.request.reason.slice(0, 160),
-      },
-    );
     // In-app notification (PO wave 2.1): the approvals desk learns there is a
     // new unlock request the moment a teacher files it. Best-effort.
     try {
@@ -1315,6 +1301,27 @@ export class GradingService {
           ...(dto.decisionNote ? { decisionNote: dto.decisionNote } : {}),
         },
       });
+      const auditNames = {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        requester: decided.requestedByName,
+      };
+      if (dto.decision === 'APPROVED') {
+        await this.recordInTransaction(tx, campusId, caller, 'grade.unlocked_via_request', 'GradeUnlockRequest', requestId, {
+          ...auditNames,
+          unlocked,
+          before: { status: GradeUnlockStatus.PENDING, locked: true },
+          after: { status: GradeUnlockStatus.APPROVED, locked: false },
+        });
+      } else {
+        await this.recordInTransaction(tx, campusId, caller, 'grade.unlock_request_decided', 'GradeUnlockRequest', requestId, {
+          ...auditNames,
+          decision: GradeUnlockStatus.DISMISSED,
+          before: { status: GradeUnlockStatus.PENDING, locked: true },
+          after: { status: GradeUnlockStatus.DISMISSED, locked: true },
+        });
+      }
       return { request: decided, scope, unlocked };
     });
 
@@ -1324,35 +1331,6 @@ export class GradingService {
       termCode: result.scope.termCode,
       requester: result.request.requestedByName,
     };
-    if (dto.decision === 'APPROVED') {
-      await this.record(
-        campusId,
-        caller,
-        'grade.unlocked_via_request',
-        'GradeUnlockRequest',
-        requestId,
-        {
-          ...names,
-          unlocked: result.unlocked,
-          before: { status: GradeUnlockStatus.PENDING, locked: true },
-          after: { status: GradeUnlockStatus.APPROVED, locked: false },
-        },
-      );
-    } else {
-      await this.record(
-        campusId,
-        caller,
-        'grade.unlock_request_decided',
-        'GradeUnlockRequest',
-        requestId,
-        {
-          ...names,
-          decision: GradeUnlockStatus.DISMISSED,
-          before: { status: GradeUnlockStatus.PENDING, locked: true },
-          after: { status: GradeUnlockStatus.DISMISSED, locked: true },
-        },
-      );
-    }
     // In-app notification (PO wave 2.1): the requesting teacher learns the
     // verdict without refreshing the gradebook. Best-effort.
     try {
@@ -1798,6 +1776,26 @@ export class GradingService {
       select: { id: true },
     });
     return users.map((user) => user.id);
+  }
+
+  private async recordInTransaction(
+    tx: Tx,
+    campusId: string,
+    caller: AuthUser,
+    action: string,
+    entity: string,
+    entityId: string | null,
+    meta?: Record<string, unknown>,
+  ): Promise<void> {
+    await this.audit.writeInTransaction(tx, {
+      campusId,
+      userId: caller.sub,
+      actorName: caller.name ?? caller.email,
+      action,
+      entity,
+      entityId,
+      meta,
+    });
   }
 
   private async record(
