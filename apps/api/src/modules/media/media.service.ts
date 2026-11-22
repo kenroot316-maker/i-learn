@@ -52,6 +52,25 @@ export class MediaService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
+   * Wrap the full transaction promise so disk bytes are removed if the outer
+   * transaction rejects after createAsset() has returned, including at commit.
+   * The caller registers the persisted asset as soon as createAsset resolves.
+   */
+  async withAssetCleanup<T>(
+    operation: (registerAsset: (asset: { campusId: string; storageKey: string }) => void) => Promise<T>,
+  ): Promise<T> {
+    let created: { campusId: string; storageKey: string } | null = null;
+    try {
+      return await operation((asset) => {
+        created = asset;
+      });
+    } catch (error) {
+      if (created) await this.removeBytes([created]);
+      throw error;
+    }
+  }
+
+  /**
    * Absolute path of the uploads root. Defaults to `<cwd>/uploads`; the API is
    * started from apps/api, so bytes land in apps/api/uploads — deliberately
    * OUTSIDE apps/web, so no static handler can ever serve them.
