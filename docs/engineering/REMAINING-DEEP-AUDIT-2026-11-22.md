@@ -1,0 +1,89 @@
+# Consolidated deep audit — 2026-11-22
+
+Repository: `kenroot316-maker/i-learn`  
+Branch: `feat/whole-school-operating-system-upgrade`  
+Pull request: #33 (draft; unmerged)  
+Audit checkpoint: `bb1e483689b52b7389c1ad7e2a25d4df1ab76754`
+
+## Purpose and scope
+
+This is a consolidated release-readiness register intended to reduce repeated, one-fix-at-a-time approvals. The review inspected the PR metadata and changed-file inventory (144 files), CI workflow, shared ownership protocol, session-state notes, and high-risk implementation paths in authentication, user administration, tenant administration, audit visibility, media storage, admissions uploads, academic setup, attendance, and task/election workflows.
+
+This is not a claim that every line in every module has been independently tested. Code changes remain subject to file ownership, governance approval, and exact-head verification.
+
+## Confirmed release blockers and owner decisions
+
+### 1. Historical network audit visibility follows the actor's current organization
+
+**Severity: High — privacy and audit-integrity policy decision required.**
+
+`AuditService.readVisible()` scopes campus-less network audit rows through the related actor's current `User.organizationId`. The user-management path permits a SUPER_ADMIN to reassign a network account's organization using compare-and-swap. Consequently, changing an actor's organization can change which organization sees historical network audit events.
+
+The existing audit model has no immutable organization-at-event-time or role-at-event-time snapshot. This has already been raised in PR #33. Do not add schema/RLS changes or change historical visibility until the ORCHESTRATOR decides between immutable event-time scope (including legacy-row backfill policy) and a transfer prohibition/process.
+
+### 2. Admissions disk uploads can leave orphaned files after a later transaction failure
+
+**Severity: Medium — reliability/storage hygiene; owner review required.**
+
+In `admissions.public.service.ts`, the public document-upload path writes document bytes before creating the MediaAsset and ApplicationDocument/AdmissionEvent rows. It removes the file if MediaAsset creation itself fails, but later database operations can still fail and roll back the enclosing tenant transaction after the file has been written. In disk-storage mode, that can leave an unreferenced file outside the web root. The database-storage mode stores bytes transactionally and does not have this filesystem orphan condition.
+
+Recommended fix for the owning agent: make the upload operation register the written path and compensate on *any* failure of the enclosing transaction, or use a staged-write/commit-cleanup design. Add a regression test that forces a later document/event write to fail and verifies cleanup. Do not weaken document authorization or public tracking-code checks while doing so.
+
+### 3. Repository ownership protocol conflicts with files present in the PR diff
+
+**Severity: High — coordination/release gate.**
+
+The PR diff includes changes to `apps/api/prisma/schema.prisma` and `scripts/db/001-rls.sql`. The checked-in `docs/agents/SHARED-MEMORY.md` explicitly marks the Prisma schema and RLS policy file as ORCHESTRATOR-owned/frozen and directs other agents to request changes rather than edit them.
+
+The schema/RLS changes include media-reference delete restrictions, a PaymentRefund model, a Payment reissue uniqueness constraint, an attendance scan enum value, and stricter RLS write checks for NULL-campus announcement/audit rows. These may be intentional and valuable, but ownership and migration sequencing must be reconciled by the ORCHESTRATOR before merge. This audit did not modify or revert those files.
+
+### 4. CI is not providing an executed result for the latest head
+
+**Severity: Release blocker.**
+
+The latest Actions run inspected at this checkpoint is `44967651361` for exact head `bb1e483689b52b7389c1ad7e2a25d4df1ab76754`. The verification job is marked failed but has no step records; the seeded PostgreSQL/browser job is skipped and also has no step records. This is not evidence that source tests failed, and it is not evidence that they passed. The exact cause must be resolved from GitHub runner/workflow infrastructure before treating CI as a source result.
+
+### 5. Vercel deployment quota remains a separate preview/release blocker
+
+Vercel bot comments on PR #33 report that both the frontend and API deployments exceeded the Free/Hobby daily deployment allowance (`api-deployments-free-per-day`). This is a quota block, not a TypeScript/build failure. Batch related changes and deploy only a verified candidate once quota is available; batching does not bypass the plan limit.
+
+### 6. Security hygiene warning in repository session-state needs owner revalidation
+
+The checked-in `docs/agents/SESSION-STATE.md` records that an active NetSupport RAT was found on the prior development laptop on 2026-10-13 and had not been cleaned at that checkpoint, and warns that credentials entered there since 2026-09-28 should be treated as disclosed. This is a historical repository note, not independently verified current endpoint status. Before release, the owner must confirm the device was rebuilt/cleaned from a trusted source and rotate any credentials that may have been exposed. Do not build or release from an untrusted host.
+
+## Areas rechecked; no new confirmed authorization bypass found in this pass
+
+- JWT guard reloads active account, role, campus, password/session fingerprint and session generation on each request; stale sessions are rejected after account changes.
+- User update uses compare-and-swap against role, campus, organization, active state and session generation; generic role changes involving STUDENT/PARENT remain blocked pending verified linking.
+- Campus-admin user management is pinned to the actor's campus; network account organization assignment is separately checked.
+- Campus detail checks campus-admin ownership and HR organization membership before exposing counts.
+- Attendance roster and write paths are campus-scoped and use record/advisory locks for the reviewed concurrency-sensitive operations.
+- Academic setup reads/writes are tenant-wrapped; faculty load creation checks campus ownership of section, subject, term and faculty.
+- Election and task lifecycle code contains explicit parent-row locking and server-side eligibility/ownership checks in the reviewed paths.
+- Media reads bind signed tokens to asset and campus and read through the tenant transaction; media deletion locks the asset and checks the reviewed profile/election/admissions/task-submission references.
+- Parent profile and family notification paths include relationship/campus checks and transaction locks added in earlier commits.
+
+These are source-review observations, not substitutes for the unexecuted integration suite.
+
+## Governance decisions still required
+
+- Event-time organization/role scope for audit rows and legacy backfill/transfer handling.
+- Field-by-field profile disclosure rules, especially parent/faculty access to birth date and LRN.
+- Verified student/guardian account linking, unlinking, recovery, and authority rules.
+- Discipline and Welfare workflows remain two separate confidential processes; reviewer authority, assignment, decision, appeal, guardian disclosure, retention, emergency escalation, notification and evidence rules remain unapproved.
+- Retention and archival policy for append-only attendance scan evidence.
+- Security owner confirmation of endpoint cleanup and credential rotation.
+
+## Release sequence
+
+1. ORCHESTRATOR resolves frozen schema/RLS ownership and audit event-time organization policy.
+2. Owning agent addresses the admissions disk-upload compensation gap and adds a forced-failure regression test.
+3. Security owner confirms clean build host and credential rotation.
+4. Restore GitHub Actions runner execution; run typecheck, unit tests, production builds, seeded PostgreSQL/RLS, API feature matrices and real-browser checks on the exact final head.
+5. When Vercel quota permits, build frontend and API preview from that same exact head and inspect deployment logs.
+6. Perform authenticated role workflows and cross-campus/privacy negative tests.
+7. Only then request explicit release approval. This PR remains draft; no merge or production deployment is authorized by this audit.
+
+## Execution boundary
+
+No local build or test was executed in this environment. No production database, production deployment, merge, or ORCHESTRATOR-owned schema/RLS file was changed by this audit.
