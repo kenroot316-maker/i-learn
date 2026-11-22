@@ -186,13 +186,13 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
     );
   });
 
-  it('a SUPER_ADMIN without a campus target posts network-wide (campusId null, plain client)', async () => {
+  it('a SUPER_ADMIN posts network-wide under a transaction lock without tenant scope', async () => {
     const created = row({ campusId: null, title: suspensionTitle(TODAY) });
     const plain = {
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue(created),
     };
-    const { controller, audit } = await buildController({}, plain);
+    const { controller, audit, transactions } = await buildController({}, plain);
 
     const result = await controller.createSuspension(
       { date: TODAY, reason: 'Nationwide strike' },
@@ -204,6 +204,11 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
     expect(plain.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { title: suspensionTitle(TODAY), campusId: null } }),
     );
+    expect(transactions[0].$queryRaw).toHaveBeenCalledTimes(1);
+    expect(transactions[0].$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      plain.findFirst.mock.invocationCallOrder[0],
+    );
+    expect(transactions[0].$executeRaw).not.toHaveBeenCalled();
     expect(result.scope).toBe('network');
     expect(audit.writeInTransaction).toHaveBeenCalledWith(
       transactions[0],
