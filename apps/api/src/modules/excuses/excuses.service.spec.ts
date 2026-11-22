@@ -119,6 +119,7 @@ const auditWrite = jest.fn().mockResolvedValue(undefined);
 /** Notifications are best-effort in the service — a stub that never throws. */
 const notificationsStub = {
   emit: jest.fn().mockResolvedValue(0),
+  emitForFamily: jest.fn().mockResolvedValue(0),
   familyUserIds: jest.fn().mockResolvedValue([]),
 };
 
