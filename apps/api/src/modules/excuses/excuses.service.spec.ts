@@ -368,6 +368,26 @@ describe('ExcusesService.submit — guardian ownership and the duplicate rule', 
     );
   });
 
+
+  it('does not return a submitted letter when its audit append fails', async () => {
+    const { tx, create } = submitTx({});
+    auditWrite.mockRejectedValueOnce(new Error('audit store unavailable'));
+
+    await expect(
+      service(tx).submit(
+        CAMPUS,
+        { studentId: 's-1', date: '2026-10-13', reason: 'Fever' } as CreateExcuseDto,
+        parentCaller as never,
+      ),
+    ).rejects.toThrow('audit store unavailable');
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object) }),
+      expect.objectContaining({ action: 'excuse.submitted', entityId: 'ex-new' }),
+    );
+  });
+
   it('403s when GuardianStudent does not link the caller to this student', async () => {
     const { tx, create } = submitTx({ guardianLink: null });
 
