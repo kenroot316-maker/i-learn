@@ -90,6 +90,8 @@ export class AuditService {
    *   audit is their own campus's — never the network's.
    * - SUPER_ADMIN / HR_OFFICER: every campus plus network rows (campusId null),
    *   computed as a per-campus union because RLS hides campus rows without a tenant session.
+   *   Network rows are filtered by their event-time organization snapshot; legacy
+   *   null snapshots fall back to the actor's current organization.
    */
   async readVisible(
     caller: AuthUser,
@@ -172,7 +174,8 @@ export class AuditService {
       ),
     );
     const network = await this.prisma.auditLog.findMany({
-      // Network-level events have no campusId; scope them through their actor.
+      // Network-level events have no campusId; prefer the immutable event-time
+      // organization snapshot, with a current-actor fallback for legacy rows.
       where: {
         AND: [
           where,
