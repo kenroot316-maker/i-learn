@@ -117,8 +117,11 @@ async function main() {
      VALUES ('${scopedAuditId}',NULL,'${actorId}','${organizationId}','CI RLS','rls.read.probe','Probe','network-read','{}'::jsonb);`,
     true);
   appWrite('campus audit fixture can retain its event-time organization snapshot',
-    `INSERT INTO "AuditLog" ("id","campusId","userId","organizationId","actorName","action","entity","entityId","meta")
-     VALUES ('${campusEventAuditId}','${campusId}','${actorId}','${organizationId}','CI RLS','rls.read.probe','Probe','campus-read','{}'::jsonb);`,
+    `BEGIN;
+     SELECT set_config('app.tenant_id','${campusId}',true);
+     INSERT INTO "AuditLog" ("id","campusId","userId","organizationId","actorName","action","entity","entityId","meta")
+     VALUES ('${campusEventAuditId}','${campusId}','${actorId}','${organizationId}','CI RLS','rls.read.probe','Probe','campus-read','{}'::jsonb);
+     COMMIT;`,
     true);
   const campusAuditRead = run(APP, APP_PW, `BEGIN;
     SELECT set_config('app.tenant_id','${campusId}',true);
