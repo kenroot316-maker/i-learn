@@ -17,19 +17,24 @@ describe('cleanupDocumentBytesOnFailure', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  it('removes a disk upload when a later transactional write fails', async () => {
-    const absolutePath = join(directory, 'applicant.pdf');
-    await writeFile(absolutePath, Buffer.from('%PDF-test'));
-    const written: WrittenDocument = {
+  function diskUpload(absolutePath: string): WrittenDocument {
+    return {
       storageKey: 'applicant.pdf',
       absolutePath,
       checksum: 'test',
       byteSize: 9,
     };
+  }
+
+  it('removes a disk upload when a later transactional write fails', async () => {
+    const absolutePath = join(directory, 'applicant.pdf');
+    await writeFile(absolutePath, Buffer.from('%PDF-test'));
+    const written = diskUpload(absolutePath);
     const failure = new Error('admission event insert failed');
 
     await expect(
-      cleanupDocumentBytesOnFailure(written, async () => {
+      cleanupDocumentBytesOnFailure(async (registerWritten) => {
+        registerWritten(written);
         throw failure;
       }),
     ).rejects.toBe(failure);
@@ -37,20 +42,38 @@ describe('cleanupDocumentBytesOnFailure', () => {
     await expect(readFile(absolutePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('retains a disk upload when all transactional writes succeed', async () => {
-    const absolutePath = join(directory, 'applicant.pdf');
-    const bytes = Buffer.from('%PDF-test');
-    await writeFile(absolutePath, bytes);
-    const written: WrittenDocument = {
-      storageKey: 'applicant.pdf',
-      absolutePath,
-      checksum: 'test',
-      byteSize: bytes.length,
-    };
+  it('removes a disk upload when the transaction rejects after its callback resolves', async () => {
+    const absolutePath = join(directory, 'commit-failure.pdf');
+    await writeFile(absolutePath, Buffer.from('%PDF-test'));
+    const written = diskUpload(absolutePath);
+    const failure = new Error('transaction commit failed');
+    const transaction = Promise.resolve('callback completed').then(() => {
+      throw failure;
+    });
 
     await expect(
-      cleanupDocumentBytesOnFailure(written, async () => 'committed'),
+      cleanupDocumentBytesOnFailure(async (registerWritten) => {
+        registerWritten(written);
+        return transaction;
+      }),
+    ).rejects.toBe(failure);
+
+    await expect(readFile(absolutePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('retains a disk upload when the full transaction succeeds', async () => {
+    const absolutePath = join(directory, 'successful.pdf');
+    const bytes = Buffer.from('%PDF-test');
+    await writeFile(absolutePath, bytes);
+    const written = diskUpload(absolutePath);
+
+    await expect(
+      cleanupDocumentBytesOnFailure(async (registerWritten) => {
+        registerWritten(written);
+        return 'committed';
+      }),
     ).resolves.toBe('committed');
+
     await expect(readFile(absolutePath)).resolves.toEqual(bytes);
   });
 
@@ -64,7 +87,8 @@ describe('cleanupDocumentBytesOnFailure', () => {
     };
 
     await expect(
-      cleanupDocumentBytesOnFailure(written, async () => {
+      cleanupDocumentBytesOnFailure(async (registerWritten) => {
+        registerWritten(written);
         throw new Error('database transaction failed');
       }),
     ).rejects.toThrow('database transaction failed');
