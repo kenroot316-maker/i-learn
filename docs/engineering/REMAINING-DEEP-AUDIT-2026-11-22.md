@@ -155,3 +155,16 @@ The retry of failed verification job for run `44968798378` completed as failure 
 - Closed a follow-on inconsistency in `GET /audit?campusId=...`: the unfiltered network feed used event-time organization ownership, but an explicit campus filter still authorized against the campus's current organization. After a transfer, this hid the former organization's historical events and risked making the new organization appear to own the prior trail.
 - The filtered network read now sets the same transaction-local organization scope and requires both the requested campus ID and event-time `organizationId` to match. It does not rely on current campus ownership. RLS remains active for the query.
 - Added a regression test for a transferred campus filter. Fetch-back and CI status are pending; no tests are claimed as passing.
+
+## AuditLog RLS read-boundary hardening (2026-11-22)
+
+A further review found that the initial organization GUC policy still allowed every tenant transaction to read NULL-campus network audit rows because the old policy treated all NULL-campus rows as globally readable. That was broader than the service-level filter and weakened defense in depth.
+
+- AuditLog RLS now permits campus rows in a tenant transaction only when `campusId` matches `app.tenant_id`.
+- Organization-level audit reads require a tenant-less transaction and an explicit `app.organization_id` match against the immutable event-time snapshot. This includes both campus and network events belonging to that organization.
+- Legacy network rows without a snapshot retain the narrow actor-organization fallback; legacy campus rows are not reclassified by a current actor assignment.
+- A campus transaction cannot inherit network audit rows even if an organization GUC were accidentally present. The AuditLog write check is unchanged.
+- The disposable `network-null-scope-rls.mjs` probe now checks that campus sessions cannot read network audit rows, explicitly scoped network sessions can read their organization snapshot, and tenant-less sessions without an organization scope cannot read network audit rows.
+- CSV export was confirmed to call the same `AuditService.readVisible()` path as the JSON feed, so it shares the same organization and campus filtering.
+
+**Verification status:** the changed RLS SQL, RLS probe, and service comment were fetched back from the feature branch. The RLS probe has not executed because GitHub Actions continues failing before any job steps. No local PostgreSQL/test environment was run, and no shared or production database was migrated. This is a source-level hardening change with unexecuted integration coverage, not a passing verification result.
