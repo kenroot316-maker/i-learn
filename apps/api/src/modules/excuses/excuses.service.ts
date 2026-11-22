@@ -154,12 +154,11 @@ export class ExcusesService {
         },
       });
 
-      return this.toView(letter, {
+      const view = this.toView(letter, {
         name: `${student.person.firstName} ${student.person.lastName}`,
         sectionName: null,
       });
-    }).then(async (view) => {
-      await this.record(campusId, caller, 'excuse.submitted', 'ExcuseLetter', view.id, {
+      await this.record(tx, campusId, caller, 'excuse.submitted', 'ExcuseLetter', view.id, {
         studentId: view.studentId,
         date: view.date,
         backfilled: view.backfilled,
@@ -345,26 +344,23 @@ export class ExcusesService {
       });
 
       const names = await this.studentNameMap(tx, [updated.studentId]);
-      return {
-        view: this.toView(updated, names.get(updated.studentId) ?? fallbackName(updated.studentId)),
+      const view = this.toView(updated, names.get(updated.studentId) ?? fallbackName(updated.studentId));
+      await this.record(tx, campusId, caller, 'excuse.decided', 'ExcuseLetter', view.id, {
+        decision,
+        note: view.decisionNote ?? undefined,
+        studentId: view.studentId,
         attendanceUpdated,
-      };
-    });
-
-    await this.record(campusId, caller, 'excuse.decided', 'ExcuseLetter', result.view.id, {
-      decision,
-      note: result.view.decisionNote ?? undefined,
-      studentId: result.view.studentId,
-      attendanceUpdated: result.attendanceUpdated,
-    });
-    if (result.attendanceUpdated > 0) {
-      await this.record(campusId, caller, 'attendance.excused', 'AttendanceRecord', null, {
-        excuseLetterId: result.view.id,
-        studentId: result.view.studentId,
-        date: result.view.date,
-        count: result.attendanceUpdated,
       });
-    }
+      if (attendanceUpdated > 0) {
+        await this.record(tx, campusId, caller, 'attendance.excused', 'AttendanceRecord', null, {
+          excuseLetterId: view.id,
+          studentId: view.studentId,
+          date: view.date,
+          count: attendanceUpdated,
+        });
+      }
+      return { view, attendanceUpdated };
+    });
     // In-app notification (PO wave 2.1): the student and their parents learn
     // the verdict without refreshing the portal. Best-effort by design — a
     // failed emit never undoes the already-durable decision.
@@ -502,6 +498,7 @@ export class ExcusesService {
 
   /** Audit helper — same shape as grading.service.record(). */
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -509,7 +506,7 @@ export class ExcusesService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,
