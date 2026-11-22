@@ -120,7 +120,7 @@ async function main() {
     SELECT count(*) FROM "AuditLog" WHERE "id"='${scopedAuditId}';
     ROLLBACK;`);
   check('campus tenant cannot read network audit rows',
-    campusAuditRead.ok && campusAuditRead.stdout.split(/\\s+/).includes('0'),
+    campusAuditRead.ok && campusAuditRead.stdout.endsWith('0'),
     campusAuditRead.ok ? campusAuditRead.stdout : campusAuditRead.error);
 
   const networkAuditRead = run(APP, APP_PW, `BEGIN;
@@ -128,13 +128,13 @@ async function main() {
     SELECT count(*) FROM "AuditLog" WHERE "id"='${scopedAuditId}';
     ROLLBACK;`);
   check('network organization scope can read its event-time audit row',
-    networkAuditRead.ok && networkAuditRead.stdout.split(/\\s+/).includes('1'),
+    networkAuditRead.ok && networkAuditRead.stdout.endsWith('1'),
     networkAuditRead.ok ? networkAuditRead.stdout : networkAuditRead.error);
 
   const unscopedAuditRead = run(APP, APP_PW,
     `SELECT count(*) FROM "AuditLog" WHERE "id"='${scopedAuditId}'`);
   check('tenant-less session without organization scope cannot read network audit rows',
-    unscopedAuditRead.ok && unscopedAuditRead.stdout.split(/\\s+/).includes('0'),
+    unscopedAuditRead.ok && unscopedAuditRead.stdout.endsWith('0'),
     unscopedAuditRead.ok ? unscopedAuditRead.stdout : unscopedAuditRead.error);
   run(OWNER, OWNER_PW, `DELETE FROM "AuditLog" WHERE "id"='${scopedAuditId}'`);
 
