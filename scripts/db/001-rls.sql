@@ -149,12 +149,13 @@ CREATE POLICY auditlog_tenant_isolation ON "AuditLog"
       -- explicit organization scope. A campus transaction must never inherit
       -- network rows, even if an organization GUC is accidentally present.
       NULLIF(current_setting('app.tenant_id', true), '') IS NULL
-      AND "campusId" IS NULL
       AND (
+        -- Event-time organization applies to both campus and network rows.
         "organizationId" = NULLIF(current_setting('app.organization_id', true), '')
         -- Compatibility for legacy network rows not yet backfilled.
         OR (
-          "organizationId" IS NULL
+          "campusId" IS NULL
+          AND "organizationId" IS NULL
           AND EXISTS (
             SELECT 1
               FROM "User" AS audit_actor
