@@ -153,10 +153,9 @@ export class AuditService {
     if (caller.role === 'CAMPUS_ADMIN' || caller.role === 'PRINCIPAL') {
       const own = tenantStorage.getStore()?.campusId ?? caller.campusId ?? null;
       if (!own) return [];
-      // AuditLog carries FORCE RLS: a tenant-less plain query sees only the
-      // network rows (campusId null), so the campus-scoped read MUST run inside
-      // withTenant or the principal/admin would see an empty feed — the scope
-      // was right, the session var was missing.
+      // AuditLog carries FORCE RLS: campus rows are visible only when the
+      // transaction pins app.tenant_id to this campus. The tenant-less network
+      // policy is separately organization-scoped and cannot leak into this read.
       return withTenant(this.prisma, own, (tx) =>
         tx.auditLog.findMany({ where: { ...where, campusId: own }, orderBy, take }),
       );
