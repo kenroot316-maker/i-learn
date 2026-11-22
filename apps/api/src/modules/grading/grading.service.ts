@@ -1797,22 +1797,4 @@ export class GradingService {
     });
   }
 
-  private async record(
-    campusId: string,
-    caller: AuthUser,
-    action: string,
-    entity: string,
-    entityId: string | null,
-    meta?: Record<string, unknown>,
-  ): Promise<void> {
-    await this.audit.write({
-      campusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action,
-      entity,
-      entityId,
-      meta,
-    });
-  }
 }
