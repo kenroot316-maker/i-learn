@@ -55,9 +55,12 @@ async function main() {
     'SELECT id FROM "Campus" ORDER BY "createdAt" LIMIT 1').stdout;
   const actorId = run(OWNER, OWNER_PW,
     'SELECT id FROM "User" WHERE email = \'superadmin@aass.local\' LIMIT 1').stdout;
+  const organizationId = run(OWNER, OWNER_PW,
+    `SELECT COALESCE("organizationId", '') FROM "User" WHERE id = '${actorId}'`).stdout;
   check('seeded campus fixture exists', Boolean(campusId));
   check('seeded network actor fixture exists', Boolean(actorId));
-  if (!campusId || !actorId) throw new Error('Required synthetic CI fixtures are missing.');
+  check('seeded network actor has an organization', Boolean(organizationId));
+  if (!campusId || !actorId || !organizationId) throw new Error('Required synthetic CI fixtures are missing.');
 
   const flags = run(OWNER, OWNER_PW,
     `SELECT rolsuper::text || '|' || rolbypassrls::text FROM pg_roles WHERE rolname = '${APP}'`).stdout;
@@ -101,9 +104,39 @@ async function main() {
     ROLLBACK;`, true);
 
   appWrite('tenant-less network session can insert a network-wide audit event', `BEGIN;
-    INSERT INTO "AuditLog" ("id","campusId","userId","actorName","action","entity","entityId","meta")
-    VALUES ('${networkAudit}',NULL,'${actorId}','CI RLS','rls.probe','Probe','network','{}'::jsonb);
+    INSERT INTO "AuditLog" ("id","campusId","userId","organizationId","actorName","action","entity","entityId","meta")
+    VALUES ('${networkAudit}',NULL,'${actorId}','${organizationId}','CI RLS','rls.probe','Probe','network','{}'::jsonb);
     ROLLBACK;`, true);
+
+  // Read-boundary regression: campus sessions must not inherit network audit
+  // rows, while an explicitly scoped network session can read only its org.
+  const scopedAuditId = id();
+  appWrite('network audit fixture can be inserted with its event-time organization',
+    `INSERT INTO "AuditLog" ("id","campusId","userId","organizationId","actorName","action","entity","entityId","meta")
+     VALUES ('${scopedAuditId}',NULL,'${actorId}','${organizationId}','CI RLS','rls.read.probe','Probe','network-read','{}'::jsonb);`,
+    true);
+  const campusAuditRead = run(APP, APP_PW, `BEGIN;
+    SELECT set_config('app.tenant_id','${campusId}',true);
+    SELECT count(*) FROM "AuditLog" WHERE "id"='${scopedAuditId}';
+    ROLLBACK;`);
+  check('campus tenant cannot read network audit rows',
+    campusAuditRead.ok && campusAuditRead.stdout.split(/\\s+/).includes('0'),
+    campusAuditRead.ok ? campusAuditRead.stdout : campusAuditRead.error);
+
+  const networkAuditRead = run(APP, APP_PW, `BEGIN;
+    SELECT set_config('app.organization_id','${organizationId}',true);
+    SELECT count(*) FROM "AuditLog" WHERE "id"='${scopedAuditId}';
+    ROLLBACK;`);
+  check('network organization scope can read its event-time audit row',
+    networkAuditRead.ok && networkAuditRead.stdout.split(/\\s+/).includes('1'),
+    networkAuditRead.ok ? networkAuditRead.stdout : networkAuditRead.error);
+
+  const unscopedAuditRead = run(APP, APP_PW,
+    `SELECT count(*) FROM "AuditLog" WHERE "id"='${scopedAuditId}'`);
+  check('tenant-less session without organization scope cannot read network audit rows',
+    unscopedAuditRead.ok && unscopedAuditRead.stdout.split(/\\s+/).includes('0'),
+    unscopedAuditRead.ok ? unscopedAuditRead.stdout : unscopedAuditRead.error);
+  run(OWNER, OWNER_PW, `DELETE FROM "AuditLog" WHERE "id"='${scopedAuditId}'`);
 
   console.log(`\nNetwork NULL-scope RLS result: ${passed} passed, ${failures.length} failed.`);
   if (failures.length) {
