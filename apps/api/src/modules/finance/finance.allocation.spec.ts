@@ -709,7 +709,7 @@ describe('outstandingByAssessment — fee-line balance parity with statements', 
     ]));
   });
 
-  it('is empty-safe and ignores coverage beyond an item's amount', () => {
+  it("is empty-safe and ignores coverage beyond an item's amount", () => {
     expect(outstandingByAssessment([], new Map()).size).toBe(0);
     expect(outstandingByAssessment(
       [{ id: 'item', assessmentId: 'assessment', amount: 250 }],
