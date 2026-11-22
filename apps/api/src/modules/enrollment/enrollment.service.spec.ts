@@ -77,6 +77,129 @@ describe('EnrollmentService capacity enforcement', () => {
     expect(enrollmentUpdate).not.toHaveBeenCalled();
     expect(audit.writeInTransaction).not.toHaveBeenCalled();
   });
+
+  it('does not return a batch enrollment result when its audit append fails', async () => {
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRawUnsafe: jest.fn().mockResolvedValue([{ id: 'section-1' }]),
+      section: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'section-1',
+          name: 'Amethyst',
+          gradeLevel: 'G7',
+          levelType: 'JHS',
+          program: null,
+          capacity: 30,
+          academicYearId: 'year-1',
+        }),
+      },
+      student: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'student-1',
+          person: { firstName: 'Mia', lastName: 'Santos' },
+        }),
+      },
+      enrollment: {
+        count: jest.fn().mockResolvedValue(0),
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'enrollment-new' }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)),
+    };
+    const audit = {
+      writeInTransaction: jest.fn().mockRejectedValue(new Error('audit insert failed')),
+    };
+    const service = new EnrollmentService(prisma as never, audit as never);
+
+    await expect(
+      service.batch(
+        'campus-1',
+        { sectionId: 'section-1', studentIds: ['student-1'] } as never,
+        { sub: 'registrar-1', role: 'REGISTRAR', name: 'Registrar' } as never,
+      ),
+    ).rejects.toThrow('audit insert failed');
+
+    expect(tx.enrollment.create).toHaveBeenCalledTimes(1);
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        action: 'enrollment.created',
+        entity: 'Enrollment',
+        entityId: null,
+        meta: expect.objectContaining({ batch: true, created: 1, studentIds: ['student-1'] }),
+      }),
+    );
+  });
+
+  it('does not return an updated enrollment when its audit append fails', async () => {
+    const before = {
+      id: 'enrollment-1',
+      campusId: 'campus-1',
+      studentId: 'student-1',
+      sectionId: 'section-1',
+      academicYearId: 'year-1',
+      status: EnrollmentStatus.ENROLLED,
+      createdAt: new Date('2026-11-01T00:00:00.000Z'),
+      section: { id: 'section-1', name: 'Amethyst' },
+      academicYear: { id: 'year-1', code: '2026-2027' },
+    };
+    const after = {
+      ...before,
+      status: EnrollmentStatus.DROPPED,
+      student: {
+        id: 'student-1',
+        lrn: '123456789012',
+        person: { firstName: 'Mia', lastName: 'Santos', middleName: null },
+      },
+      section: {
+        id: 'section-1',
+        name: 'Amethyst',
+        gradeLevel: 'G7',
+        levelType: 'JHS',
+        program: null,
+      },
+    };
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRawUnsafe: jest.fn().mockResolvedValue([{ id: 'enrollment-1' }]),
+      enrollment: {
+        findUnique: jest.fn().mockResolvedValue(before),
+        update: jest.fn().mockResolvedValue(after),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)),
+    };
+    const audit = {
+      writeInTransaction: jest.fn().mockRejectedValue(new Error('audit insert failed')),
+    };
+    const service = new EnrollmentService(prisma as never, audit as never);
+
+    await expect(
+      service.update(
+        'campus-1',
+        'enrollment-1',
+        { status: EnrollmentStatus.DROPPED },
+        { sub: 'registrar-1', role: 'REGISTRAR', name: 'Registrar' } as never,
+      ),
+    ).rejects.toThrow('audit insert failed');
+
+    expect(tx.enrollment.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'enrollment-1' },
+      data: { status: EnrollmentStatus.DROPPED },
+    }));
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        action: 'enrollment.status_changed',
+        entityId: 'enrollment-1',
+        meta: expect.objectContaining({ statusFrom: EnrollmentStatus.ENROLLED, statusTo: EnrollmentStatus.DROPPED }),
+      }),
+    );
+  });
+
 });
 
 
