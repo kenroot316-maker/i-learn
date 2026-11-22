@@ -1,5 +1,5 @@
 import { PaymentStatus, Prisma } from '@prisma/client';
-import { ServiceUnavailableException } from '@nestjs/common';
+import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { manilaDayOf } from '../academic/academic.util';
 import { computeOutstandingBalance, remainingPaymentCredit } from '../finance/finance.allocations';
 
@@ -14,7 +14,7 @@ export interface AuditActor {
   name?: string;
 }
 
-/** Writes an audit entry inside the current (tenant) transaction. */
+/** Writes an audit entry inside the current transaction with event-time organization scope. */
 export async function audit(
   tx: Prisma.TransactionClient,
   campusId: string | null,
@@ -24,9 +24,25 @@ export async function audit(
   entityId?: string,
   meta?: Record<string, unknown>,
 ): Promise<void> {
+  // Snapshot the organization while the campus/actor row is locked. A later
+  // campus transfer or HR reassignment must not rewrite the event's owner.
+  const organizationRows = campusId
+    ? await tx.$queryRaw<Array<{ organizationId: string }>>`
+        SELECT "organizationId" FROM "Campus" WHERE "id" = ${campusId} FOR SHARE
+      `
+    : await tx.$queryRaw<Array<{ organizationId: string | null }>>`
+        SELECT "organizationId" FROM "User" WHERE "id" = ${actor.sub} FOR SHARE
+      `;
+  if (!organizationRows.length) {
+    throw new ForbiddenException(
+      campusId ? 'Audit campus no longer exists.' : 'Audit actor no longer exists.',
+    );
+  }
+
   await tx.auditLog.create({
     data: {
       campusId,
+      organizationId: organizationRows[0].organizationId,
       userId: actor.sub,
       actorName: actor.name ?? actor.sub,
       action,
