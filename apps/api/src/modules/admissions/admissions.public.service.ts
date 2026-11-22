@@ -19,6 +19,7 @@ import {
   type ApplicantDocumentMime,
   type SniffedDocument,
   type UploadedDocument,
+  type WrittenDocument,
   validateDocumentUpload,
   writeDocumentBytes,
   cleanupDocumentBytesOnFailure,
@@ -743,20 +744,32 @@ export class AdmissionsPublicService {
     dto: DocumentUploadDto,
     file: UploadedDocument | undefined,
     ip: string | null,
+    registerWritten: (written: WrittenDocument) => void,
   ) {
     const sniffed = this.sniffOrThrow(file);
     const located = await this.locatePublic(reference, dto.code, dto.draftToken);
     if (!located) this.notFound();
 
-    return withTenant(this.prisma, located.campusId, async (tx) => {
-      const application = await tx.application.findFirst({
-        where: { id: located.applicationId, campusId: located.campusId },
-      });
-      if (!application) this.notFound();
-      await this.assertWindowActive(tx, located.campusId, application.windowId);
+    return cleanupDocumentBytesOnFailure((registerWritten) =>
+      withTenant(this.prisma, located.campusId, async (tx) => {
+        const application = await tx.application.findFirst({
+          where: { id: located.applicationId, campusId: located.campusId },
+        });
+        if (!application) this.notFound();
+        await this.assertWindowActive(tx, located.campusId, application.windowId);
 
-      return this.uploadTx(tx, located.campusId, application.id, requirementCode, sniffed, file, ip);
-    });
+        return this.uploadTx(
+          tx,
+          located.campusId,
+          application.id,
+          requirementCode,
+          sniffed,
+          file,
+          ip,
+          registerWritten,
+        );
+      }),
+    );
   }
 
   /** Size + magic-byte gate, failing on the cheapest check first. */
@@ -812,12 +825,11 @@ export class AdmissionsPublicService {
     }
 
     const written = await writeDocumentBytes(campusId, file!.buffer, sniffed.extension);
+    registerWritten(written);
 
-    // The media row, document row, and UPLOADED event are one logical write.
-    // If any later operation fails, the enclosing tenant transaction rolls
-    // back and this compensating action removes the already-written disk bytes.
-    return cleanupDocumentBytesOnFailure(written, async () => {
-      const asset = await tx.mediaAsset.create({
+    // The outer cleanup wrapper surrounds withTenant() itself, so it also
+    // compensates if Prisma rejects while committing after this callback returns.
+    const asset = await tx.mediaAsset.create({
         data: {
           campusId,
           kind: 'APPLICANT_DOCUMENT',
@@ -875,13 +887,12 @@ export class AdmissionsPublicService {
         },
       });
 
-      return {
-        requirementCode,
-        status: row.status,
-        filename: file!.originalname ?? written.storageKey,
-        byteSize: written.byteSize,
-      };
-    });
+    return {
+      requirementCode,
+      status: row.status,
+      filename: file!.originalname ?? written.storageKey,
+      byteSize: written.byteSize,
+    };
   }
 
   async decideDocument(
