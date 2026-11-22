@@ -274,7 +274,7 @@ export class NotificationsService {
    * special case.
    */
   async announce(campusId: string, dto: AnnounceDto, caller: AuthUser): Promise<{ delivered: number }> {
-    const result = await withTenant(this.prisma, campusId, async (tx) => {
+    return withTenant(this.prisma, campusId, async (tx) => {
       // Match audience fan-out semantics: inactive accounts must not
       // accumulate newly broadcast content while disabled, then surface it
       // unexpectedly if an account is later reactivated.
@@ -283,25 +283,25 @@ export class NotificationsService {
         select: { id: true },
       });
       const recipients = users.map((u) => u.id);
-      if (recipients.length === 0) return { delivered: 0 };
+      const written = recipients.length
+        ? await tx.notification.createMany({
+            data: recipients.map((userId) => this.row(campusId, userId, payloadOf(dto))),
+          })
+        : { count: 0 };
+      const result = { delivered: written.count };
 
-      const written = await tx.notification.createMany({
-        data: recipients.map((userId) => this.row(campusId, userId, payloadOf(dto))),
+      await this.audit.writeInTransaction(tx, {
+        campusId,
+        userId: caller.sub,
+        actorName: caller.name ?? caller.email,
+        action: 'notification.announced',
+        entity: 'Notification',
+        entityId: null,
+        meta: { delivered: result.delivered, title: dto.title },
       });
-      return { delivered: written.count };
-    });
 
-    await this.audit.write({
-      campusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'notification.announced',
-      entity: 'Notification',
-      entityId: null,
-      meta: { delivered: result.delivered, title: dto.title },
+      return result;
     });
-
-    return result;
   }
 
   /* -------------------------------- helpers -------------------------------- */
