@@ -201,39 +201,70 @@ export class UsersController {
     @Query() query: ListUsersDto,
     @Req() req: { user: AuthUser },
   ): Promise<UserRow[]> {
-    let organizationCampusIds: string[] | undefined;
-    let organizationId: string | undefined;
+    let rows: any[];
     if (req.user.role === Role.HR_OFFICER) {
-      const account = await this.prisma.user.findUnique({
-        where: { id: req.user.sub },
-        select: { organizationId: true },
+      // Lock the HR account while resolving its organization and reading the
+      // directory. A concurrent organization reassignment waits for this
+      // request, while a reassignment that committed first invalidates it.
+      rows = await this.prisma.$transaction(async (tx) => {
+        const actors = await tx.$queryRaw<Array<{
+          role: string;
+          campusId: string | null;
+          organizationId: string | null;
+          active: boolean;
+          sessionGeneration: number;
+        }>>`
+          SELECT "role", "campusId", "organizationId", "active", "sessionGeneration"
+            FROM "User"
+           WHERE "id" = ${req.user.sub}
+           FOR SHARE
+        `;
+        const actor = actors[0];
+        if (
+          !actor ||
+          !actor.active ||
+          actor.role !== Role.HR_OFFICER ||
+          actor.campusId !== null ||
+          (req.user.sessionGeneration !== undefined &&
+            actor.sessionGeneration !== req.user.sessionGeneration)
+        ) {
+          throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
+        }
+        if (!actor.organizationId) {
+          throw new ForbiddenException('Your network account is not assigned to an organization.');
+        }
+        const campuses = await tx.campus.findMany({
+          where: { organizationId: actor.organizationId },
+          select: { id: true },
+        });
+        const campusIds = campuses.map((campus) => campus.id);
+        if (query.campusId && !campusIds.includes(query.campusId)) {
+          throw new ForbiddenException('You cannot list users from another organization.');
+        }
+        return tx.user.findMany({
+          where: this.scopeWhere(req.user, query, {
+            organizationId: actor.organizationId,
+            campusIds,
+          }),
+          include: {
+            campus: { select: { name: true } },
+            organization: { select: { name: true } },
+          },
+          orderBy: [{ active: 'desc' }, { createdAt: 'desc' }],
+          take: 300,
+        });
       });
-      if (!account?.organizationId) {
-        throw new ForbiddenException('Your network account is not assigned to an organization.');
-      }
-      organizationId = account.organizationId;
-      const campuses = await this.prisma.campus.findMany({
-        where: { organizationId },
-        select: { id: true },
+    } else {
+      rows = await this.prisma.user.findMany({
+        where: this.scopeWhere(req.user, query),
+        include: {
+          campus: { select: { name: true } },
+          organization: { select: { name: true } },
+        },
+        orderBy: [{ active: 'desc' }, { createdAt: 'desc' }],
+        take: 300,
       });
-      organizationCampusIds = campuses.map((campus) => campus.id);
-      if (query.campusId && !organizationCampusIds.includes(query.campusId)) {
-        throw new ForbiddenException('You cannot list users from another organization.');
-      }
     }
-    const where = this.scopeWhere(req.user, query, {
-      organizationId,
-      campusIds: organizationCampusIds,
-    });
-    const rows = await this.prisma.user.findMany({
-      where,
-      include: {
-        campus: { select: { name: true } },
-        organization: { select: { name: true } },
-      },
-      orderBy: [{ active: 'desc' }, { createdAt: 'desc' }],
-      take: 300,
-    });
     return rows.map((row) => ({
       id: row.id,
       email: row.email,
