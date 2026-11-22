@@ -41,9 +41,8 @@ export function compareAuditRows<T extends { createdAt: Date; id: string }>(a: T
 /**
  * Governance audit trail (docs/04 M-governance). Writes are RLS-aware:
  * network rows (campusId null) are written outside tenant scope, campus rows
- * inside withTenant(). Reads union per-campus scopes for network-level roles —
- * AuditLog carries FORCE RLS with a "campusId IS NULL OR = tenant" policy, so
- * a plain (tenant-less) query only ever sees the network rows.
+ * inside withTenant(). Network-level reads use a transaction-local organization
+ * scope that the AuditLog RLS policy checks alongside the ordinary tenant scope.
  *
  * META CONVENTION (before/after) — mutations are encouraged to record what
  * changed as `meta: { before: {...}, after: {...}, ...otherContext }`. The
