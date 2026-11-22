@@ -3,10 +3,14 @@ import { Role } from '@prisma/client';
 import { TenancyController } from './tenancy.controller';
 
 describe('TenancyController campus directory', () => {
+  const tx = {
+    $queryRaw: jest.fn(),
+    campus: { findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
+  };
   const prisma = {
     $transaction: jest.fn(),
     campus: { findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
-    user: { findUnique: jest.fn() },
+    user: { findUnique: jest.fn(), count: jest.fn() },
   };
   const audit = { write: jest.fn() };
   let controller: TenancyController;
@@ -24,15 +28,14 @@ describe('TenancyController campus directory', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.campus.findMany.mockResolvedValue([]);
-    prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
-      fn({
-        $queryRaw: jest.fn().mockResolvedValue([{ id: 'campus-a' }]),
-        campus: {
-          findUnique: jest.fn().mockResolvedValue({ id: 'campus-a', featureFlags: {} }),
-          update: jest.fn().mockResolvedValue({ id: 'campus-a', featureFlags: { attendance: { outWithoutIn: 'BLOCK' } } }),
-        },
-      }),
-    );
+    tx.$queryRaw.mockResolvedValue([{
+      role: Role.HR_OFFICER, campusId: null, organizationId: 'org-a',
+      active: true, sessionGeneration: 0,
+    }]);
+    tx.campus.findMany.mockResolvedValue([]);
+    tx.campus.findUnique.mockResolvedValue({ id: 'campus-a', featureFlags: {} });
+    tx.campus.update.mockResolvedValue({ id: 'campus-a', featureFlags: { attendance: { outWithoutIn: 'BLOCK' } } });
+    prisma.$transaction.mockImplementation(async (fn: (client: typeof tx) => unknown) => fn(tx));
     prisma.user.findUnique.mockResolvedValue({ organizationId: 'org-a' });
     controller = new TenancyController(prisma as never, audit as never);
   });
@@ -111,19 +114,21 @@ describe('TenancyController campus directory', () => {
       },
     });
 
-    expect(prisma.user.findUnique).toHaveBeenCalledWith({
-      where: { id: 'hr-1' },
-      select: { organizationId: true },
-    });
-    expect(prisma.campus.findMany).toHaveBeenCalledWith({
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(String(tx.$queryRaw.mock.calls[0][0].join(' '))).toContain('FOR SHARE');
+    expect(tx.campus.findMany).toHaveBeenCalledWith({
       where: { organizationId: 'org-a' },
       select,
       orderBy: { name: 'asc' },
     });
+    expect(prisma.campus.findMany).not.toHaveBeenCalled();
   });
 
   it('fails closed when an HR_OFFICER has no organization assignment', async () => {
-    prisma.user.findUnique.mockResolvedValueOnce({ organizationId: null });
+    tx.$queryRaw.mockResolvedValueOnce([{
+      role: Role.HR_OFFICER, campusId: null, organizationId: null,
+      active: true, sessionGeneration: 0,
+    }]);
 
     await expect(
       controller.listCampuses({
@@ -137,6 +142,7 @@ describe('TenancyController campus directory', () => {
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
 
+    expect(tx.campus.findMany).not.toHaveBeenCalled();
     expect(prisma.campus.findMany).not.toHaveBeenCalled();
   });
 
@@ -155,4 +161,34 @@ describe('TenancyController campus directory', () => {
 
     expect(prisma.campus.findMany).not.toHaveBeenCalled();
   });
+  it('rejects a stale HR session before returning the campus directory', async () => {
+    tx.$queryRaw.mockResolvedValueOnce([{
+      role: Role.HR_OFFICER, campusId: null, organizationId: 'org-a',
+      active: true, sessionGeneration: 9,
+    }]);
+    await expect(controller.listCampuses({
+      user: {
+        sub: 'hr-1', email: 'hr@example.test', role: Role.HR_OFFICER,
+        campusId: null, sessionGeneration: 8,
+      },
+    } as never)).rejects.toThrow('Your account permissions changed');
+    expect(tx.campus.findMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects HR campus detail when the campus no longer belongs to the locked organization', async () => {
+    tx.$queryRaw
+      .mockResolvedValueOnce([{
+        role: Role.HR_OFFICER, campusId: null, organizationId: 'org-a',
+        active: true, sessionGeneration: 0,
+      }])
+      .mockResolvedValueOnce([]);
+    await expect(controller.campusDetail('campus-moved', {
+      user: {
+        sub: 'hr-1', email: 'hr@example.test', role: Role.HR_OFFICER,
+        campusId: null, sessionGeneration: 0,
+      },
+    } as never)).rejects.toThrow('You cannot view campuses outside your organization.');
+    expect(tx.campus.findUnique).not.toHaveBeenCalled();
+  });
+
 });
