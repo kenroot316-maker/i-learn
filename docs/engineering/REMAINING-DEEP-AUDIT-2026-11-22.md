@@ -124,3 +124,14 @@ The network-audit reassignment issue is now addressed for new events and the exi
 - AuditLog RLS remains campus-based; the new organization field is a read-scope snapshot, not a replacement for tenant isolation.
 
 **Verification status:** schema, service, test, migration, and workflow files were fetched back and confirmed on the branch. The latest exact-head Actions run `44968613615` failed before any steps were recorded; the integration job was skipped. The new tests and migration have therefore not executed in CI. The SQL migration has not been applied to any shared or production database. No deployment or merge occurred.
+
+## Audit event-time race hardening — 2026-11-22
+
+A second review found a concurrency gap in the initial organization snapshot implementation: reading the organization and inserting the audit row in separate operations could allow an account/campus transfer between them.
+
+- Updated `AuditService.write()` so campus events lock the Campus row with `FOR SHARE` and insert the audit row inside the same `withTenant` transaction.
+- Network events lock the actor User row with `FOR SHARE` and insert the audit row inside the same transaction.
+- Missing campus/actor rows fail closed instead of writing an unanchored event.
+- Added tests for both lock-and-insert transaction paths and missing actor behavior.
+
+**Verification:** service and test files were fetched back and checked. Latest CI run `44968798378` failed before recording any steps on attempt 1; I successfully requested a retry of the failed verification job (attempt 2 is queued). The retry has not yet produced a test/build result. No production or shared database migration was applied.
