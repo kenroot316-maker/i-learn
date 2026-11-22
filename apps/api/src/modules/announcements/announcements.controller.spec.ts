@@ -135,6 +135,7 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
     expect(result.suspensionDate).toBe(TODAY);
     expect(result.scope).toBe('campus');
     expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      transactions[1],
       expect.objectContaining({ action: 'announcement.suspension', campusId: CAMPUS_ID }),
     );
   });
@@ -192,6 +193,7 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
     );
     expect(result.scope).toBe('network');
     expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      transactions[0],
       expect.objectContaining({ action: 'announcement.suspension', campusId: null }),
     );
   });
