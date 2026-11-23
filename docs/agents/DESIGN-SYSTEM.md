@@ -54,7 +54,7 @@ remote font CDNs, decorative display faces, or monospace for ordinary numbers.
 | `text-card-title` | 15px | 600 | Card, record, and row title |
 | `text-body-lg` | 15px | 400–500 | Important body text and field values |
 | `text-body` | 14px | 400–500 | Standard interface copy and controls |
-| `text-table` | 13px | 400–500 | Dense table cell content |
+| `text-table` | 14px | 400–500 | Standard table cell content |
 | `text-label` | 13px | 600 | Field labels, tabs, action labels |
 | `text-meta` | 12px | 400–600 | Secondary metadata, timestamps, quiet status text |
 | `text-kpi` | 30px | 700 | Dashboard totals and primary numeric indicators |
@@ -81,7 +81,7 @@ because it is read at a distance. Those are intentional exceptions.
   author remembers a utility class.
 - Tables and financial columns remain right-aligned where numeric comparison
   matters, with tabular figures retained.
-- Use 30px bold for primary dashboard totals; use normal table/body scale for
+- Use a responsive 24–30px bold scale for primary dashboard totals; use normal table/body scale for
   row-level grades, fees, student counts, dates, and balances.
 - Do not enlarge every number indiscriminately. Hierarchy follows meaning:
   KPI totals are prominent; grades and transaction values remain easy to scan
@@ -90,7 +90,7 @@ because it is read at a distance. Those are intentional exceptions.
   domain-specific formatting. Typography changes must never change values or
   rounding.
 
-Mobile fields remain at least 16px to avoid iOS Safari input zoom.
+The signed-in workspace layer enforces heading and table hierarchy across every role portal. Tiny legacy 10–11px utilities are lifted to 12px in workspaces; public, voting, and scan surfaces remain outside this rule. Two-column forms stack to one column on narrow screens, and compact three/four-column summaries reduce to two columns. Mobile fields remain at least 16px to avoid iOS Safari input zoom.
 
 ## 4. Spacing and layout
 
@@ -150,7 +150,7 @@ Dashboard, Linear, Apple Business Essentials, Notion). Every screen is judged ag
 3. **Color is data, not decoration.** Text is ink/ink-2/ink-3. Color appears ONLY as: status
    (Badge tones), interactive affordance (accent links/focus), or a single black primary action
    per view. Never color a heading, never tint a card background, never gradient anything.
-4. **Typography carries hierarchy.** Weight (400/500/600) and size (28/17/15/13/12) do the work.
+4. **Typography carries hierarchy.** Weight (400/500/600) and size (28/18/15/14/13/12) do the work.
    Sentence case everywhere — "Enroll student", NOT "Enroll Student". Never uppercase body text;
    uppercase only 11–12px section labels (`tracking-[0.08em]`).
 5. **Real domain content.** Filipino names (Maria Santos, Juan Dela Cruz), real LRNs, ₱ amounts,
