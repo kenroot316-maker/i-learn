@@ -318,7 +318,7 @@ export function TableWrap({ children, className }: { children: ReactNode; classN
 }
 
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
-  return <table className={cn('w-full text-sm', className)}>{children}</table>;
+  return <table className={cn('w-full text-body', className)}>{children}</table>;
 }
 
 export function THead({ children }: { children: ReactNode }) {
@@ -341,7 +341,7 @@ export function TH({
   return (
     <th
       className={cn(
-        'px-4 py-3 font-medium',
+        'px-4 py-3 font-semibold',
         align === 'right' && 'text-right',
         align === 'center' && 'text-center',
         className,
@@ -455,7 +455,7 @@ export function Modal({
             // window, with 0 scrollers anywhere inside the overlay.
             // 100vh, not 100dvh: a browser that rejects the calc would drop
             // max-h entirely and silently restore the bug.
-            'relative flex max-h-[calc(100vh-2rem)] w-full animate-fade-rise flex-col rounded-2xl bg-white shadow-apple-lg',
+            'relative flex max-h-[calc(100vh-1.5rem)] sm:max-h-[calc(100vh-2rem)] w-full animate-fade-rise flex-col rounded-2xl bg-white shadow-apple-lg',
             width,
           )}
         >
@@ -570,7 +570,7 @@ export function Tabs<T extends string>({
   return (
     <div
       role="tablist"
-      className={cn('inline-flex items-center gap-0.5 rounded-[9px] bg-surface p-[2px]', className)}
+      className={cn('inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[9px] bg-surface p-[2px]', className)}
     >
       {tabs.map((t) => (
         <button
@@ -579,7 +579,7 @@ export function Tabs<T extends string>({
           aria-selected={value === t.value}
           onClick={() => onChange(t.value)}
           className={cn(
-            'h-8 rounded-[7px] px-3.5 text-label font-semibold',
+            'h-8 shrink-0 rounded-[7px] px-3.5 text-label font-semibold',
             'transition-all duration-apple ease-apple',
             value === t.value
               ? 'bg-white text-ink shadow-apple-sm'
@@ -697,7 +697,7 @@ export function StatCard({
   hint?: string;
 }) {
   return (
-    <Card className="p-5">
+    <Card className="p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-label font-semibold text-ink-2">{label}</p>
