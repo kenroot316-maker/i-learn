@@ -134,6 +134,111 @@ body {
   }
 }
 
+
+/*
+ * Signed-in workspace presentation layer.
+ * Applies to every role portal through AppShell, leaving the public landing,
+ * sign-in, voting and scan-station experiences free to keep intentional layouts.
+ */
+.workspace-content {
+  min-width: 0;
+  color: var(--aass-ink);
+  font-family: var(--aass-font-ui);
+  font-size: 14px;
+  line-height: 1.55;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.workspace-content :where(h1) {
+  color: var(--aass-ink);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.workspace-content :where(h2) {
+  color: var(--aass-ink);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.workspace-content :where(h3) {
+  color: var(--aass-ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+
+.workspace-content :where(h4, h5, h6) {
+  color: var(--aass-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.workspace-content :where(p) {
+  line-height: 1.5;
+}
+
+.workspace-content :where(label) {
+  color: var(--aass-muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.workspace-content :where(input, select, textarea, button) {
+  font-family: inherit;
+}
+
+.workspace-content :where(table) {
+  font-size: 14px;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.workspace-content :where(thead th) {
+  color: var(--aass-muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.workspace-content :where(tbody td) {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* Prevent legacy 10–11px utility labels from becoming difficult to read. */
+.workspace-content [class~="text-[10px]"],
+.workspace-content [class~="text-[11px]"],
+.workspace-content [class~="text-xs"] {
+  font-size: 12px !important;
+  line-height: 1.45 !important;
+}
+
+@media (max-width: 639px) {
+  .workspace-content :where(h1) {
+    font-size: 24px;
+    line-height: 1.22;
+  }
+
+  /* Stack form grids and keep compact metric grids to two readable columns. */
+  .workspace-content [class~="grid-cols-2"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .workspace-content [class~="grid-cols-3"],
+  .workspace-content [class~="grid-cols-4"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
 ::selection {
   color: var(--aass-brand);
   background: rgba(20, 107, 101, 0.16);
