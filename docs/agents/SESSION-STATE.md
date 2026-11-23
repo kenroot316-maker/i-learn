@@ -6,55 +6,53 @@ block on every stop. Keep it short and factual.
 
 ## Last checkpoint
 
-- **2026-11-23 — PR #33 current state and CI diagnosis.** Branch
-  `feat/whole-school-operating-system-upgrade`, current head
-  `b558e524fbce532d8e8ca684c482f8f7b6951bf1`; PR #33 remains draft/open/unmerged
-  and is based on PR #32's tenant-scope branch. Production has not been changed.
-  Firebase web push was manually verified on Preview: the Firebase module
-  initializes, browser permission/registration works, a test announcement
-  delivered a real desktop push, and in-app notification inbox records were
-  confirmed for Campus Admin, Student, Parent and Faculty. Only one physical
-  device/browser was available; the same FID was moved between test accounts,
-  so four simultaneous independent browser registrations remain unverified.
-- **CI runner blocker — do not treat as source failure or pass.** Across the
-  latest 99 `I-LEARN CI` runs inspected on 2026-11-23, all concluded failure.
-  Sampled job metadata repeatedly reports `runner_id: 0`,
-  `runner_name: ""`, `steps: []`, and job completion within 1–2 seconds;
-  workflow logs return `BlobNotFound`. The PostgreSQL/browser job is skipped.
-  Therefore checkout, npm install, typecheck, Jest, build, PostgreSQL/RLS and
-  browser steps have not run. A separate Dependabot run did receive a runner,
-  but GitHub documents standard Dependabot runner usage as free, so it does
-  not establish that the private-repository Actions compute allowance is
-  available. Owner should check personal-account Billing at
-  `https://github.com/settings/billing`, Actions usage and budgets/payment
-  method; GitHub Actions usage for private repositories draws from included
-  compute and can be blocked when the allowance is exhausted without a valid
-  payment method or when a budget stops usage.
-- **CI duplicate-trigger reduction.** Updated
-  `.github/workflows/ci.yml` so PR head branches run on `pull_request`, while
-  `push` runs only on `main`. This avoids two full identical CI runs for
-  every feature-branch commit. Exact-head run
-  `45095250524` still failed before runner assignment (runner id 0); this
-  trigger cleanup does not bypass the outstanding Actions access/billing gate.
-- **Docs added/updated on the feature branch.** API module README now reflects
-  the current 22 modules; engineering inventory points to that refreshed map;
-  Firebase Preview validation is recorded in
-  `docs/engineering/NOTIFICATIONS-PREVIEW-VALIDATION-2026-11-23.md`;
-  source permission gaps are listed in
-  `docs/engineering/PERMISSION-MATRIX-REVIEW-2026-11-23.md`.
-- **Build/security boundary.** The historical note below still requires owner
-  revalidation: do not build or release from a development endpoint that has
-  not been confirmed clean, and rotate credentials entered on it during the
-  stated exposure window. An attempted Vercel Sandbox creation was blocked by
-  Hobby snapshot-storage limits (HTTP 402); no snapshots or billing settings
-  were deleted/changed. No local build or full tests were executed in this
-  session. No schema/RLS change, shared/production DB operation, merge, or
-  Production deployment was performed.
-- **Next steps.** Owner checks GitHub Actions usage/budgets/payment state and
-  endpoint cleanup/credential rotation. Once the runner block is resolved,
-  run typecheck, API unit tests, build, disposable PostgreSQL/RLS matrix and
-  browser suite on one exact PR head. Continue governance decisions in
-  `docs/engineering/REMAINING-DEEP-AUDIT-2026-11-22.md` before any release.
+- **2026-11-23 — PR #33 exact-head recheck.** Branch
+  `feat/whole-school-operating-system-upgrade`, head
+  `ad8a44d6fa916ca73d5968355964362c4ac1cbea`; PR #33 remains draft/open,
+  unmerged, and based on PR #32's tenant-scope branch (189 changed files).
+  Production remains untouched.
+- **GitHub Actions is still blocked before execution.** Exact-head run
+  `45095321053` failed in the verification job with `runner_id: 0`,
+  blank runner name, and zero steps; seeded PostgreSQL/browser job skipped.
+  No typecheck, Jest, build, RLS matrix, or browser tests ran. Check GitHub
+  personal-account Billing at `https://github.com/settings/billing` for
+  Actions included compute, budgets, and payment method. The push-trigger
+  change (push on main, PR on pull_request) prevents duplicate branch runs
+  but does not resolve this runner gate.
+- **Exact-head Vercel Preview is deployed.** Frontend READY:
+  `https://i-learn-few254z0o-aass-3547.vercel.app`; API READY:
+  `https://i-learn-g9hvcxl1s-aass-3547.vercel.app`. GitHub Vercel statuses
+  are success for both projects on this exact SHA. Frontend build log records
+  successful compilation and TypeScript completion; API build log records
+  deployment completion. GET API `/v1/health` returned HTTP 200 with
+  `status: ok` and `db: up`; frontend `/` and `/sign-in` returned HTTP 200.
+  This is build/basic reachability evidence only, not authenticated role
+  workflow or cross-tenant verification.
+- **Preview follow-up remains open.** An isolated Neon PR-test branch had its
+  missing model table/column schema repaired and reconciled against the Prisma
+  model inventory. It has sparse fixtures (no students, sections, enrollments,
+  payments, or refunds); blank domain lists can therefore be expected. The
+  dashboard retest outcome after the schema repair has not yet been recorded.
+- **Firebase push evidence remains qualified.** Preview registration and a real
+  desktop push were manually observed; inbox records were confirmed for Campus
+  Admin, Student, Parent and Faculty. Only one physical browser/device was
+  available, and its FID moved between test users, so simultaneous independent
+  device registrations remain unverified.
+- **Admissions upload compensation source fix is present.** The outer cleanup
+  wrapper surrounds the full tenant transaction; the spec covers a later
+  transactional write failure, transaction-commit rejection, successful file
+  retention, and DB-backed uploads. These tests have not executed because CI
+  has not started a runner.
+- **Build/security boundary.** Vercel Sandbox creation was previously blocked
+  by Hobby snapshot-storage quota (HTTP 402); no snapshots or billing settings
+  were changed. The historical development-host compromise/credential warning
+  still requires owner revalidation. Do not build/release from an untrusted
+  host. No local build/test, shared or production DB operation, merge, or
+  Production deployment was performed in this session.
+- **Next release gates.** Owner checks Actions usage/billing and endpoint
+  cleanup/credential rotation; then run the complete suite on an exact head,
+  retest authenticated role workflows and tenant/privacy negatives, and
+  reconcile outstanding audit/permission policy decisions before release.
 
 ## Historical checkpoints
 
