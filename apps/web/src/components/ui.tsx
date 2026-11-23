@@ -700,18 +700,18 @@ export function StatCard({
     <div data-workspace-stat-card className="min-w-0">
       <Card className="h-full p-4 sm:p-5">
         <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-label font-semibold text-ink-2">{label}</p>
-          <p className="mt-1.5 text-kpi font-bold tracking-tight text-ink tabular-nums">
-            {value}
-          </p>
-          {hint && <p className="mt-2 text-meta text-ink-3">{hint}</p>}
-        </div>
-        {icon && (
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface text-ink-2">
-            <Icon name={icon} className="h-[18px] w-[18px]" />
+          <div className="min-w-0">
+            <p className="text-label font-semibold text-ink-2">{label}</p>
+            <p data-workspace-kpi className="mt-1.5 text-kpi font-bold tracking-tight text-ink tabular-nums">
+              {value}
+            </p>
+            {hint && <p className="mt-2 text-meta text-ink-3">{hint}</p>}
           </div>
-        )}
+          {icon && (
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface text-ink-2">
+              <Icon name={icon} className="h-[18px] w-[18px]" />
+            </div>
+          )}
         </div>
       </Card>
     </div>
