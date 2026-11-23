@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card, ErrorNote } from '@/components/ui';
 
 type PushState =
@@ -25,13 +25,6 @@ interface PushBridge {
   refresh: () => Promise<boolean>;
 }
 
-declare global {
-  interface Window {
-    iLearnPush?: PushBridge;
-  }
-}
-
-const SCRIPT_ID = 'i-learn-firebase-messaging-client';
 const INITIALIZATION_TIMEOUT_MS = 20_000;
 
 export function PushNotificationsCard() {
@@ -39,8 +32,10 @@ export function PushNotificationsCard() {
   const [message, setMessage] = useState('Checking this browser…');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const bridgeRef = useRef<PushBridge | null>(null);
 
   useEffect(() => {
+    let active = true;
     let lastObservedState: PushState = 'loading';
     let initializationTimer: number | undefined;
 
@@ -52,27 +47,24 @@ export function PushNotificationsCard() {
     };
 
     const failInitialization = (reason: string) => {
+      if (!active) return;
       stopInitializationWatchdog();
       setState('error');
-      setMessage('Browser push setup did not finish. Reload this page to retry.');
+      setMessage('Browser push setup could not initialize. See the diagnostic below.');
       setError(reason);
     };
 
-    const startInitializationWatchdog = () => {
-      stopInitializationWatchdog();
-      initializationTimer = window.setTimeout(() => {
-        if (lastObservedState !== 'loading' && lastObservedState !== 'registering') return;
+    initializationTimer = window.setTimeout(() => {
+      if (lastObservedState === 'loading' || lastObservedState === 'registering') {
         failInitialization(
-          window.iLearnPush
-            ? 'Firebase loaded, but browser registration did not finish. Check that this site can reach www.gstatic.com, then reload.'
-            : 'The Firebase browser module did not finish loading. A blocked network request or an earlier failed script may be preventing startup. Reload this page and check the browser console if it continues.',
+          'Firebase initialization timed out. Check whether this browser or network blocks https://www.gstatic.com/firebasejs/.'
         );
-      }, INITIALIZATION_TIMEOUT_MS);
-    };
+      }
+    }, INITIALIZATION_TIMEOUT_MS);
 
     const onState = (event: Event) => {
       const detail = (event as CustomEvent<PushStateDetail>).detail;
-      if (!detail) return;
+      if (!detail || !active) return;
       lastObservedState = detail.state;
       if (detail.state !== 'loading' && detail.state !== 'registering') {
         stopInitializationWatchdog();
@@ -82,56 +74,50 @@ export function PushNotificationsCard() {
       setError(detail.state === 'error' ? detail.message ?? 'Push setup failed.' : null);
     };
     const onMessage = () => {
+      if (!active) return;
       setMessage('A new notification arrived while this page was open. It is also saved in your inbox.');
-    };
-    const onScriptLoad = () => {
-      if (!window.iLearnPush) {
-        failInitialization('The Firebase script loaded but did not expose the I-LEARN push interface.');
-        return;
-      }
-      void window.iLearnPush.refresh().catch((cause) => {
-        failInitialization(cause instanceof Error ? cause.message : 'Firebase initialization failed.');
-      });
-    };
-    const onScriptError = () => {
-      failInitialization('The Firebase browser module could not be loaded from this site.');
     };
 
     window.addEventListener('i-learn:push-state', onState);
     window.addEventListener('i-learn:push-message', onMessage);
 
-    if (window.iLearnPush) {
-      startInitializationWatchdog();
-      void window.iLearnPush.refresh().catch((cause) => {
-        failInitialization(cause instanceof Error ? cause.message : 'Firebase initialization failed.');
-      });
-    } else {
-      const existingScript = document.getElementById(SCRIPT_ID) as HTMLScriptElement | null;
-      const script = existingScript ?? document.createElement('script');
-      script.addEventListener('load', onScriptLoad, { once: true });
-      script.addEventListener('error', onScriptError, { once: true });
-      startInitializationWatchdog();
-
-      if (!existingScript) {
-        script.id = SCRIPT_ID;
-        script.type = 'module';
-        script.src = '/firebase-messaging-client.js';
-        document.head.appendChild(script);
+    const loadFirebaseModule = async () => {
+      try {
+        // Dynamic import lets the browser report module-graph errors (including
+        // blocked Firebase CDN imports) directly to this component. A script
+        // element's load event was not precise enough to diagnose this failure.
+        const moduleUrl = new URL('/firebase-messaging-client.js', window.location.origin).href;
+        const loaded = await import(/* webpackIgnore: true */ moduleUrl) as PushBridge;
+        if (!active) return;
+        if (
+          !loaded ||
+          typeof loaded.enable !== 'function' ||
+          typeof loaded.disable !== 'function' ||
+          typeof loaded.refresh !== 'function'
+        ) {
+          throw new Error('The Firebase module loaded, but its enable/disable/refresh exports were missing.');
+        }
+        bridgeRef.current = loaded;
+        await loaded.refresh();
+      } catch (cause) {
+        const detail = cause instanceof Error ? cause.message : String(cause);
+        failInitialization('Firebase module import failed: ' + detail);
       }
-      // An existing script may have failed before this component mounted. The
-      // watchdog turns that stale-tag case into a visible error instead of an
-      // endless disabled loading state.
-    }
+    };
+
+    void loadFirebaseModule();
 
     return () => {
+      active = false;
       stopInitializationWatchdog();
+      bridgeRef.current = null;
       window.removeEventListener('i-learn:push-state', onState);
       window.removeEventListener('i-learn:push-message', onMessage);
     };
   }, []);
 
   async function toggle() {
-    const bridge = window.iLearnPush;
+    const bridge = bridgeRef.current;
     if (!bridge) {
       setError('Firebase is still loading. Refresh this page and try again.');
       setState('error');
