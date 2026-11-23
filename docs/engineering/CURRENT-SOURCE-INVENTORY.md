@@ -18,7 +18,12 @@ This is a source-tree inventory, not a claim that each listed page or API flow h
 
 `academic`, `admissions`, `announcements`, `attendance`, `audit`, `auth`, `elections`, `enrollment`, `excuses`, `faith`, `finance`, `grading`, `health`, `media`, `network`, `notifications`, `portal`, `profiles`, `students`, `tasks`, `tenancy`, `users`.
 
-The older `apps/api/src/modules/README.md` contains a stale module map (it references planned modules such as `lms`, `hr`, `formation`, `comms`, `compliance`, and `analytics` that do not appear as current API module directories, while omitting several current directories). Refresh this map after route/controller inventory is complete; do not treat the older table as authoritative.
+The module map in `apps/api/src/modules/README.md` was refreshed on
+2026-11-23 to match the current 22 API module directories and controller
+entry points. That README is a source inventory, not proof that every route
+or permission has passed integration tests. The inventory baseline above still
+points to its original 2026-11-19 inspected ref; use the current PR head for
+present-day source details.
 
 ## Web route inventory by workspace
 
