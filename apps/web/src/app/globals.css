@@ -236,6 +236,11 @@ body {
     line-height: 1.22;
   }
 
+  .workspace-content [data-workspace-stat-card] [data-workspace-kpi] {
+    font-size: clamp(1.125rem, 4.5vw, 1.5rem);
+    line-height: 1.05;
+  }
+
   /* Stack form grids and keep compact metric grids to two readable columns. */
   .workspace-content [class~="grid-cols-2"] {
     grid-template-columns: minmax(0, 1fr) !important;
