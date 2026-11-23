@@ -224,7 +224,7 @@ export function OverviewPanel() {
                     </p>
                   ) : (
                     <>
-                      <p className="text-[32px] leading-none font-semibold tracking-tight tabular-nums">
+                      <p className="text-kpi font-bold tracking-tight text-ink tabular-nums">
                         {percent(attendance.rate)}
                       </p>
                       <p className="mt-1 text-[12px] text-ink-3">
