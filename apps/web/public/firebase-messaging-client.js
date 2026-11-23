@@ -1,7 +1,7 @@
 import { getApps, initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {
   getMessaging,
-  isWindowSupported,
+  isSupported,
   onMessage,
   onRegistered,
   onUnregistered,
@@ -89,7 +89,7 @@ async function initialize() {
   if (initialization) return initialization;
 
   initialization = (async () => {
-    const supported = await isWindowSupported();
+    const supported = await isSupported();
     if (!supported) {
       emit('unsupported', { message: 'This browser does not support web push notifications.' });
       return false;
