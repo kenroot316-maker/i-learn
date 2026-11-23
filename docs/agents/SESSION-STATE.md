@@ -6,53 +6,61 @@ block on every stop. Keep it short and factual.
 
 ## Last checkpoint
 
-- **2026-11-23 — PR #33 exact-head recheck.** Branch
+- **2026-11-23 — PR #33 exact-head and Preview review.** Branch
   `feat/whole-school-operating-system-upgrade`, head
-  `ad8a44d6fa916ca73d5968355964362c4ac1cbea`; PR #33 remains draft/open,
+  `64dbb09378cb9a6f4b23bf8703c3b1262cf35f1f`; PR #33 remains draft/open,
   unmerged, and based on PR #32's tenant-scope branch (189 changed files).
   Production remains untouched.
-- **GitHub Actions is still blocked before execution.** Exact-head run
-  `45095321053` failed in the verification job with `runner_id: 0`,
+- **GitHub Actions remains blocked before execution.** Exact-head run
+  `45095785198` failed in the verification job with `runner_id: 0`,
   blank runner name, and zero steps; seeded PostgreSQL/browser job skipped.
-  No typecheck, Jest, build, RLS matrix, or browser tests ran. Check GitHub
-  personal-account Billing at `https://github.com/settings/billing` for
-  Actions included compute, budgets, and payment method. The push-trigger
-  change (push on main, PR on pull_request) prevents duplicate branch runs
+  No typecheck, Jest, build, RLS matrix, or browser tests ran. Owner must check
+  GitHub personal-account Billing at `https://github.com/settings/billing`
+  for Actions included compute, budgets, and payment method. Push-trigger
+  reduction (push on main, PR on pull_request) avoids duplicate branch runs
   but does not resolve this runner gate.
-- **Exact-head Vercel Preview is deployed.** Frontend READY:
-  `https://i-learn-few254z0o-aass-3547.vercel.app`; API READY:
-  `https://i-learn-g9hvcxl1s-aass-3547.vercel.app`. GitHub Vercel statuses
-  are success for both projects on this exact SHA. Frontend build log records
-  successful compilation and TypeScript completion; API build log records
-  deployment completion. GET API `/v1/health` returned HTTP 200 with
-  `status: ok` and `db: up`; frontend `/` and `/sign-in` returned HTTP 200.
-  This is build/basic reachability evidence only, not authenticated role
-  workflow or cross-tenant verification.
-- **Preview follow-up remains open.** An isolated Neon PR-test branch had its
-  missing model table/column schema repaired and reconciled against the Prisma
-  model inventory. It has sparse fixtures (no students, sections, enrollments,
-  payments, or refunds); blank domain lists can therefore be expected. The
-  dashboard retest outcome after the schema repair has not yet been recorded.
+- **Exact-head Preview deployed successfully.** Frontend READY:
+  `https://i-learn-ndgzku375-aass-3547.vercel.app`; API READY:
+  `https://i-learn-lh2dimhkg-aass-3547.vercel.app`. Both are for commit
+  `64dbb09378cb9a6f4b23bf8703c3b1262cf35f1f`. API `/v1/health` returned
+  HTTP 200 with `status: ok` and `db: up`. Prior same-head frontend `/`
+  and `/sign-in` checks returned HTTP 200. These are reachability checks,
+  not authenticated role or tenant/privacy verification.
+- **Preview environment-variable visibility hardened.** The branch-scoped
+  `DATABASE_URL` was converted in place from readable encrypted storage to
+  Vercel's non-readable `sensitive`/Secret type. Its value, Preview-only
+  target and feature-branch scope were preserved. `FIREBASE_SERVICE_ACCOUNT_JSON`
+  was already sensitive. Re-read metadata confirms both variables are Secret,
+  target only Preview, and have no remaining `readable-secret` issue. No
+  Production variable was read, created, or changed.
+- **Isolated DB and admissions status.** The Neon PR-test branch has the
+  missing model table/column schema repair; it remains sparse (no students,
+  sections, enrollments, payments, or refunds). The admissions upload fix wraps
+  the full tenant transaction and has regression specs for transactional
+  failure/commit rejection, successful file retention and DB-backed uploads.
+  CI has not executed those tests.
 - **Firebase push evidence remains qualified.** Preview registration and a real
   desktop push were manually observed; inbox records were confirmed for Campus
   Admin, Student, Parent and Faculty. Only one physical browser/device was
   available, and its FID moved between test users, so simultaneous independent
   device registrations remain unverified.
-- **Admissions upload compensation source fix is present.** The outer cleanup
-  wrapper surrounds the full tenant transaction; the spec covers a later
-  transactional write failure, transaction-commit rejection, successful file
-  retention, and DB-backed uploads. These tests have not executed because CI
-  has not started a runner.
+- **Dependency/security follow-up.** Vercel's install output reported 18
+  moderate npm audit advisories but did not include advisory details in the
+  captured build output. Do not run a blind `npm audit fix --force`; inspect
+  the full audit report and dependency paths before selecting updates.
+  Vercel's Security Review findings endpoint returned 404 for this team, so
+  no findings result is available from that product.
 - **Build/security boundary.** Vercel Sandbox creation was previously blocked
   by Hobby snapshot-storage quota (HTTP 402); no snapshots or billing settings
-  were changed. The historical development-host compromise/credential warning
-  still requires owner revalidation. Do not build/release from an untrusted
-  host. No local build/test, shared or production DB operation, merge, or
-  Production deployment was performed in this session.
+  were changed. Historical development-host compromise/credential warning
+  still requires owner revalidation. No local build/test, shared or production
+  DB operation, merge, or Production deployment was performed.
 - **Next release gates.** Owner checks Actions usage/billing and endpoint
-  cleanup/credential rotation; then run the complete suite on an exact head,
-  retest authenticated role workflows and tenant/privacy negatives, and
-  reconcile outstanding audit/permission policy decisions before release.
+  cleanup/credential rotation; obtain a complete npm audit report; run typecheck,
+  unit tests, builds, disposable PostgreSQL/RLS and browser checks on one exact
+  head; retest authenticated role workflows and cross-tenant privacy negatives;
+  reconcile audit/profile/family/welfare/retention policy decisions before
+  requesting release approval.
 
 ## Historical checkpoints
 
