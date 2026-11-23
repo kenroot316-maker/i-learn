@@ -52,10 +52,10 @@ const config: Config = {
         "card-title": ["0.9375rem", { lineHeight: "1.4", fontWeight: "600" }],
         body: ["0.875rem", { lineHeight: "1.5" }],
         "body-lg": ["0.9375rem", { lineHeight: "1.55" }],
-        table: ["0.8125rem", { lineHeight: "1.45" }],
+        table: ["0.875rem", { lineHeight: "1.45" }],
         label: ["0.8125rem", { lineHeight: "1.35", fontWeight: "600" }],
         meta: ["0.75rem", { lineHeight: "1.4" }],
-        kpi: ["1.875rem", { lineHeight: "1.05", letterSpacing: "-0.03em", fontWeight: "700" }],
+        kpi: ["clamp(1.5rem, 2.2vw, 1.875rem)", { lineHeight: "1.05", letterSpacing: "-0.03em", fontWeight: "700" }],
       },
       borderRadius: {
         apple: '10px',
