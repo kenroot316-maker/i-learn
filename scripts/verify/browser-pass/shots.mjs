@@ -298,7 +298,7 @@ async function main() {
       role: 'superadmin',
       path: '/admin',
       label: 'superadmin-module-directory',
-      expect: /Welcome back[\s\S]*All platform modules/;
+      expect: /Welcome back[\s\S]*All platform modules/,
     },
     {
       role: 'superadmin',
