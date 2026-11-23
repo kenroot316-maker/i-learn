@@ -107,8 +107,8 @@ export function AppShell({ portal, children }: { portal: PortalKey; children: Re
         <SuspensionBanner />
 
         {/* Content */}
-        <main className="flex-1">
-          <div className="mx-auto max-w-[1440px] px-4 py-7 sm:px-8 sm:py-9">{children}</div>
+        <main className="workspace-content min-w-0 flex-1">
+          <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8 lg:py-9">{children}</div>
         </main>
       </div>
     </div>
@@ -406,16 +406,16 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <div className="mb-7 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="text-[28px] font-semibold tracking-tight text-ink">{title}</h1>
-        {sub && <p className="mt-1 text-[15px] text-ink-2">{sub}</p>}
+        <h1 className="text-page-title font-bold tracking-tight text-ink max-sm:text-[24px]">{title}</h1>
+        {sub && <p className="mt-1.5 max-w-3xl text-body text-ink-2">{sub}</p>}
       </div>
-      {/* `min-w-0 flex-wrap`, not `shrink-0`: this row already wraps, but the action
-          group itself did not, so a header with five buttons (measured 493px on
-          /faculty/tasks/[id] at a 400px viewport, 2026-10-14) pushed the whole page
-          sideways instead of breaking onto a second line. */}
-      {actions && <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && (
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
+          {actions}
+        </div>
+      )}
     </div>
   );
 }
