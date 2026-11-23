@@ -1,9 +1,13 @@
 name: I-LEARN CI
 
 on:
+  # Pull-request head branches are validated by pull_request below. Restrict
+  # push runs to main so each feature commit does not start the same full CI
+  # workflow twice (push + pull_request), consuming duplicate private-runner
+  # compute and racing the shared concurrency group.
   push:
     branches:
-      - "**"
+      - main
   pull_request:
     branches:
       - "**"
