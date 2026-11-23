@@ -40,6 +40,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import { createWriteStream, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { EXPECTED_ROLES, ROLES } from './route-list.mjs';
 
 // Chrome will not reliably accept a relative --user-data-dir; make it absolute.
 const OUT = resolve(process.argv[2] ?? '.browser-pass');
@@ -149,14 +150,13 @@ async function main() {
 
   // 1. sessions ------------------------------------------------------------
   const roles = {};
-  for (const [name, email] of [
-    ['admin', 'campusadmin@aass.local'],
-    ['superadmin', 'superadmin@aass.local'],
-    ['faculty', 'faculty@aass.local'],
-    ['student', 'juan@aass.local'],
-    ['parent', 'parent@aass.local'],
-  ]) {
+  for (const [name, email] of Object.entries(ROLES)) {
     const r = await login(email);
+    const expectedRole = EXPECTED_ROLES[name];
+    if (!r?.accessToken || !r?.user) throw new Error(`login ${name} (${email}) returned no session`);
+    if (!expectedRole || r.user.role !== expectedRole) {
+      throw new Error(`login ${name} expected ${expectedRole ?? 'a declared role'}, received ${r.user.role}`);
+    }
     roles[name] = { token: r.accessToken, tenant: r.user.campusId ?? 'hr-main', user: r.user };
     console.log(`login ok: ${name} (${r.user.role})`);
   }
@@ -229,9 +229,71 @@ async function main() {
     );
     if (!ids.child) console.log('  !! no child resolved — the parent route will be SKIPPED');
   }
+  {
+    const a = roles.admin;
+    const campuses = pickList((await api('/tenancy/campuses', a.token, a.tenant)).body);
+    ids.campus = campuses.find((campus) => campus.id)?.id ?? null;
+    if (!ids.campus) console.log('  !! no campus resolved — campus detail route will be SKIPPED');
+  }
+  {
+    const r = roles.registrar;
+    const students = pickList((await api('/enrollment/students', r.token, r.tenant)).body);
+    ids.registrarStudent = students.find((student) => student.id)?.id ?? null;
+    const applications = pickList(
+      (await api('/admissions/applications?take=25&skip=0', r.token, r.tenant)).body,
+    );
+    ids.application = applications.find((application) => application.id)?.id ?? null;
+    if (!ids.registrarStudent) console.log('  !! no registrar learner resolved — student detail route will be SKIPPED');
+    if (!ids.application) console.log('  !! no application resolved — admissions detail route will be SKIPPED');
+  }
 
   // 3. route plan ----------------------------------------------------------
   const plan = [
+    { role: 'admin', path: '/admin', label: 'campus-admin-home', expect: /Welcome back/ },
+    { role: 'admin', path: '/admin/campuses', label: 'campus-admin-campus-directory' },
+    { role: 'admin', path: '/admin/school-controls', label: 'campus-admin-school-controls' },
+    { role: 'admin', path: '/admin/users', label: 'campus-admin-users' },
+    { role: 'admin', path: '/admin/staff', label: 'campus-admin-staff' },
+    { role: 'admin', path: '/admin/announcements', label: 'campus-admin-announcements' },
+    { role: 'admin', path: '/admin/audit', label: 'campus-admin-audit' },
+    { role: 'admin', path: '/admin/attendance', label: 'campus-admin-attendance' },
+    ids.campus && { role: 'admin', path: `/admin/campuses/${ids.campus}`, label: 'campus-admin-campus-detail' },
+
+    { role: 'hr', path: '/admin', label: 'hr-officer-home', expect: /Welcome back/ },
+    { role: 'hr', path: '/admin/network', label: 'hr-officer-network' },
+    { role: 'hr', path: '/admin/staff', label: 'hr-officer-staff' },
+
+    { role: 'registrar', path: '/registrar', label: 'registrar-home', expect: /Registrar/ },
+    { role: 'registrar', path: '/registrar/academic', label: 'registrar-academic-setup' },
+    { role: 'registrar', path: '/registrar/admissions', label: 'registrar-admissions' },
+    { role: 'registrar', path: '/registrar/enrollment', label: 'registrar-enrollment' },
+    { role: 'registrar', path: '/registrar/students', label: 'registrar-student-directory' },
+    { role: 'registrar', path: '/registrar/approvals', label: 'registrar-approvals' },
+    { role: 'registrar', path: '/registrar/reports', label: 'registrar-reports' },
+    ids.registrarStudent && { role: 'registrar', path: `/registrar/students/${ids.registrarStudent}`, label: 'registrar-student-detail' },
+    ids.application && { role: 'registrar', path: `/registrar/admissions/${ids.application}`, label: 'registrar-admission-detail' },
+
+    { role: 'principal', path: '/registrar', label: 'principal-home', expect: /Registrar/ },
+    { role: 'principal', path: '/registrar/academic', label: 'principal-academic-oversight' },
+    { role: 'principal', path: '/registrar/reports', label: 'principal-reports' },
+    { role: 'dean', path: '/registrar', label: 'dean-home', expect: /Registrar/ },
+    { role: 'dean', path: '/registrar/academic', label: 'dean-academic-oversight' },
+    { role: 'dean', path: '/registrar/reports', label: 'dean-reports' },
+
+    { role: 'accounting', path: '/finance', label: 'accounting-home' },
+    { role: 'accounting', path: '/finance/fees', label: 'accounting-fees' },
+    { role: 'accounting', path: '/finance/assessments', label: 'accounting-assessments' },
+    { role: 'accounting', path: '/finance/payments', label: 'accounting-payments' },
+    { role: 'accounting', path: '/finance/reports', label: 'accounting-reports' },
+
+    { role: 'ffc', path: '/faith', label: 'ffc-home', expect: /Faith Formation/ },
+    { role: 'ffc', path: '/faith/sacraments', label: 'ffc-sacraments' },
+    { role: 'ffc', path: '/faith/retreats', label: 'ffc-retreats' },
+    { role: 'ffc', path: '/faith/service', label: 'ffc-service-hours' },
+    { role: 'ffc', path: '/faith/reports', label: 'ffc-reports' },
+
+    { role: 'northadmin', path: '/admin', label: 'north-campus-admin-home', expect: /Welcome back/ },
+
     {
       role: 'superadmin',
       path: '/admin',
@@ -283,18 +345,34 @@ async function main() {
     { role: 'faculty', path: '/notifications', label: 'faculty-notifications' },
     { role: 'student', path: '/notifications', label: 'student-notifications' },
     { role: 'parent', path: '/notifications', label: 'parent-notifications' },
+    { role: 'faculty', path: '/faculty', label: 'faculty-home', expect: /Today|Academic oversight/ },
+    { role: 'faculty', path: '/faculty/classes', label: 'faculty-classes' },
+    { role: 'faculty', path: '/faculty/students', label: 'faculty-students' },
+    { role: 'faculty', path: '/faculty/gradebook', label: 'faculty-gradebook' },
+    { role: 'faculty', path: '/faculty/announcements', label: 'faculty-announcements' },
     { role: 'faculty', path: '/faculty/tasks', label: 'faculty-tasks' },
     ids.task && { role: 'faculty', path: `/faculty/tasks/${ids.task}`, label: 'faculty-task-board' },
     ids.task && { role: 'faculty', path: `/faculty/tasks/${ids.task}/grading`, label: 'faculty-task-grading' },
     ids.task && { role: 'faculty', path: `/faculty/tasks/${ids.task}/questions`, label: 'faculty-task-questions' },
     { role: 'faculty', path: '/faculty/attendance', label: 'faculty-attendance' },
     { role: 'faculty', path: '/scan', label: 'scan-kiosk' },
+    { role: 'student', path: '/student', label: 'student-home' },
+    { role: 'student', path: '/student/schedule', label: 'student-schedule' },
+    { role: 'student', path: '/student/grades', label: 'student-grades' },
+    { role: 'student', path: '/student/attendance', label: 'student-attendance' },
+    { role: 'student', path: '/student/fees', label: 'student-fees' },
+    { role: 'student', path: '/student/faith', label: 'student-faith' },
+    { role: 'student', path: '/student/announcements', label: 'student-announcements' },
     { role: 'student', path: '/student/tasks', label: 'student-tasks' },
     ids.studentTask && { role: 'student', path: '/student/tasks/' + ids.studentTask, label: 'student-task-detail', expect: new RegExp(String(ids.studentTaskTitle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) },
     { role: 'student', path: '/vote', label: 'vote-list' },
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}`, label: 'vote-election-page' },
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}/ballot`, label: 'vote-ballot' },
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}/results`, label: 'vote-results' },
+    { role: 'parent', path: '/parent', label: 'parent-home' },
+    { role: 'parent', path: '/parent/children', label: 'parent-children' },
+    { role: 'parent', path: '/parent/payments', label: 'parent-payments' },
+    { role: 'parent', path: '/parent/announcements', label: 'parent-announcements' },
     ids.child && {
       role: 'parent',
       path: `/parent/children/${ids.child}`,
