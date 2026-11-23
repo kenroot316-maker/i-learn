@@ -203,5 +203,8 @@ async function refresh() {
   return ready;
 }
 
-window.iLearnPush = { enable, disable, refresh };
+export { enable, disable, refresh };
+
+// Initialize the Firebase capability as soon as this module is imported.
+// The page awaits the module import, so any startup exception is reported there.
 void initialize();
