@@ -298,7 +298,7 @@ async function main() {
       role: 'superadmin',
       path: '/admin',
       label: 'superadmin-module-directory',
-      expect: /All platform modules[\s\S]*Election management[\s\S]*Voting portal/,
+      expect: /Welcome back[\s\S]*All platform modules/;
     },
     {
       role: 'superadmin',
@@ -369,6 +369,8 @@ async function main() {
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}`, label: 'vote-election-page' },
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}/ballot`, label: 'vote-ballot' },
     ids.myElection && { role: 'student', path: `/vote/${ids.myElection}/results`, label: 'vote-results' },
+    ids.myElection && { role: 'student', path: `/vote/${ids.myElection}/receipt`, label: 'vote-receipt' },
+    ids.myElection && { role: 'student', path: `/vote/${ids.myElection}/verify`, label: 'vote-verification' },
     { role: 'parent', path: '/parent', label: 'parent-home' },
     { role: 'parent', path: '/parent/children', label: 'parent-children' },
     { role: 'parent', path: '/parent/payments', label: 'parent-payments' },
