@@ -154,19 +154,19 @@ export default function AdminOverviewPage() {
 
   return (
     <div className="space-y-8">
-      <section className="flex flex-col justify-between gap-5 rounded-2xl border border-hairline bg-white p-5 sm:flex-row sm:items-center sm:p-7">
+      <section className="flex min-w-0 flex-col gap-4 border-b border-hairline pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold tracking-[0.12em] text-ink-3 uppercase">Network control center</span>
-            <span className="h-1 w-1 rounded-full bg-ink-3" />
-            <span className="text-[12px] text-ink-3">{campuses.length} {campuses.length === 1 ? 'campus' : 'campuses'} in your network</span>
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-meta font-semibold tracking-[0.08em] text-ink-3 uppercase">
+            <span>Network control center</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-medium tracking-normal normal-case">{campuses.length} {campuses.length === 1 ? 'campus' : 'campuses'}</span>
           </div>
-          <h1 className="text-[26px] leading-tight font-bold tracking-tight text-ink sm:text-[30px]">Welcome back, {firstName}</h1>
-          <p className="mt-2 max-w-2xl text-[14px] leading-6 text-ink-2">
-            Your network at a glance. Review campus coverage, account access and the latest activity.
+          <h1>Welcome back, {firstName}</h1>
+          <p className="mt-2 max-w-2xl text-body text-ink-2">
+            Review campus coverage, account access and the latest network activity.
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
           <Button variant="secondary" size="md" onClick={() => setNonce((n) => n + 1)}>
             <Icon name="refresh" className="h-4 w-4" /> Refresh overview
           </Button>
@@ -188,7 +188,7 @@ export default function AdminOverviewPage() {
       <section aria-label="Network summary">
         <div className="mb-3 flex items-end justify-between gap-3">
           <div>
-            <h2 className="text-[17px] font-semibold tracking-tight text-ink">Network summary</h2>
+            <h2>Network summary</h2>
             <p className="mt-0.5 text-[13px] text-ink-3">The key numbers to orient your day</p>
           </div>
           <span className="text-[11px] font-medium text-ink-3">Live overview</span>
@@ -205,28 +205,19 @@ export default function AdminOverviewPage() {
         </div>
       </section>
 
-      <section>
-        <div className="mb-3">
-          <h2 className="text-[17px] font-semibold tracking-tight text-ink">Quick actions</h2>
-          <p className="mt-0.5 text-[13px] text-ink-3">Go straight to the work you do most</p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {quickActions.map((action) => (
-            <Link href={action.href} key={action.href} className="group min-w-0">
-              <Card className="flex h-full min-h-[112px] items-start gap-3 p-4 transition-all duration-150 group-hover:-translate-y-0.5 group-hover:border-ink-3 group-hover:shadow-apple">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface text-ink">
-                  <Icon name={action.icon} className="h-[19px] w-[19px]" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[14px] font-semibold text-ink">{action.title}</span>
-                  <span className="mt-1 block text-[12px] leading-5 text-ink-3">{action.description}</span>
-                </span>
-                <Icon name="arrowRight" className="mt-1 h-4 w-4 shrink-0 text-ink-3 transition-transform group-hover:translate-x-0.5" />
-              </Card>
-            </Link>
-          ))}
-        </div>
-      </section>
+      <nav aria-label="Common administration actions" className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2 border-b border-hairline pb-5">
+        <span className="mr-1 text-label font-semibold text-ink-2">Common actions</span>
+        {quickActions.map((action) => (
+          <Link
+            href={action.href}
+            key={action.href}
+            className="inline-flex items-center gap-1.5 py-1 text-body font-semibold text-brand transition-colors hover:text-accent"
+          >
+            {action.title}
+            <Icon name="arrowRight" className="h-3.5 w-3.5" />
+          </Link>
+        ))}
+      </nav>
 
       {user?.role === 'SUPER_ADMIN' && (
         <section aria-label="All platform modules">
@@ -244,7 +235,7 @@ export default function AdminOverviewPage() {
               Configure campus modules
             </Link>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="overflow-hidden rounded-2xl border border-hairline bg-white divide-y divide-hairline">
             {visiblePlatformModules.map((module) => {
               const href = module.available
                 ? module.href
@@ -252,22 +243,21 @@ export default function AdminOverviewPage() {
                   ? `/admin/campuses/${activeCampus.id}`
                   : '/admin/campuses';
               return (
-                <Link href={href} key={module.title} className="group min-w-0">
-                  <Card className="flex h-full min-h-[116px] items-start gap-3 p-4 transition-all duration-150 group-hover:-translate-y-0.5 group-hover:border-ink-3 group-hover:shadow-apple">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface text-ink">
-                      <Icon name={module.icon} className="h-[19px] w-[19px]" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[14px] font-semibold text-ink">{module.title}</span>
-                      <span className="mt-1 block text-[12px] leading-5 text-ink-3">{module.description}</span>
-                      <span className="mt-2 inline-flex">
-                        <Badge tone={module.available ? 'green' : 'gray'}>
-                          {module.available ? 'Available' : 'Enable in campus settings'}
-                        </Badge>
-                      </span>
-                    </span>
-                    <Icon name="arrowRight" className="mt-1 h-4 w-4 shrink-0 text-ink-3 transition-transform group-hover:translate-x-0.5" />
-                  </Card>
+                <Link
+                  href={href}
+                  key={module.title}
+                  className="flex min-w-0 flex-col gap-2 px-4 py-3.5 transition-colors hover:bg-surface/60 sm:flex-row sm:items-center sm:gap-5 sm:px-5"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-card-title font-semibold text-ink">{module.title}</span>
+                    <span className="mt-0.5 block text-body text-ink-2">{module.description}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
+                    <Badge tone={module.available ? 'green' : 'gray'}>
+                      {module.available ? 'Available' : 'Enable in campus settings'}
+                    </Badge>
+                    <Icon name="chevronRight" className="h-4 w-4 text-ink-3" />
+                  </span>
                 </Link>
               );
             })}
@@ -306,7 +296,7 @@ export default function AdminOverviewPage() {
                     ].filter(Boolean).length} core steps ready
                   </Badge>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="divide-y divide-hairline">
                   {[
                     {
                       title: 'Configure academic levels',
@@ -345,7 +335,7 @@ export default function AdminOverviewPage() {
                       href: '/admin/elections',
                     }] : []),
                   ].map((step) => (
-                    <Link key={step.title} href={step.href} className="flex items-start justify-between gap-3 rounded-xl border border-hairline px-3.5 py-3 transition-colors hover:bg-surface">
+                    <Link key={step.title} href={step.href} className="flex min-w-0 items-start justify-between gap-3 py-3 transition-colors hover:bg-surface/60">
                       <span className="min-w-0">
                         <span className="block text-[13px] font-semibold text-ink">{step.title}</span>
                         <span className="mt-1 block text-[12px] leading-5 text-ink-3">{step.body}</span>
@@ -377,7 +367,7 @@ export default function AdminOverviewPage() {
                 <div className="flex items-end justify-between gap-3">
                   <div>
                     <p className="text-[12px] text-ink-3">Account availability</p>
-                    <p className="mt-1 text-[25px] font-bold tracking-tight text-ink tabular-nums">
+                    <p className="mt-1 text-kpi font-bold tracking-tight text-ink tabular-nums">
                       {activeAccounts.toLocaleString()}
                       <span className="ml-1.5 text-[13px] font-medium text-ink-3">of {users.length.toLocaleString()} active</span>
                     </p>
@@ -396,8 +386,8 @@ export default function AdminOverviewPage() {
 
               <div className="mt-5">
                 <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-[13px] font-semibold text-ink">People by role</h3>
-                  <span className="text-[11px] text-ink-3">{roleCounts.length} role types</span>
+                  <h3 className="text-label font-semibold text-ink">People by role</h3>
+                  <span className="text-meta text-ink-3">{roleCounts.length} role types</span>
                 </div>
                 {roleCounts.length === 0 ? (
                   <EmptyState icon="users" title="No accounts yet" body="Invite a staff member to start building the team." />
@@ -406,8 +396,8 @@ export default function AdminOverviewPage() {
                     {roleCounts.map(({ role, count }) => (
                       <div key={role} className="min-w-0">
                         <div className="mb-1.5 flex items-center justify-between gap-3">
-                          <span className="truncate text-[12px] font-medium text-ink-2">{shortRole(role)}</span>
-                          <span className="text-[12px] font-semibold text-ink tabular-nums">{count}</span>
+                          <span className="truncate text-label font-medium text-ink-2">{shortRole(role)}</span>
+                          <span className="text-label font-semibold text-ink tabular-nums">{count}</span>
                         </div>
                         <div className="h-2 overflow-hidden rounded-full bg-surface">
                           <div className="h-full rounded-full bg-ink" style={{ width: (count / maxRoleCount) * 100 + '%' }} />
@@ -436,7 +426,7 @@ export default function AdminOverviewPage() {
               <div className="flex items-end justify-between gap-3">
                 <div>
                   <p className="text-[12px] text-ink-3">Enabled campuses</p>
-                  <p className="mt-1 text-[28px] font-bold tracking-tight text-ink tabular-nums">
+                  <p className="mt-1 text-kpi font-bold tracking-tight text-ink tabular-nums">
                     {faithCampuses}<span className="ml-1.5 text-[14px] font-medium text-ink-3">/ {campuses.length}</span>
                   </p>
                 </div>
