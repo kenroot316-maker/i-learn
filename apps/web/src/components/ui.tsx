@@ -697,8 +697,9 @@ export function StatCard({
   hint?: string;
 }) {
   return (
-    <Card className="p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-3">
+    <div data-workspace-stat-card className="min-w-0">
+      <Card className="h-full p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-label font-semibold text-ink-2">{label}</p>
           <p className="mt-1.5 text-kpi font-bold tracking-tight text-ink tabular-nums">
@@ -711,8 +712,9 @@ export function StatCard({
             <Icon name={icon} className="h-[18px] w-[18px]" />
           </div>
         )}
-      </div>
-    </Card>
+        </div>
+      </Card>
+    </div>
   );
 }
 
