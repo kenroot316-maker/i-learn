@@ -1,4 +1,4 @@
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+import { getApps, initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {
   getMessaging,
   isWindowSupported,
@@ -20,7 +20,12 @@ const firebaseConfig = {
 
 const VAPID_KEY = 'BJ61v3yIH2p2DEU-RnEa42ubcdanBja1YgT7bXebUBtfp7Rtvd8FFtuVXENNTjgVk5A1Gf-2kGljzUqNk6WhclE';
 const INSTALLATION_ENDPOINT = '/v1/notifications/push-installation';
-const app = initializeApp(firebaseConfig);
+const FIREBASE_APP_NAME = 'i-learn-push';
+
+function getFirebaseApp() {
+  const existingApp = getApps().find((candidate) => candidate.name === FIREBASE_APP_NAME);
+  return existingApp ?? initializeApp(firebaseConfig, FIREBASE_APP_NAME);
+}
 
 let messaging = null;
 let initialization = null;
@@ -90,7 +95,7 @@ async function initialize() {
       return false;
     }
 
-    messaging = getMessaging(app);
+    messaging = getMessaging(getFirebaseApp());
     onRegistered(messaging, (fid) => {
       saveInstallation(fid).catch((error) => {
         emit('error', { message: error instanceof Error ? error.message : 'Browser registration failed.' });
