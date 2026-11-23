@@ -90,7 +90,7 @@ because it is read at a distance. Those are intentional exceptions.
   domain-specific formatting. Typography changes must never change values or
   rounding.
 
-The signed-in workspace layer enforces heading and table hierarchy across every role portal. Tiny legacy 10–11px utilities are lifted to 12px in workspaces; public, voting, and scan surfaces remain outside this rule. Two-column forms stack to one column on narrow screens, and compact three/four-column summaries reduce to two columns. Mobile fields remain at least 16px to avoid iOS Safari input zoom.
+The signed-in workspace layer enforces heading and table hierarchy across every role portal. Tiny legacy 10–11px utilities are lifted to 12px in workspaces; public, voting, and scan surfaces remain outside this rule. Two-column forms stack to one column on narrow screens, compact three/four-column summaries reduce to two columns, and StatCard metric groups deliberately use two columns on phones. Mobile fields remain at least 16px to avoid iOS Safari input zoom.
 
 ## 4. Spacing and layout
 
