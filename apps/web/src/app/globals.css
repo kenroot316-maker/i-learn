@@ -222,6 +222,14 @@ body {
   line-height: 1.45 !important;
 }
 
+/* Metric cards are a paired reading unit on phones, rather than a long single
+   column. Form grids remain stacked; this selector only targets StatCard grids. */
+@media (max-width: 639px) {
+  .workspace-content .grid:has(> [data-workspace-stat-card]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
 @media (max-width: 639px) {
   .workspace-content :where(h1) {
     font-size: 24px;
