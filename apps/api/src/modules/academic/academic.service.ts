@@ -257,20 +257,20 @@ export class AcademicService {
     if (endsAt <= startsAt) {
       throw new BadRequestException('The school year must end after it starts.');
     }
-    let year;
-    try {
-      year = await withTenant(this.prisma, campusId, (tx) =>
-        tx.academicYear.create({
+    return withTenant(this.prisma, campusId, async (tx) => {
+      let year;
+      try {
+        year = await tx.academicYear.create({
           data: { campusId, code: dto.code.trim(), startsAt, endsAt },
-        }),
-      );
-    } catch (error) {
-      throw this.mapWriteError(error, 'An academic year with that code already exists.');
-    }
-    await this.record(campusId, caller, 'academic_year.created', 'AcademicYear', year.id, {
-      code: year.code,
+        });
+      } catch (error) {
+        throw this.mapWriteError(error, 'An academic year with that code already exists.');
+      }
+      await this.record(tx, campusId, caller, 'academic_year.created', 'AcademicYear', year.id, {
+        code: year.code,
+      });
+      return year;
     });
-    return year;
   }
 
   async createTerm(campusId: string, academicYearId: string, dto: CreateTermDto, caller: AuthUser) {
@@ -279,24 +279,24 @@ export class AcademicService {
     if (endsAt <= startsAt) {
       throw new BadRequestException('A term must end after it starts.');
     }
-    let term;
-    try {
-      term = await withTenant(this.prisma, campusId, async (tx) => {
-        const year = await tx.academicYear.findUnique({ where: { id: academicYearId } });
-        if (!year) throw new NotFoundException('Academic year not found');
-        return tx.term.create({
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const year = await tx.academicYear.findFirst({ where: { id: academicYearId, campusId } });
+      if (!year) throw new NotFoundException('Academic year not found');
+      let term;
+      try {
+        term = await tx.term.create({
           data: { campusId, academicYearId, type: dto.type, code: dto.code.trim(), startsAt, endsAt },
         });
+      } catch (error) {
+        throw this.mapWriteError(error, 'A term with that code already exists on this campus.');
+      }
+      await this.record(tx, campusId, caller, 'term.created', 'Term', term.id, {
+        code: term.code,
+        type: term.type,
+        academicYearId,
       });
-    } catch (error) {
-      throw this.mapWriteError(error, 'A term with that code already exists on this campus.');
-    }
-    await this.record(campusId, caller, 'term.created', 'Term', term.id, {
-      code: term.code,
-      type: term.type,
-      academicYearId,
+      return term;
     });
-    return term;
   }
 
   /* -------------------------------- sections ------------------------------- */
@@ -343,15 +343,24 @@ export class AcademicService {
   }
 
   async createSection(campusId: string, dto: CreateSectionDto, caller: AuthUser) {
-    let section;
-    try {
-      section = await withTenant(this.prisma, campusId, async (tx) => {
-        const academicYearId = dto.academicYearId ?? (await this.activeYearId(tx));
-        if (!academicYearId) {
-          throw new BadRequestException('Create an academic year before adding sections.');
-        }
-        if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId);
-        return tx.section.create({
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const academicYearId = dto.academicYearId ?? (await this.activeYearId(tx));
+      if (!academicYearId) {
+        throw new BadRequestException('Create an academic year before adding sections.');
+      }
+      // A foreign key only proves that the academic year exists; it does not
+      // prove that it belongs to this campus. Check ownership explicitly
+      // before creating the section so a caller cannot attach a local section
+      // to another tenant's year by supplying its ID.
+      const academicYear = await tx.academicYear.findFirst({
+        where: { id: academicYearId, campusId },
+        select: { id: true },
+      });
+      if (!academicYear) throw new NotFoundException('Academic year not found');
+      if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId, campusId);
+      let section;
+      try {
+        section = await tx.section.create({
           data: {
             campusId,
             academicYearId,
@@ -363,24 +372,19 @@ export class AcademicService {
             capacity: dto.capacity ?? 40,
           },
         });
+      } catch (error) {
+        throw this.mapWriteError(error, 'A section with that name already exists for this level.');
+      }
+      await this.record(tx, campusId, caller, 'section.created', 'Section', section.id, {
+        name: section.name,
+        gradeLevel: section.gradeLevel,
+        levelType: section.levelType,
       });
-    } catch (error) {
-      throw this.mapWriteError(error, 'A section with that name already exists for this level.');
-    }
-    await this.record(campusId, caller, 'section.created', 'Section', section.id, {
-      name: section.name,
-      gradeLevel: section.gradeLevel,
-      levelType: section.levelType,
+      return section;
     });
-    return section;
   }
 
   async updateSection(campusId: string, id: string, dto: UpdateSectionDto, caller: AuthUser) {
-    const before = await withTenant(this.prisma, campusId, (tx) =>
-      tx.section.findUnique({ where: { id }, select: { id: true, name: true, adviserId: true } }),
-    );
-    if (!before) throw new NotFoundException('Section not found');
-
     const data: Prisma.SectionUncheckedUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name.trim();
     if (dto.gradeLevel !== undefined) data.gradeLevel = dto.gradeLevel.trim();
@@ -389,21 +393,29 @@ export class AcademicService {
     if (dto.capacity !== undefined) data.capacity = dto.capacity;
     if (dto.adviserId !== undefined) data.adviserId = dto.adviserId;
 
-    let section;
-    try {
-      section = await withTenant(this.prisma, campusId, async (tx) => {
-        if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId);
-        return tx.section.update({ where: { id }, data });
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Section" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Section not found');
+      const before = await tx.section.findFirst({
+        where: { id, campusId },
+        select: { id: true, name: true, adviserId: true },
       });
-    } catch (error) {
-      throw this.mapWriteError(error, 'Another section already uses that name for this level.');
-    }
-    await this.record(campusId, caller, 'section.updated', 'Section', section.id, {
-      name: section.name,
-      adviserChanged: before.adviserId !== section.adviserId,
-      fields: Object.keys(data),
+      if (!before) throw new NotFoundException('Section not found');
+      if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId, campusId);
+      let section;
+      try {
+        section = await tx.section.update({ where: { id }, data });
+      } catch (error) {
+        throw this.mapWriteError(error, 'Another section already uses that name for this level.');
+      }
+      await this.record(tx, campusId, caller, 'section.updated', 'Section', section.id, {
+        name: section.name,
+        adviserChanged: before.adviserId !== section.adviserId,
+        fields: Object.keys(data),
+      });
+      return section;
     });
-    return section;
   }
 
   /* -------------------------------- subjects ------------------------------- */
@@ -437,10 +449,10 @@ export class AcademicService {
   }
 
   async createSubject(campusId: string, dto: CreateSubjectDto, caller: AuthUser) {
-    let subject;
-    try {
-      subject = await withTenant(this.prisma, campusId, (tx) =>
-        tx.subject.create({
+    return withTenant(this.prisma, campusId, async (tx) => {
+      let subject;
+      try {
+        subject = await tx.subject.create({
           data: {
             campusId,
             code: dto.code.trim().toUpperCase(),
@@ -449,16 +461,16 @@ export class AcademicService {
             gradeLevel: dto.gradeLevel.trim(),
             units: dto.units ?? null,
           },
-        }),
-      );
-    } catch (error) {
-      throw this.mapWriteError(error, 'A subject with that code already exists on this campus.');
-    }
-    await this.record(campusId, caller, 'subject.created', 'Subject', subject.id, {
-      code: subject.code,
-      name: subject.name,
+        });
+      } catch (error) {
+        throw this.mapWriteError(error, 'A subject with that code already exists on this campus.');
+      }
+      await this.record(tx, campusId, caller, 'subject.created', 'Subject', subject.id, {
+        code: subject.code,
+        name: subject.name,
+      });
+      return subject;
     });
-    return subject;
   }
 
   /** Faculty of this campus — used by the adviser + load pickers. */
@@ -565,32 +577,31 @@ export class AcademicService {
   }
 
   async createLoad(campusId: string, dto: CreateLoadDto, caller: AuthUser) {
-    let load;
-    try {
-      load = await withTenant(this.prisma, campusId, async (tx) => {
-        const section = await tx.section.findUnique({ where: { id: dto.sectionId } });
-        if (!section) throw new NotFoundException('Section not found');
-        const subject = await tx.subject.findUnique({ where: { id: dto.subjectId } });
-        if (!subject) throw new NotFoundException('Subject not found');
-        const term = await tx.term.findUnique({ where: { id: dto.termId } });
-        if (!term) throw new NotFoundException('Term not found');
-        let facultyName: string | null = null;
-        if (dto.facultyId) {
-          const faculty = await this.assertFaculty(tx, dto.facultyId);
-          facultyName = faculty.name;
-        }
-        // I5 — catch a double-booked teacher, section or room before the load
-        // exists, not in the timetable afterwards.
-        await this.assertNoLoadConflicts(tx, {
-          campusId,
-          termId: dto.termId,
-          sectionId: dto.sectionId,
-          sectionName: section.name,
-          subjectCode: subject.code,
-          facultyId: dto.facultyId ?? null,
-          schedule: dto.schedule?.length ? this.toSchedule(dto.schedule) : [],
-        });
-        return tx.sectionSubject.create({
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const section = await tx.section.findFirst({ where: { id: dto.sectionId, campusId } });
+      if (!section) throw new NotFoundException('Section not found');
+      const subject = await tx.subject.findFirst({ where: { id: dto.subjectId, campusId } });
+      if (!subject) throw new NotFoundException('Subject not found');
+      const term = await tx.term.findFirst({ where: { id: dto.termId, campusId } });
+      if (!term) throw new NotFoundException('Term not found');
+      if (term.academicYearId !== section.academicYearId) {
+        throw new BadRequestException('Term must belong to the section academic year.');
+      }
+      if (dto.facultyId) await this.assertFaculty(tx, dto.facultyId, campusId);
+      // I5 — catch a double-booked teacher, section or room before the load
+      // exists, not in the timetable afterwards.
+      await this.assertNoLoadConflicts(tx, {
+        campusId,
+        termId: dto.termId,
+        sectionId: dto.sectionId,
+        sectionName: section.name,
+        subjectCode: subject.code,
+        facultyId: dto.facultyId ?? null,
+        schedule: dto.schedule?.length ? this.toSchedule(dto.schedule) : [],
+      });
+      let load;
+      try {
+        load = await tx.sectionSubject.create({
           data: {
             campusId,
             sectionId: dto.sectionId,
@@ -602,23 +613,34 @@ export class AcademicService {
               : undefined,
           },
         });
+      } catch (error) {
+        throw this.mapWriteError(error, 'That subject is already loaded for this section and term.');
+      }
+      await this.record(tx, campusId, caller, 'load.created', 'SectionSubject', load.id, {
+        sectionId: load.sectionId,
+        subjectId: load.subjectId,
+        termId: load.termId,
+        facultyId: load.facultyId,
       });
-    } catch (error) {
-      throw this.mapWriteError(error, 'That subject is already loaded for this section and term.');
-    }
-    await this.record(campusId, caller, 'load.created', 'SectionSubject', load.id, {
-      sectionId: load.sectionId,
-      subjectId: load.subjectId,
-      termId: load.termId,
-      facultyId: load.facultyId,
+      return load;
     });
-    return load;
   }
 
   async updateLoad(campusId: string, id: string, dto: UpdateLoadDto, caller: AuthUser) {
-    const before = await withTenant(this.prisma, campusId, (tx) =>
-      tx.sectionSubject.findUnique({
-        where: { id },
+    const data: Prisma.SectionSubjectUncheckedUpdateInput = {};
+    if (dto.facultyId !== undefined) data.facultyId = dto.facultyId;
+    if (dto.schedule !== undefined) {
+      data.schedule = dto.schedule.length
+        ? (this.toSchedule(dto.schedule) as unknown as Prisma.InputJsonValue)
+        : Prisma.JsonNull;
+    }
+
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "SectionSubject" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Load not found');
+      const before = await tx.sectionSubject.findFirst({
+        where: { id, campusId },
         select: {
           id: true,
           facultyId: true,
@@ -629,24 +651,9 @@ export class AcademicService {
           subject: { select: { code: true } },
           faculty: { select: { name: true } },
         },
-      }),
-    );
-    if (!before) throw new NotFoundException('Load not found');
-
-    const data: Prisma.SectionSubjectUncheckedUpdateInput = {};
-    if (dto.facultyId !== undefined) data.facultyId = dto.facultyId;
-    if (dto.schedule !== undefined) {
-      data.schedule = dto.schedule.length
-        ? (this.toSchedule(dto.schedule) as unknown as Prisma.InputJsonValue)
-        : Prisma.JsonNull;
-    }
-
-    const load = await withTenant(this.prisma, campusId, async (tx) => {
-      let facultyName = before.faculty?.name ?? null;
-      if (dto.facultyId) {
-        const faculty = await this.assertFaculty(tx, dto.facultyId);
-        facultyName = faculty.name;
-      }
+      });
+      if (!before) throw new NotFoundException('Load not found');
+      if (dto.facultyId) await this.assertFaculty(tx, dto.facultyId, campusId);
       // I5 — the merged (faculty, schedule) picture is what must be conflict-
       // free: assigning a new teacher re-runs the overlap check even when the
       // schedule rows themselves did not change.
@@ -666,13 +673,13 @@ export class AcademicService {
           schedule: mergedSchedule,
         });
       }
-      return tx.sectionSubject.update({ where: { id }, data });
+      const load = await tx.sectionSubject.update({ where: { id }, data });
+      await this.record(tx, campusId, caller, 'load.updated', 'SectionSubject', load.id, {
+        facultyChanged: before.facultyId !== load.facultyId,
+        scheduleChanged: dto.schedule !== undefined,
+      });
+      return load;
     });
-    await this.record(campusId, caller, 'load.updated', 'SectionSubject', load.id, {
-      facultyChanged: before.facultyId !== load.facultyId,
-      scheduleChanged: dto.schedule !== undefined,
-    });
-    return load;
   }
 
   /* ------------------------- campus announcements -------------------------- */
@@ -685,8 +692,8 @@ export class AcademicService {
    * returns the frozen ANNOUNCE contract shape so both portals render alike.
    */
   async createAnnouncement(campusId: string, dto: CreateAcademicAnnouncementDto, caller: AuthUser) {
-    const row = await withTenant(this.prisma, campusId, (tx) =>
-      tx.announcement.create({
+    const row = await withTenant(this.prisma, campusId, async (tx) => {
+      const created = await tx.announcement.create({
         data: {
           campusId,
           authorId: caller.sub,
@@ -696,12 +703,13 @@ export class AcademicService {
           pinned: dto.pinned ?? false,
         },
         include: { author: { select: { name: true } } },
-      }),
-    );
-    await this.record(campusId, caller, 'announcement.published', 'Announcement', row.id, {
-      title: row.title,
-      audience: row.audience,
-      scope: 'campus',
+      });
+      await this.record(tx, campusId, caller, 'announcement.published', 'Announcement', created.id, {
+        title: created.title,
+        audience: created.audience,
+        scope: 'campus',
+      });
+      return created;
     });
     return {
       id: row.id,
@@ -724,9 +732,9 @@ export class AcademicService {
     return year?.id ?? null;
   }
 
-  private async assertFaculty(tx: Tx, userId: string): Promise<{ id: string; name: string }> {
-    const user = await tx.user.findUnique({
-      where: { id: userId },
+  private async assertFaculty(tx: Tx, userId: string, campusId: string): Promise<{ id: string; name: string }> {
+    const user = await tx.user.findFirst({
+      where: { id: userId, campusId },
       select: { id: true, name: true, role: true, active: true },
     });
     if (!user || user.role !== Role.FACULTY || !user.active) {
@@ -813,6 +821,7 @@ export class AcademicService {
   }
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -820,7 +829,7 @@ export class AcademicService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,

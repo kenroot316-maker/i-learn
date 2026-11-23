@@ -18,11 +18,13 @@ import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import {
   CreateRequirementDto,
+  CreateWindowDto,
   DecisionDto,
   DocumentStatusDto,
   ListApplicationsDto,
   ReopenDto,
   UpdateRequirementDto,
+  UpdateWindowDto,
 } from './admissions.dto';
 import { AdmissionsService } from './admissions.service';
 
@@ -54,6 +56,20 @@ export class AdmissionsController {
   @Roles(...ADMISSIONS_READ)
   windows() {
     return this.admissions.windows(requireTenantCampusId());
+  }
+
+  /** Create an intake window for this campus. */
+  @Post('windows')
+  @Roles(...ADMISSIONS_WRITE)
+  createWindow(@Body() dto: CreateWindowDto, @Req() req: { user: AuthUser }) {
+    return this.admissions.createWindow(requireTenantCampusId(), dto, req.user);
+  }
+
+  /** Update dates, capacity, academic-year link, checklist scope, or lifecycle. */
+  @Patch('windows/:id')
+  @Roles(...ADMISSIONS_WRITE)
+  updateWindow(@Param('id') id: string, @Body() dto: UpdateWindowDto, @Req() req: { user: AuthUser }) {
+    return this.admissions.updateWindow(requireTenantCampusId(), id, dto, req.user);
   }
 
   /** The application queue — filter, search, page. */

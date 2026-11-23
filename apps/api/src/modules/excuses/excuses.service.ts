@@ -122,6 +122,15 @@ export class ExcusesService {
       // SUPER_ADMIN submits without a Guardian row (testing path) — the campus
       // check above is still the gate.
 
+      // Serialize submissions for this student. The pending-duplicate check
+      // below is otherwise check-then-insert: two concurrent parent requests
+      // can both observe no letter and create duplicate PENDING rows.
+      const [studentLock] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Student"
+        WHERE "id" = ${dto.studentId} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!studentLock) throw new NotFoundException('Student not found in this campus.');
+
       const duplicate = await tx.excuseLetter.findFirst({
         where: { campusId, studentId: dto.studentId, date, status: ExcuseStatus.PENDING },
         select: { id: true },
@@ -145,12 +154,11 @@ export class ExcusesService {
         },
       });
 
-      return this.toView(letter, {
+      const view = this.toView(letter, {
         name: `${student.person.firstName} ${student.person.lastName}`,
         sectionName: null,
       });
-    }).then(async (view) => {
-      await this.record(campusId, caller, 'excuse.submitted', 'ExcuseLetter', view.id, {
+      await this.record(tx, campusId, caller, 'excuse.submitted', 'ExcuseLetter', view.id, {
         studentId: view.studentId,
         date: view.date,
         backfilled: view.backfilled,
@@ -173,7 +181,7 @@ export class ExcusesService {
       const where: Prisma.ExcuseLetterWhereInput = { campusId };
 
       if (caller.role === Role.PARENT) {
-        const childIds = await this.childIdsOf(tx, caller.sub);
+        const childIds = await this.childIdsOf(tx, caller.sub, campusId);
         // An empty link list yields an empty result — never a campus-wide read.
         where.studentId = { in: childIds };
         if (query.studentId) {
@@ -191,7 +199,14 @@ export class ExcusesService {
 
       const [total, rows] = await Promise.all([
         tx.excuseLetter.count({ where }),
-        tx.excuseLetter.findMany({ where, orderBy: { createdAt: 'desc' }, take }),
+        // Apply queue priority in SQL BEFORE take. Sorting after the limit can
+        // hide older PENDING letters behind 100 newer decided letters.
+        // ExcuseStatus enum order is PENDING, APPROVED, REJECTED.
+        tx.excuseLetter.findMany({
+          where,
+          orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+          take,
+        }),
       ]);
 
       const names = await this.studentNameMap(tx, [...new Set(rows.map((r) => r.studentId))]);
@@ -215,7 +230,7 @@ export class ExcusesService {
       const where: Prisma.ExcuseLetterWhereInput = { campusId };
       if (caller.role === Role.PARENT) {
         // Same clamp as list — an empty guardian link yields an empty result.
-        where.studentId = { in: await this.childIdsOf(tx, caller.sub) };
+        where.studentId = { in: await this.childIdsOf(tx, caller.sub, campusId) };
       }
       const [byStatus, backfilledCount] = await Promise.all([
         tx.excuseLetter.groupBy({ by: ['status'], where, _count: { _all: true } }),
@@ -263,6 +278,16 @@ export class ExcusesService {
     const decision: Decision = dto.status;
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize competing approve/reject requests. Without a row lock, two
+      // reviewers can both read PENDING and each apply a different verdict;
+      // the later update would overwrite the first after attendance side
+      // effects have already run.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "ExcuseLetter"
+        WHERE "id" = ${id} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Excuse letter not found.');
+
       const letter = await tx.excuseLetter.findFirst({ where: { id, campusId } });
       if (!letter) throw new NotFoundException('Excuse letter not found.');
 
@@ -319,32 +344,28 @@ export class ExcusesService {
       });
 
       const names = await this.studentNameMap(tx, [updated.studentId]);
-      return {
-        view: this.toView(updated, names.get(updated.studentId) ?? fallbackName(updated.studentId)),
+      const view = this.toView(updated, names.get(updated.studentId) ?? fallbackName(updated.studentId));
+      await this.record(tx, campusId, caller, 'excuse.decided', 'ExcuseLetter', view.id, {
+        decision,
+        note: view.decisionNote ?? undefined,
+        studentId: view.studentId,
         attendanceUpdated,
-      };
-    });
-
-    await this.record(campusId, caller, 'excuse.decided', 'ExcuseLetter', result.view.id, {
-      decision,
-      note: result.view.decisionNote ?? undefined,
-      studentId: result.view.studentId,
-      attendanceUpdated: result.attendanceUpdated,
-    });
-    if (result.attendanceUpdated > 0) {
-      await this.record(campusId, caller, 'attendance.excused', 'AttendanceRecord', null, {
-        excuseLetterId: result.view.id,
-        studentId: result.view.studentId,
-        date: result.view.date,
-        count: result.attendanceUpdated,
       });
-    }
+      if (attendanceUpdated > 0) {
+        await this.record(tx, campusId, caller, 'attendance.excused', 'AttendanceRecord', null, {
+          excuseLetterId: view.id,
+          studentId: view.studentId,
+          date: view.date,
+          count: attendanceUpdated,
+        });
+      }
+      return { view, attendanceUpdated };
+    });
     // In-app notification (PO wave 2.1): the student and their parents learn
     // the verdict without refreshing the portal. Best-effort by design — a
     // failed emit never undoes the already-durable decision.
     try {
-      const recipients = await this.notifications.familyUserIds(campusId, result.view.studentId);
-      await this.notifications.emit(campusId, recipients, {
+      await this.notifications.emitForFamily(campusId, result.view.studentId, {
         type: 'EXCUSE_DECISION',
         title: `Excuse letter ${decision.toLowerCase()} — ${result.view.studentName}`,
         body: `${result.view.date}${result.view.decisionNote ? ` · ${result.view.decisionNote}` : ''}`,
@@ -376,24 +397,33 @@ export class ExcusesService {
     if (!guardian) {
       throw new ForbiddenException('No guardian record is linked to this account.');
     }
-    const link = await tx.guardianStudent.findFirst({
-      where: { guardianId: guardian.id, studentId },
-      select: { studentId: true },
-    });
-    if (!link) {
+    // Hold the relationship row until the excuse letter commits. This
+    // serializes submission against a concurrent guardian-child unlink:
+    // if unlink wins, no row is found; if this lock wins, unlink waits.
+    const links = await tx.$queryRaw<Array<{ studentId: string }>>`SELECT "studentId" FROM "GuardianStudent" WHERE "guardianId" = ${guardian.id} AND "studentId" = ${studentId} FOR KEY SHARE`;
+    if (!links.length) {
       throw new ForbiddenException('You can only submit excuse letters for your own child.');
     }
   }
 
-  /** The student ids behind a PARENT account (empty when the account has no Guardian row). */
-  private async childIdsOf(tx: Tx, userId: string): Promise<string[]> {
-    const guardian = await tx.guardian.findFirst({ where: { userId }, select: { id: true } });
-    if (!guardian) return [];
-    const links = await tx.guardianStudent.findMany({
-      where: { guardianId: guardian.id },
-      select: { studentId: true },
+  /** The student ids behind a PARENT account, locked through the scoped read transaction. */
+  private async childIdsOf(tx: Tx, userId: string, campusId: string): Promise<string[]> {
+    const guardian = await tx.guardian.findFirst({
+      where: { userId, campusId },
+      select: { id: true },
     });
-    return links.map((l) => l.studentId);
+    if (!guardian) return [];
+    // GuardianStudent has no RLS policy. Join the student to enforce campus
+    // scope explicitly, and hold each relationship through the caller's
+    // subsequent excuse-letter query so unlink cannot race authorization.
+    const links = await tx.$queryRaw<Array<{ studentId: string }>>`
+      SELECT gs."studentId"
+      FROM "GuardianStudent" gs
+      INNER JOIN "Student" s ON s."id" = gs."studentId"
+      WHERE gs."guardianId" = ${guardian.id}
+        AND s."campusId" = ${campusId}
+      FOR KEY SHARE OF gs`;
+    return links.map((link) => link.studentId);
   }
 
   /** studentId → { name, sectionName } from the latest ENROLLED enrollment. */
@@ -468,6 +498,7 @@ export class ExcusesService {
 
   /** Audit helper — same shape as grading.service.record(). */
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -475,7 +506,7 @@ export class ExcusesService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,

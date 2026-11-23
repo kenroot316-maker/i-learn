@@ -262,7 +262,7 @@ export function GradesView({
           action={
             <div className="text-right">
               <p className="text-[12px] text-ink-2">General weighted average (GWA)</p>
-              <p className="text-[22px] leading-none font-semibold tracking-tight tabular-nums text-ink">
+              <p className="text-kpi font-bold tracking-tight tabular-nums text-ink">
                 {gwa === null ? '—' : gwa.toFixed(2)}
               </p>
               {/* Honors context — with honors starts at a 90 GWA (DO 8, s. 2015 §8). */}

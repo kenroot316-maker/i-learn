@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   AttendanceMode,
   AttendanceStatus,
+  Role,
   EnrollmentStatus,
   Prisma,
   ScanKind,
@@ -12,7 +13,7 @@ import { PrismaService } from '../../common/prisma.service';
 import { assertFeatureEnabled } from '../../common/feature-flags';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
-import { scheduleEntries, today } from '../academic/academic.util';
+import { isoDay, manilaDayOf, scheduleEntries } from '../academic/academic.util';
 import { ScanDto, StaffScanDto } from './attendance.dto';
 import { ScanWindow, dedupKeyFor, judgeScan, windowFor } from './attendance-scan.util';
 
@@ -63,6 +64,7 @@ const RESULT_MESSAGES: Record<ScanResult, string> = {
   NOT_ENROLLED: 'Not enrolled',
   WRONG_SECTION: 'Not in this class',
   TOO_EARLY: 'Too early',
+  IN_REQUIRED: 'Time-in required first',
   CLOSED: 'Session closed',
 };
 
@@ -111,6 +113,15 @@ export class AttendanceScansService {
     await assertFeatureEnabled(this.prisma, campusId, 'attendance.idScan');
     try {
       return await withTenant(this.prisma, campusId, async (tx) => {
+        // Serialize scans with session closure. A scan that obtains this lock
+        // first is committed before close; a scan arriving after close sees
+        // CLOSED and is recorded as a refusal, never as an attendance mark.
+        const [sessionLock] = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "AttendanceSession"
+          WHERE "id" = ${dto.sessionId} AND "campusId" = ${campusId}
+          FOR UPDATE`;
+        if (!sessionLock) throw new NotFoundException('Attendance session not found');
+
         const session = await tx.attendanceSession.findUnique({
           where: { id: dto.sessionId },
           include: {
@@ -121,6 +132,9 @@ export class AttendanceScansService {
         if (!session) throw new NotFoundException('Attendance session not found');
 
         const scannedAt = new Date();
+        // Derive the school date from this exact scan instant. Calling today()
+        // separately can cross Manila midnight between the two clock reads.
+        const attendanceDate = manilaDayOf(scannedAt);
         const kind = dto.kind === 'IN' ? ScanKind.IN : ScanKind.OUT;
         const base: ScanBase = {
           sessionId: session.id,
@@ -142,7 +156,7 @@ export class AttendanceScansService {
           return this.refuse(tx, campusId, ScanResult.CLOSED, base, common, dto.idValue, {});
         }
 
-        const person = await this.resolveId(tx, dto.idValue);
+        const person = await this.resolveId(tx, campusId, dto.idValue);
         if (!person) {
           return this.refuse(tx, campusId, ScanResult.UNKNOWN, base, common, dto.idValue, {});
         }
@@ -155,6 +169,7 @@ export class AttendanceScansService {
             kind,
             scannedAt,
             window: { startsAt: session.startsAt, endsAt: session.endsAt },
+            attendanceDate,
             graceMinutes: session.graceMinutes,
             sessionId: session.id,
             idValue: dto.idValue,
@@ -274,12 +289,15 @@ export class AttendanceScansService {
     try {
       return await withTenant(this.prisma, campusId, async (tx) => {
         const scannedAt = new Date();
+        // Derive the school date from this exact scan instant. Calling today()
+        // separately can cross Manila midnight between the two clock reads.
+        const attendanceDate = manilaDayOf(scannedAt);
         const kind = dto.kind === 'IN' ? ScanKind.IN : ScanKind.OUT;
         const idValue = dto.idValue ?? caller.sub;
 
         const person = dto.idValue
-          ? await this.resolveId(tx, dto.idValue)
-          : await this.resolveSelf(tx, caller.sub);
+          ? await this.resolveId(tx, campusId, dto.idValue)
+          : await this.resolveSelf(tx, campusId, caller.sub);
 
         // A learner's LRN reaching the staff gate is not a staff badge, so it
         // is UNKNOWN here — the student station is the right place for it.
@@ -299,7 +317,8 @@ export class AttendanceScansService {
           person,
           kind,
           scannedAt,
-          window: windowFor(today(), scheduleEntries(person.workSchedule)),
+          window: windowFor(attendanceDate, scheduleEntries(person.workSchedule)),
+          attendanceDate,
           graceMinutes: 15,
           sessionId: null,
           idValue,
@@ -315,10 +334,23 @@ export class AttendanceScansService {
   /* ------------------------------- recent scans ----------------------------- */
 
   /** The kiosk's own ticker: the last N reads on this campus, newest first. */
-  async recent(campusId: string, limit = 10) {
+  async recent(campusId: string, limit = 10, caller?: AuthUser) {
     await assertFeatureEnabled(this.prisma, campusId, 'attendance.idScan');
     return withTenant(this.prisma, campusId, async (tx) => {
       const scans = await tx.attendanceScan.findMany({
+        where:
+          caller?.role === Role.FACULTY
+            ? {
+                session: {
+                  is: {
+                    OR: [
+                      { load: { facultyId: caller.sub } },
+                      { loadId: null, section: { adviserId: caller.sub } },
+                    ],
+                  },
+                },
+              }
+            : undefined,
         include: {
           student: { include: { person: true } },
           staffUser: { select: { id: true, name: true } },
@@ -459,7 +491,7 @@ export class AttendanceScansService {
    * hit is the only hit. Returns null for an ID matching nobody, which the
    * caller records as UNKNOWN rather than treating as an error.
    */
-  private async resolveId(tx: Tx, idValue: string): Promise<Resolved | null> {
+  private async resolveId(tx: Tx, campusId: string, idValue: string): Promise<Resolved | null> {
     const value = idValue.trim();
     if (!value) return null;
 
@@ -476,8 +508,15 @@ export class AttendanceScansService {
       };
     }
 
+    // User has no RLS policy: employeeNo is globally unique, but a badge
+    // from another campus must never create attendance in this tenant.
     const user = await tx.user.findFirst({
-      where: { employeeNo: value },
+      where: {
+        employeeNo: value,
+        campusId,
+        active: true,
+        role: { notIn: [Role.STUDENT, Role.PARENT] },
+      },
       select: { id: true, name: true, employeeNo: true, workSchedule: true },
     });
     if (user) {
@@ -492,9 +531,14 @@ export class AttendanceScansService {
     return null;
   }
 
-  private async resolveSelf(tx: Tx, userId: string): Promise<Resolved | null> {
+  private async resolveSelf(tx: Tx, campusId: string, userId: string): Promise<Resolved | null> {
     const user = await tx.user.findUnique({
-      where: { id: userId },
+      where: {
+        id: userId,
+        campusId,
+        active: true,
+        role: { notIn: [Role.STUDENT, Role.PARENT] },
+      },
       select: { id: true, name: true, employeeNo: true, workSchedule: true },
     });
     if (!user) return null;
@@ -536,6 +580,15 @@ export class AttendanceScansService {
     const subjectId = input.session.load?.subjectId ?? null;
     const select = { status: true, minutesLate: true, timeIn: true, timeOut: true } as const;
 
+    // Different sessions can legitimately target the same daily attendance
+    // row (same enrollment, load/homeroom scope, and date). Session row locks
+    // alone do not serialize those requests. Lock the actual record identity
+    // before the read/create sequence to prevent a concurrent unique-key race.
+    const recordScope = input.session.loadId ?? 'homeroom';
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(
+      hashtext(${`student-attendance:${input.campusId}:${input.enrollmentId}:${recordScope}:${isoDay(input.session.date)}`})
+    )`;
+
     const existing = await tx.attendanceRecord.findFirst({
       where: {
         enrollmentId: input.enrollmentId,
@@ -566,9 +619,10 @@ export class AttendanceScansService {
       });
     }
 
-    // A scan outranks a manual mark: it is evidence of presence at an instant,
-    // where a tick on a sheet is a person's recollection — so an IN overwrites
-    // the status a teacher set, including an ABSENT one.
+    // A scan replaces an earlier manual mark because it is time-stamped
+    // evidence of presence. If a teacher later corrects that result manually,
+    // the manual save becomes the current source while the scan timestamps and
+    // session link remain available as supporting history.
     const data: Prisma.AttendanceRecordUpdateInput = {
       source: AttendanceMode.SCAN,
       session: { connect: { id: input.session.id } },
@@ -604,6 +658,7 @@ export class AttendanceScansService {
       kind: ScanKind;
       scannedAt: Date;
       window: ScanWindow;
+      attendanceDate: Date;
       graceMinutes: number;
       sessionId: string | null;
       idValue: string;
@@ -624,7 +679,21 @@ export class AttendanceScansService {
       scannedAt: input.scannedAt,
     };
 
-    const dedupKey = dedupKeyFor(input.sessionId, input.person.userId, input.kind);
+    const date = input.attendanceDate;
+
+    // IN and OUT have different dedup keys, but both mutate the same daily
+    // StaffAttendance row. Serialize every scan for this staff member/day
+    // before the dedup lookup and attendance-row read, otherwise concurrent
+    // first-time IN and OUT scans can both observe no row and race to create it.
+    // The lock is transaction-scoped and campus-qualified; hash collisions
+    // only cause harmless extra serialization.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(
+      hashtext(${`staff-attendance:${campusId}:${input.person.userId}:${isoDay(date)}`})
+    )`;
+
+    const dedupKey = input.sessionId
+      ? dedupKeyFor(input.sessionId, input.person.userId, input.kind)
+      : dedupKeyFor(null, input.person.userId, input.kind, isoDay(date));
     const already = await tx.attendanceScan.findUnique({
       where: { dedupKey },
       select: { id: true },
@@ -639,13 +708,36 @@ export class AttendanceScansService {
     const judgement = judgeScan(input.scannedAt, input.window, {
       graceMinutes: input.graceMinutes,
     });
-    const date = today();
+    if (judgement.tooEarly) {
+      return this.refuse(tx, campusId, ScanResult.TOO_EARLY, input.base, common, input.idValue, {
+        staffUserId: input.person.userId,
+        person,
+      });
+    }
     const select = { status: true, minutesLate: true, timeIn: true, timeOut: true } as const;
 
     const existing = await tx.staffAttendance.findFirst({
       where: { userId: input.person.userId, date },
-      select: { id: true, timeIn: true },
+      select: { id: true, timeIn: true, timeOut: true },
     });
+
+    // Missing or unknown policy values preserve the current allow-and-flag behavior.
+    if (input.kind === ScanKind.OUT && !existing?.timeIn) {
+      const campus = await tx.campus.findUnique({
+        where: { id: campusId },
+        select: { featureFlags: true },
+      });
+      const flags = campus?.featureFlags && typeof campus.featureFlags === 'object' && !Array.isArray(campus.featureFlags)
+        ? campus.featureFlags as Record<string, unknown> : {};
+      const attendance = flags.attendance && typeof flags.attendance === 'object' && !Array.isArray(flags.attendance)
+        ? flags.attendance as Record<string, unknown> : {};
+      if (attendance.outWithoutIn === 'BLOCK') {
+        return this.refuse(tx, campusId, ScanResult.IN_REQUIRED, input.base, common, input.idValue, {
+          staffUserId: input.person.userId,
+          person,
+        });
+      }
+    }
 
     // Claim before applying, exactly as the student path does.
     const entry = await this.claim(
@@ -673,7 +765,7 @@ export class AttendanceScansService {
                   minutesLate: judgement.minutesLate,
                 }
               : {
-                  timeOut: input.scannedAt,
+                  timeOut: existing.timeOut ?? input.scannedAt,
                   ...(existing.timeIn
                     ? {}
                     : { status: judgement.status, minutesLate: judgement.minutesLate }),

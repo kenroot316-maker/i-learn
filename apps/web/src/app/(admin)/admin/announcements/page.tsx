@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
+import { RetryButton } from '@/components/portal/retry';
 import {
   Badge,
   Button,
@@ -34,8 +35,11 @@ export default function AnnouncementsPage() {
   const [confirmTarget, setConfirmTarget] = useState<AnnouncementRow | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    setLoading(true);
+    setError(null);
     let cancelled = false;
     (async () => {
       try {
@@ -50,7 +54,7 @@ export default function AnnouncementsPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -95,8 +99,9 @@ export default function AnnouncementsPage() {
       />
 
       {error && (
-        <div className="mb-6">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{error}</ErrorNote>
+          <RetryButton onClick={() => setReloadKey((key) => key + 1)} loading={loading} />
         </div>
       )}
       {actionError && (
@@ -122,7 +127,7 @@ export default function AnnouncementsPage() {
 
       {loading ? (
         <Skeleton className="h-72 rounded-2xl" />
-      ) : filtered.length === 0 ? (
+      ) : error ? null : filtered.length === 0 ? (
         <Card>
           <EmptyState
             icon="megaphone"

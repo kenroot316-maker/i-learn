@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/portal/shell';
 import { Badge, Button, Card, EmptyState, ErrorNote, Spinner, Tabs } from '@/components/ui';
 import { api } from '@/lib/api';
 import { cn } from '@/components/ui';
+import { PushNotificationsCard } from './PushNotificationsCard';
 import {
   notificationIcon,
   timeAgo,
@@ -140,6 +141,8 @@ export function NotificationsPageView() {
           </>
         }
       />
+
+      <PushNotificationsCard />
 
       {error && (
         <div className="mb-4 space-y-3">

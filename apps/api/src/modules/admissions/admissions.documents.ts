@@ -18,7 +18,7 @@
  * pipeline feeds documents back to families and staff in a browser.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { MAX_IMAGE_BYTES, type UploadedImage, sniffImage } from '../media/image-file';
 
@@ -172,6 +172,43 @@ export async function writeDocumentBytes(
   await mkdir(directory, { recursive: true });
   const absolutePath = join(directory, filename);
   // `wx` — never overwrite. The key is a fresh UUID, so a collision is a bug.
-  await writeFile(absolutePath, buffer, { flag: 'wx' });
+  // A failed write can still leave a partial file behind, before the outer
+  // transaction compensation has had a chance to register this path.
+  try {
+    await writeFile(absolutePath, buffer, { flag: 'wx' });
+  } catch (error) {
+    // EEXIST means wx never opened our target; it belongs to an existing
+    // asset and must not be removed as if it were a partial write.
+    if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+      await rm(absolutePath, { force: true }).catch(() => undefined);
+    }
+    throw error;
+  }
   return { storageKey: filename, absolutePath, checksum, byteSize: buffer.length };
+}
+
+
+/**
+ * Wrap the full transaction promise and remove a disk upload if any part of
+ * that transaction fails, including a commit failure after its callback has
+ * resolved. The caller registers the written file immediately after the disk
+ * write succeeds. Cleanup is best-effort and never replaces the original
+ * database error. DB-backed uploads have no filesystem path to compensate.
+ */
+export async function cleanupDocumentBytesOnFailure<T>(
+  operation: (registerWritten: (written: WrittenDocument) => void) => Promise<T>,
+): Promise<T> {
+  const written: WrittenDocument[] = [];
+  try {
+    return await operation((document) => {
+      written.push(document);
+    });
+  } catch (error) {
+    for (const document of written) {
+      if (document.absolutePath) {
+        await rm(document.absolutePath, { force: true }).catch(() => undefined);
+      }
+    }
+    throw error;
+  }
 }

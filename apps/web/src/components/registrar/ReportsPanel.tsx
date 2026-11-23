@@ -106,8 +106,11 @@ export function ReportsPanel() {
   const [csvBusy, setCsvBusy] = useState(false);
   /** Bumped by the retry button — re-runs the current report's fetch. */
   const [nonce, setNonce] = useState(0);
+  const [bootstrapRetryKey, setBootstrapRetryKey] = useState(0);
 
   useEffect(() => {
+    setBootstrapping(true);
+    setError(null);
     let cancelled = false;
     (async () => {
       try {
@@ -130,7 +133,7 @@ export function ReportsPanel() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [bootstrapRetryKey]);
 
   // Report card (SF9): the learner picker lists the section's enrolled learners.
   useEffect(() => {
@@ -413,11 +416,21 @@ export function ReportsPanel() {
       <>
         <PageHeader title="DepEd reports" />
         <Card>
-          <EmptyState
-            icon="docText"
-            title="No sections to report on"
-            body="School Forms are per section — set up sections and enroll learners first."
-          />
+          {error ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 p-5">
+              <ErrorNote>{error}</ErrorNote>
+              <RetryButton
+                onClick={() => setBootstrapRetryKey((value) => value + 1)}
+                loading={bootstrapping}
+              />
+            </div>
+          ) : (
+            <EmptyState
+              icon="docText"
+              title="No sections to report on"
+              body="School Forms are per section — set up sections and enroll learners first."
+            />
+          )}
         </Card>
       </>
     );

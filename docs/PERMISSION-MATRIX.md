@@ -172,6 +172,13 @@ off class records, so the principal can see the governance trail behind them.
 | Create user — `POST users` | ✅ | 🔒 campus roles only; cannot create network roles | — | — | — | — | — | — |
 | Update user (role/campus/active/reset) — `PATCH users/:id` | ✅ | 🔒 own campus, never network roles | — | — | — | — | — | — |
 
+**Role-delegation boundary:** CAMPUS_ADMIN may create/assign campus staff roles
+(REG, PRINCIPAL, DEAN, FACULTY, ACCOUNTING, FFC) within its own campus, but
+cannot create or promote another CAMPUS_ADMIN. Campus administrator seats,
+like network roles, are assigned by SUPER_ADMIN only. STUDENT/PARENT accounts
+remain excluded from generic account management and require verified record
+linking.
+
 ## Tenancy — `apps/api/src/modules/tenancy/tenancy.controller.ts`
 
 | Action (route) | SA | CA | HR | …rest |

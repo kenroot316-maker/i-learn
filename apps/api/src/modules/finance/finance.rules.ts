@@ -10,7 +10,61 @@ import { PaymentStatus } from '@prisma/client';
 
 /** Round to centavos — money never carries float noise into a comparison. */
 export function round2(value: number): number {
-  return Math.round(value * 100) / 100;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+
+/** Ignore malformed refund events whose student differs from the original receipt owner. */
+export function filterOwnedRefunds<T extends { studentId: string; payment: { studentId: string } }>(refunds: T[]): T[] {
+  return refunds.filter((refund) => refund.studentId === refund.payment.studentId);
+}
+
+/** Gross receipt and refund cash events are reported on their own business dates. */
+export function summarizeCollectionsCash(
+  receipts: Array<{ amount: number; method: string }>,
+  refunds: Array<{ amount: number }>,
+): {
+  grossAmount: number;
+  refundedAmount: number;
+  netAmount: number;
+  receiptCount: number;
+  refundCount: number;
+  byMethod: Record<string, number>;
+} {
+  const byMethod: Record<string, number> = {};
+  for (const receipt of receipts) {
+    byMethod[receipt.method] = round2((byMethod[receipt.method] ?? 0) + receipt.amount);
+  }
+  const grossAmount = round2(receipts.reduce((sum, receipt) => sum + receipt.amount, 0));
+  const refundedAmount = round2(refunds.reduce((sum, refund) => sum + refund.amount, 0));
+  return {
+    grossAmount,
+    refundedAmount,
+    netAmount: round2(grossAmount - refundedAmount),
+    receiptCount: receipts.length,
+    refundCount: refunds.length,
+    byMethod,
+  };
+}
+
+/** Net cash by tender method: refunds reduce the method used by the original receipt. */
+export function summarizeCollectionsByMethod(
+  receipts: Array<{ amount: number; method: string }>,
+  refunds: Array<{ amount: number; method: string }>,
+): { grossByMethod: Record<string, number>; refundedByMethod: Record<string, number>; netByMethod: Record<string, number> } {
+  const grossByMethod: Record<string, number> = {};
+  const refundedByMethod: Record<string, number> = {};
+  for (const receipt of receipts) {
+    grossByMethod[receipt.method] = round2((grossByMethod[receipt.method] ?? 0) + receipt.amount);
+  }
+  for (const refund of refunds) {
+    refundedByMethod[refund.method] = round2((refundedByMethod[refund.method] ?? 0) + refund.amount);
+  }
+  const netByMethod: Record<string, number> = { ...grossByMethod };
+  for (const [method, amount] of Object.entries(refundedByMethod)) {
+    netByMethod[method] = round2((netByMethod[method] ?? 0) - amount);
+  }
+  return { grossByMethod, refundedByMethod, netByMethod };
 }
 
 /**
@@ -23,6 +77,26 @@ export function assertVoidable(status: PaymentStatus): void {
   throw new ConflictException(
     `Only confirmed payments can be voided — this one is ${status.toLowerCase()}.`,
   );
+}
+
+/**
+ * A replacement receipt is a re-cut of the same student's tender, not a
+ * mechanism for transferring a voided payment to another learner's ledger.
+ */
+export function assertReissueScope(
+  original: { studentId: string; assessmentId: string | null },
+  replacement: { studentId: string; assessmentId: string | null },
+): void {
+  if (original.studentId !== replacement.studentId) {
+    throw new ConflictException(
+      'A replacement receipt must remain on the original student account.',
+    );
+  }
+  if (original.assessmentId !== replacement.assessmentId) {
+    throw new ConflictException(
+      'A replacement receipt must retain the original assessment scope.',
+    );
+  }
 }
 
 /**
@@ -97,4 +171,43 @@ export function assertBulkScopeFields(scope: string, sectionId?: string, gradeLe
     return;
   }
   throw new BadRequestException('scope must be SECTION or GRADE_LEVEL.');
+}
+
+
+/**
+ * Descending (paidAt, id) keyset cursor. The strict tuple comparison prevents
+ * duplicate or skipped rows when several receipts share the same timestamp.
+ */
+export function paymentHistoryCursorFilter(cursorPaidAt: Date, cursorId: string): {
+  OR: Array<{ paidAt: { lt: Date } } | { paidAt: Date; id: { lt: string } }>;
+} {
+  return {
+    OR: [
+      { paidAt: { lt: cursorPaidAt } },
+      { paidAt: cursorPaidAt, id: { lt: cursorId } },
+    ],
+  };
+}
+
+
+/** Reject impossible calendar dates instead of allowing JavaScript date rollover. */
+export function assertFinanceCalendarDay(value: string): void {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new BadRequestException('Date must be a valid calendar day in YYYY-MM-DD format.');
+  }
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    throw new BadRequestException('Date must be a valid calendar day in YYYY-MM-DD format.');
+  }
+}
+
+
+/** Only allocations against the paying student's own assessment reduce receipt credit. */
+export function ownedAllocationAmounts<T extends { amount: number; assessmentItem: { assessment: { studentId: string } } }>(
+  allocations: T[],
+  paymentStudentId: string,
+): number[] {
+  return allocations
+    .filter((allocation) => allocation.assessmentItem.assessment.studentId === paymentStudentId)
+    .map((allocation) => allocation.amount);
 }

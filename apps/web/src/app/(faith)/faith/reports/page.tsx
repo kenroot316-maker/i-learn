@@ -109,22 +109,22 @@ export default function FaithReportsPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Approved service hours"
-          value={reports.loading ? '—' : totals.approved}
+          value={reports.loading || reports.error ? '—' : totals.approved}
           icon="checkCircle"
         />
         <StatCard
           label="Pending hours"
-          value={reports.loading ? '—' : totals.pending}
+          value={reports.loading || reports.error ? '—' : totals.pending}
           icon="clock"
         />
         <StatCard
           label="Sacraments recorded"
-          value={reports.loading ? '—' : totals.sacraments}
+          value={reports.loading || reports.error ? '—' : totals.sacraments}
           icon="cross"
         />
         <StatCard
           label="Event attendance"
-          value={reports.loading ? '—' : totals.attended}
+          value={reports.loading || reports.error ? '—' : totals.attended}
           icon="users"
           hint={data ? `across ${data.events.length} events` : undefined}
         />
@@ -137,7 +137,7 @@ export default function FaithReportsPage() {
             <div className="px-5 pb-5">
               <Skeleton className="h-56 rounded-xl" />
             </div>
-          ) : data && data.serviceHours.length ? (
+          ) : reports.error ? null : data && data.serviceHours.length ? (
             <TableWrap className="rounded-none border-x-0">
               <Table>
                 <THead>
@@ -181,7 +181,7 @@ export default function FaithReportsPage() {
             <div className="px-5 pb-5">
               <Skeleton className="h-40 rounded-xl" />
             </div>
-          ) : data && data.sacramentsByType.length ? (
+          ) : reports.error ? null : data && data.sacramentsByType.length ? (
             <div className="px-5 pb-5">
               <Table>
                 <TBody>
@@ -205,7 +205,7 @@ export default function FaithReportsPage() {
             <div className="px-5 pb-5">
               <Skeleton className="h-40 rounded-xl" />
             </div>
-          ) : data && data.events.length ? (
+          ) : reports.error ? null : data && data.events.length ? (
             <div className="px-5 pb-5">
               <Table>
                 <TBody>

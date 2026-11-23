@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import {
   Badge,
@@ -32,6 +32,7 @@ import { todayIso } from '@/components/faculty/types';
 import {
   AttendanceCountStrip,
   AttendanceStatusBadge,
+  StaffAttendanceStatusBadge,
   RosterProgress,
   ScanKindBadge,
   ScanResultBadge,
@@ -92,26 +93,34 @@ export function AdminAttendance() {
   const [error, setError] = useState<string | null>(null);
 
   const [openBoard, setOpenBoard] = useState<SessionRow | null>(null);
+  const requestRef = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++requestRef.current;
     setLoading(true);
     setError(null);
+    // Never leave a previous date/tab's records visible as if they belonged to
+    // the newly selected scope while its request is still in flight.
+    setSessions(null);
+    setStaffDay(null);
+    setLedger(null);
     try {
       if (view === 'sessions') {
-        setSessions(await api<SessionListPayload>(`/attendance/sessions?date=${date}`));
+        const payload = await api<SessionListPayload>(`/attendance/sessions?date=${date}`);
+        if (requestId === requestRef.current) setSessions(payload);
       } else if (view === 'staff') {
-        setStaffDay(await api<StaffDayPayload>(`/attendance/staff?date=${date}`));
+        const payload = await api<StaffDayPayload>(`/attendance/staff?date=${date}`);
+        if (requestId === requestRef.current) setStaffDay(payload);
       } else {
-        setLedger(
-          await api<ScanLogPayload>(
-            `/attendance/scan-log?from=${ledgerFrom}&to=${ledgerTo}&limit=200`,
-          ),
+        const payload = await api<ScanLogPayload>(
+          `/attendance/scan-log?from=${ledgerFrom}&to=${ledgerTo}&limit=200`,
         );
+        if (requestId === requestRef.current) setLedger(payload);
       }
     } catch (e) {
-      setError((e as Error).message);
+      if (requestId === requestRef.current) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
   }, [view, date, ledgerFrom, ledgerTo]);
 
@@ -240,7 +249,16 @@ function SessionsTab({
   }
 
   const open = payload.sessions.filter((s) => s.status === 'OPEN').length;
-  const marked = payload.sessions.reduce((sum, s) => sum + s.marked, 0);
+  // Multiple scan windows can exist for the same class on one day. Their
+  // marked count points to the same daily attendance records, so count each
+  // section/load scope only once in the campus total.
+  const countedScopes = new Set<string>();
+  const marked = payload.sessions.reduce((sum, session) => {
+    const scopeKey = `${session.sectionId}:${session.loadId ?? 'homeroom'}`;
+    if (countedScopes.has(scopeKey)) return sum;
+    countedScopes.add(scopeKey);
+    return sum + session.marked;
+  }, 0);
 
   return (
     <div className="space-y-6">
@@ -369,7 +387,7 @@ function StaffTab({ payload }: { payload: StaffDayPayload | null }) {
                   </TD>
                   <TD className="font-mono text-[13px] text-ink-3">{row.employeeNo ?? '—'}</TD>
                   <TD>
-                    <AttendanceStatusBadge status={row.status} />
+                    <StaffAttendanceStatusBadge status={row.status} timeIn={row.timeIn} timeOut={row.timeOut} />
                   </TD>
                   <TD>
                     <TimeCell timeIn={row.timeIn} timeOut={row.timeOut} minutesLate={row.minutesLate} />
@@ -509,6 +527,7 @@ function LedgerTab({
 function BoardModal({ session, onClose }: { session: SessionRow | null; onClose: () => void }) {
   const [board, setBoard] = useState<BoardPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!session) {
@@ -516,6 +535,8 @@ function BoardModal({ session, onClose }: { session: SessionRow | null; onClose:
       setError(null);
       return;
     }
+    setBoard(null);
+    setError(null);
     let cancelled = false;
     (async () => {
       try {
@@ -528,7 +549,7 @@ function BoardModal({ session, onClose }: { session: SessionRow | null; onClose:
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, reloadKey]);
 
   if (!session) return null;
 
@@ -541,14 +562,27 @@ function BoardModal({ session, onClose }: { session: SessionRow | null; onClose:
       sub={`${session.sectionName} · ${session.startsAt ? formatDate(session.startsAt) : 'no window'} · ${windowLabel(session)}`}
     >
       <div className="space-y-4">
-        {error && <ErrorNote>{error}</ErrorNote>}
+        {error && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <ErrorNote>{error}</ErrorNote>
+            <Button variant="secondary" onClick={() => setReloadKey((key) => key + 1)}>
+              <Icon name="refresh" className="h-4 w-4" />
+              Retry
+            </Button>
+          </div>
+        )}
         {!board && !error ? (
           <Skeleton className="h-64 w-full" />
         ) : board ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <AttendanceCountStrip counts={board.summary} />
-              <RosterProgress marked={board.summary.marked} total={board.summary.total} />
+              <RosterProgress
+                marked={board.summary.marked}
+                total={board.summary.total}
+                rate={board.summary.rate}
+                coverageRate={board.summary.coverageRate}
+              />
             </div>
             <div className="max-h-[50vh] overflow-y-auto rounded-[10px] border border-hairline">
               <Table>

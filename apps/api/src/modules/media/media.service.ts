@@ -52,6 +52,25 @@ export class MediaService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
+   * Wrap the full transaction promise so disk bytes are removed if the outer
+   * transaction rejects after createAsset() has returned, including at commit.
+   * The caller registers the persisted asset as soon as createAsset resolves.
+   */
+  async withAssetCleanup<T>(
+    operation: (registerAsset: (asset: { campusId: string; storageKey: string }) => void) => Promise<T>,
+  ): Promise<T> {
+    let created: { campusId: string; storageKey: string } | null = null;
+    try {
+      return await operation((asset) => {
+        created = asset;
+      });
+    } catch (error) {
+      if (created) await this.removeBytes([created]).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /**
    * Absolute path of the uploads root. Defaults to `<cwd>/uploads`; the API is
    * started from apps/api, so bytes land in apps/api/uploads — deliberately
    * OUTSIDE apps/web, so no static handler can ever serve them.
@@ -72,9 +91,9 @@ export class MediaService {
   /**
    * Validates the upload, writes the bytes, then records the row.
    *
-   * Disk mode keeps the original ordering: the file is written first and
-   * removed again if the row fails, so a database error cannot leave a row
-   * pointing at nothing. An orphaned file is recoverable; a dangling row is not.
+   * Disk mode writes the file first and removes it if the MediaAsset insert
+   * fails. The controller also wraps the full withTenant() promise in
+   * withAssetCleanup(), covering a later interactive-transaction commit failure.
    *
    * DB mode is simpler: the bytes are part of the row, so the single `create`
    * is atomic by construction — there is nothing to clean up on failure.
@@ -124,7 +143,18 @@ export class MediaService {
 
     await mkdir(directory, { recursive: true });
     const absolute = join(directory, storageKey);
-    await writeFile(absolute, file!.buffer, { flag: 'wx' });
+    // A failed write may leave a partial file before createAsset() can
+    // return the storage key to the controller's outer transaction guard.
+    try {
+      await writeFile(absolute, file!.buffer, { flag: 'wx' });
+    } catch (error) {
+      // EEXIST means wx did not open the target; preserve that pre-existing
+      // asset instead of treating it as a partial file from this upload.
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+        await rm(absolute, { force: true }).catch(() => undefined);
+      }
+      throw error;
+    }
 
     try {
       const asset = await tx.mediaAsset.create({ data: rowData });

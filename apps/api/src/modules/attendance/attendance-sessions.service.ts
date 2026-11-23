@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -8,6 +9,8 @@ import {
   EnrollmentStatus,
   Prisma,
   Role,
+  ScanKind,
+  ScanResult,
   SessionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
@@ -54,7 +57,7 @@ export class AttendanceSessionsService {
     const date = dto.date ? dayOf(dto.date) : today();
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.attendance.resolveScope(tx, caller, dto);
+      const scope = await this.attendance.resolveScope(tx, campusId, caller, dto);
 
       // A hand-set window wins; otherwise derive it from the timetable rows
       // that actually meet this weekday. A homeroom has no timetable, so it
@@ -62,6 +65,14 @@ export class AttendanceSessionsService {
       const derived = windowFor(date, scope.schedule);
       const startsAt = dto.startsAt ? instantAt(date, dto.startsAt) : derived.startsAt;
       const endsAt = dto.endsAt ? instantAt(date, dto.endsAt) : derived.endsAt;
+
+      // loadId is nullable for homeroom sessions, and PostgreSQL UNIQUE
+      // treats NULL values as distinct. Share the same transaction lock key
+      // as daily attendance saves so concurrent opens cannot create duplicate
+      // homeroom sessions for one campus/section/day.
+      const lockKey = `${scope.sectionId}:${scope.loadId ?? 'HOMEROOM'}:${isoDay(date)}`;
+      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+        SELECT pg_advisory_xact_lock(hashtext(${campusId}), hashtext(${lockKey}))`;
 
       const existing = await tx.attendanceSession.findFirst({
         where: { sectionId: scope.sectionId, loadId: scope.loadId, date },
@@ -78,8 +89,9 @@ export class AttendanceSessionsService {
         );
       }
 
+      let created: Awaited<ReturnType<typeof tx.attendanceSession.create>>;
       try {
-        return await tx.attendanceSession.create({
+        created = await tx.attendanceSession.create({
           data: {
             campusId,
             sectionId: scope.sectionId,
@@ -101,12 +113,12 @@ export class AttendanceSessionsService {
         }
         throw error;
       }
-    });
-
-    await this.record(campusId, caller, 'attendance.session.open', result.id, {
-      sectionId: result.sectionId,
-      loadId: result.loadId,
-      date: isoDay(date),
+      await this.record(tx, campusId, caller, 'attendance.session.open', created.id, {
+        sectionId: created.sectionId,
+        loadId: created.loadId,
+        date: isoDay(date),
+      });
+      return created;
     });
 
     // The same shape `close` and `GET /sessions/:id` return, with `created`
@@ -119,20 +131,45 @@ export class AttendanceSessionsService {
   async close(campusId: string, sessionId: string, caller: AuthUser) {
     await assertFeatureEnabled(this.prisma, campusId, 'attendance.idScan');
     const session = await withTenant(this.prisma, campusId, async (tx) => {
-      const found = await tx.attendanceSession.findUnique({ where: { id: sessionId } });
+      // Lock before checking status so two close requests cannot both report
+      // success or emit duplicate close audit events.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "AttendanceSession"
+        WHERE "id" = ${sessionId} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Attendance session not found');
+
+      const found = await tx.attendanceSession.findUnique({
+        where: { id: sessionId },
+        include: {
+          load: { select: { facultyId: true } },
+          section: { select: { adviserId: true } },
+        },
+      });
       if (!found) throw new NotFoundException('Attendance session not found');
+      if (
+        caller.role === Role.FACULTY &&
+        (found.loadId
+          ? found.load?.facultyId !== caller.sub
+          : found.section.adviserId !== caller.sub)
+      ) {
+        // Match the ownership rule used when opening a session: a faculty
+        // member may close only their own teaching load or advised homeroom.
+        throw new NotFoundException('Attendance session not found');
+      }
       if (found.status === SessionStatus.CLOSED) {
         throw new ConflictException('That session is already closed.');
       }
-      return tx.attendanceSession.update({
+      const closed = await tx.attendanceSession.update({
         where: { id: sessionId },
         data: { status: SessionStatus.CLOSED, closedAt: new Date() },
       });
+      await this.record(tx, campusId, caller, 'attendance.session.close', closed.id, {
+        date: isoDay(closed.date),
+      });
+      return closed;
     });
 
-    await this.record(campusId, caller, 'attendance.session.close', session.id, {
-      date: isoDay(session.date),
-    });
     return this.board(campusId, sessionId, caller);
   }
 
@@ -155,7 +192,7 @@ export class AttendanceSessionsService {
             ? {
                 OR: [
                   { load: { facultyId: caller.sub } },
-                  { section: { adviserId: caller.sub } },
+                  { loadId: null, section: { adviserId: caller.sub } },
                 ],
               }
             : {}),
@@ -164,10 +201,36 @@ export class AttendanceSessionsService {
           section: { select: { id: true, name: true, gradeLevel: true, levelType: true } },
           load: { include: { subject: { select: { code: true, name: true } } } },
           openedBy: { select: { id: true, name: true } },
-          _count: { select: { records: true } },
         },
         orderBy: [{ openedAt: 'desc' }],
       });
+
+      // The saved mark belongs to the learner's daily class/load, not
+      // necessarily to this particular scan session. Count those records so
+      // the session list agrees with the live board and manual attendance sheet.
+      const recordCounts = sessions.length
+        ? await tx.attendanceRecord.findMany({
+            where: {
+              OR: sessions.map((session) => ({
+                date: session.date,
+                loadId: session.loadId,
+                subjectId: session.load?.subjectId ?? null,
+                enrollment: { sectionId: session.sectionId },
+              })),
+            },
+            select: {
+              date: true,
+              loadId: true,
+              subjectId: true,
+              enrollment: { select: { sectionId: true } },
+            },
+          })
+        : [];
+      const markedByScope = new Map<string, number>();
+      for (const record of recordCounts) {
+        const key = `${record.enrollment.sectionId}:${record.loadId ?? 'homeroom'}:${record.subjectId ?? 'no-subject'}:${isoDay(record.date)}`;
+        markedByScope.set(key, (markedByScope.get(key) ?? 0) + 1);
+      }
 
       return {
         date: isoDay(date),
@@ -189,7 +252,10 @@ export class AttendanceSessionsService {
           openedAt: session.openedAt,
           openedByName: session.openedBy?.name ?? null,
           closedAt: session.closedAt,
-          marked: session._count.records,
+          marked:
+            markedByScope.get(
+              `${session.sectionId}:${session.loadId ?? 'homeroom'}:${session.load?.subjectId ?? 'no-subject'}:${isoDay(session.date)}`,
+            ) ?? 0,
         })),
       };
     });
@@ -209,24 +275,23 @@ export class AttendanceSessionsService {
       const session = await tx.attendanceSession.findUnique({
         where: { id: sessionId },
         include: {
-          section: { select: { id: true, name: true, gradeLevel: true, levelType: true, program: true } },
+          section: { select: { id: true, name: true, gradeLevel: true, levelType: true, program: true, adviserId: true } },
           load: { include: { subject: { select: { code: true, name: true } } } },
           openedBy: { select: { id: true, name: true } },
         },
       });
       if (!session) throw new NotFoundException('Attendance session not found');
 
-      if (caller && caller.role === Role.FACULTY && session.load?.facultyId !== caller.sub) {
-        // Adviser of a homeroom session is checked too — same rule as resolveScope.
-        const isAdviser = session.section.id
-          ? (await tx.section.findUnique({
-              where: { id: session.section.id },
-              select: { adviserId: true },
-            }))?.adviserId === caller.sub
-          : false;
-        if (!isAdviser) {
-          throw new NotFoundException('Attendance session not found');
-        }
+      if (
+        caller &&
+        caller.role === Role.FACULTY &&
+        (session.loadId
+          ? session.load?.facultyId !== caller.sub
+          : session.section.adviserId !== caller.sub)
+      ) {
+        // Keep board access aligned with resolveScope: owning a section does
+        // not grant access to another teacher's subject-load session.
+        throw new NotFoundException('Attendance session not found');
       }
 
       const enrollments = await tx.enrollment.findMany({
@@ -238,8 +303,16 @@ export class AttendanceSessionsService {
         ],
       });
 
+      // Attendance is one daily record per learner and class/load, not one
+      // record per scan session. Include manual marks too, even when they have
+      // no sessionId, so the live board agrees with the teacher's attendance sheet.
       const records = await tx.attendanceRecord.findMany({
-        where: { sessionId: session.id },
+        where: {
+          enrollmentId: { in: enrollments.map((row) => row.id) },
+          date: session.date,
+          loadId: session.loadId,
+          subjectId: session.load?.subjectId ?? null,
+        },
         select: {
           id: true,
           enrollmentId: true,
@@ -263,6 +336,22 @@ export class AttendanceSessionsService {
         take: 50,
       });
 
+      // Keep actual accepted IN scans separate from the daily attendance
+      // mark: a teacher may mark a learner manually without an ID scan.
+      const acceptedIns = await tx.attendanceScan.findMany({
+        where: {
+          sessionId: session.id,
+          result: ScanResult.ACCEPTED,
+          kind: ScanKind.IN,
+          studentId: { not: null },
+        },
+        select: { studentId: true, scannedAt: true },
+      });
+      const scannedAtByStudentId = new Map<string, Date>();
+      for (const scan of acceptedIns) {
+        if (scan.studentId) scannedAtByStudentId.set(scan.studentId, scan.scannedAt);
+      }
+
       const rows = enrollments.map((enrollment) => {
         const record = byEnrollment.get(enrollment.id) ?? null;
         return {
@@ -275,14 +364,16 @@ export class AttendanceSessionsService {
           sex: enrollment.student.person.sex,
           status: record?.status ?? null,
           timeIn: record?.timeIn ?? null,
+          scannedAt: scannedAtByStudentId.get(enrollment.studentId) ?? null,
           timeOut: record?.timeOut ?? null,
           minutesLate: record?.minutesLate ?? null,
           note: record?.note ?? null,
-          scanned: record !== null,
+          marked: record !== null,
+          scanned: scannedAtByStudentId.has(enrollment.studentId),
         };
       });
 
-      const marked = rows.filter((row) => row.scanned).length;
+      const marked = rows.filter((row) => row.marked).length;
       const present = rows.filter(
         (row) => row.status === AttendanceStatus.PRESENT || row.status === AttendanceStatus.LATE,
       ).length;
@@ -325,6 +416,7 @@ export class AttendanceSessionsService {
           total: rows.length,
           marked,
           unmarked: rows.length - marked,
+          coverageRate: rows.length ? Math.round((marked / rows.length) * 1000) / 10 : null,
           present: rows.filter((row) => row.status === AttendanceStatus.PRESENT).length,
           late: rows.filter((row) => row.status === AttendanceStatus.LATE).length,
           absent: rows.filter((row) => row.status === AttendanceStatus.ABSENT).length,
@@ -341,7 +433,12 @@ export class AttendanceSessionsService {
    * The ledger, read back. Rejections are in here on purpose: "why did this
    * badge not work at 07:42" is answerable only if the refusals were kept.
    */
-  async scanLog(campusId: string, query: ScanLogQueryDto) {
+  async scanLog(campusId: string, query: ScanLogQueryDto, caller: AuthUser) {
+    // YYYY-MM-DD values sort lexicographically; reject inverted ranges before querying.
+    if (query.from && query.to && query.from > query.to) {
+      throw new BadRequestException('\"from\" must be on or before \"to\".');
+    }
+
     await assertFeatureEnabled(this.prisma, campusId, 'attendance.idScan');
     const to = query.to ? dayOf(query.to) : today();
     const from = query.from ? dayOf(query.from) : new Date(to.getTime() - 6 * 86_400_000);
@@ -351,6 +448,18 @@ export class AttendanceSessionsService {
       const scans = await tx.attendanceScan.findMany({
         where: {
           ...(query.sessionId ? { sessionId: query.sessionId } : {}),
+          ...(caller.role === Role.FACULTY
+            ? {
+                session: {
+                  is: {
+                    OR: [
+                      { load: { facultyId: caller.sub } },
+                      { loadId: null, section: { adviserId: caller.sub } },
+                    ],
+                  },
+                },
+              }
+            : {}),
           scannedAt: { gte: from, lt: new Date(to.getTime() + 86_400_000) },
         },
         include: {
@@ -518,13 +627,14 @@ export class AttendanceSessionsService {
   /* -------------------------------- helpers -------------------------------- */
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,

@@ -21,6 +21,7 @@ import { api, apiUpload } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { useAssetUrls } from '@/lib/media';
 import { useApi } from '@/components/student/use-api';
+import { RetryButton } from '@/components/portal/retry';
 import {
   AttemptClock,
   Deadline,
@@ -92,6 +93,11 @@ export function TaskRunner({ taskId }: { taskId: string }) {
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [result, setResult] = useState<SubmitResult | null>(null);
+
+  // Synchronous guards close the gap before React can render disabled controls.
+  const startInFlightRef = useRef(false);
+  const submitInFlightRef = useRef(false);
+  const uploadInFlightRef = useRef(false);
 
   const task = view.data?.task;
   const open = view.data?.submission ?? null;
@@ -167,25 +173,42 @@ export function TaskRunner({ taskId }: { taskId: string }) {
   }, [answers, text, attachments, questions, view.data]);
 
   const dirty = useRef(false);
+  const draftRevision = useRef(0);
+  const autosaveInFlight = useRef(false);
   useEffect(() => {
-    if (hydrated) dirty.current = true;
+    if (hydrated) {
+      draftRevision.current += 1;
+      dirty.current = true;
+    }
   }, [answers, text, attachments, hydrated]);
 
   const autosave = useCallback(
-    async (silent: boolean) => {
-      if (!open || !hydrated) return;
+    async (_silent: boolean) => {
+      if (!open || !hydrated || !dirty.current || autosaveInFlight.current || submitInFlightRef.current) return;
+      const revisionAtStart = draftRevision.current;
+      autosaveInFlight.current = true;
+      let saved = false;
       try {
         const res = await api<AutosaveResult>(`/student/tasks/${taskId}/autosave`, {
           method: 'PATCH',
           body: JSON.stringify(buildBody()),
         });
-        if (!silent) setSavedAt(res.at);
-        else setSavedAt(res.at);
-        dirty.current = false;
+        setSavedAt(res.at);
+        saved = true;
+        // Do not mark newer edits as saved when this response belongs to an
+        // older snapshot of the learner's draft.
+        if (draftRevision.current === revisionAtStart) dirty.current = false;
       } catch (e) {
         // An autosave that fails is worth saying out loud — it is the difference
         // between losing an evening's work and not — but it must not block typing.
         setError((e as Error).message);
+      } finally {
+        autosaveInFlight.current = false;
+        // If the learner typed while this snapshot was in flight, immediately
+        // persist the newer revision instead of waiting for the next 20s tick.
+        if (saved && dirty.current && draftRevision.current !== revisionAtStart) {
+          void autosave(true);
+        }
       }
     },
     [open, hydrated, buildBody, taskId],
@@ -202,6 +225,8 @@ export function TaskRunner({ taskId }: { taskId: string }) {
   /* --------------------------------- actions -------------------------------- */
 
   async function start() {
+    if (startInFlightRef.current || submitInFlightRef.current) return;
+    startInFlightRef.current = true;
     setBusy('start');
     setError(null);
     try {
@@ -213,11 +238,14 @@ export function TaskRunner({ taskId }: { taskId: string }) {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      startInFlightRef.current = false;
       setBusy(null);
     }
   }
 
   async function submit() {
+    if (submitInFlightRef.current || startInFlightRef.current) return;
+    submitInFlightRef.current = true;
     setBusy('submit');
     setError(null);
     try {
@@ -234,12 +262,14 @@ export function TaskRunner({ taskId }: { taskId: string }) {
       setError((e as Error).message);
       setConfirming(false);
     } finally {
+      submitInFlightRef.current = false;
       setBusy(null);
     }
   }
 
   async function upload(files: FileList | null, target: string | 'submission') {
-    if (!files?.length) return;
+    if (!files?.length || uploadInFlightRef.current || submitInFlightRef.current) return;
+    uploadInFlightRef.current = true;
     setBusy(target === 'submission' ? 'upload' : `upload:${target}`);
     setError(null);
     try {
@@ -266,6 +296,7 @@ export function TaskRunner({ taskId }: { taskId: string }) {
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      uploadInFlightRef.current = false;
       setBusy(null);
     }
   }
@@ -277,6 +308,30 @@ export function TaskRunner({ taskId }: { taskId: string }) {
       <>
         <PageHeader title="Task" sub="Loading…" />
         <Skeleton className="h-96 rounded-2xl" />
+      </>
+    );
+  }
+
+  if (view.error || record.error) {
+    return (
+      <>
+        <PageHeader title="Task" sub="We couldn't load this task's records." />
+        <Card className="p-5">
+          {view.error && <ErrorNote>{view.error}</ErrorNote>}
+          {record.error && <div className={view.error ? 'mt-3' : ''}><ErrorNote>{record.error}</ErrorNote></div>}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <RetryButton
+              onClick={() => {
+                view.reload();
+                record.reload();
+              }}
+              loading={view.loading || record.loading}
+            />
+            <Link href="/student/tasks">
+              <Button variant="secondary">Back to my tasks</Button>
+            </Link>
+          </div>
+        </Card>
       </>
     );
   }
@@ -337,12 +392,19 @@ export function TaskRunner({ taskId }: { taskId: string }) {
               Hand in
             </Button>
           )}
-          {!open && !handedIn && task.submissionMode !== 'NONE' && (
-            <Button size="sm" loading={busy === 'start'} disabled={!view.data.timing.open} onClick={start}>
-              <Icon name="pencil" className="h-4 w-4" />
-              {latest ? 'Try again' : 'Start'}
-            </Button>
-          )}
+          {!open &&
+            task.submissionMode !== 'NONE' &&
+            (!handedIn || (task.allowResubmit && attempts.length < task.maxAttempts)) && (
+              <Button
+                size="sm"
+                loading={busy === 'start'}
+                disabled={!view.data.timing.open}
+                onClick={start}
+              >
+                <Icon name="pencil" className="h-4 w-4" />
+                {latest ? 'Try again' : 'Start'}
+              </Button>
+            )}
         </>
       }
     />

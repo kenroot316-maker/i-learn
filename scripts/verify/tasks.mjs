@@ -369,6 +369,78 @@ async function main() {
   });
   checkEq('a colleague cannot add a question to it', foreignQuestion.status, 403);
 
+  // Campus oversight can inspect the class board, but oversight is deliberately
+  // read-only: it must not become a back door for changing faculty-authored work.
+  const campusAdmin = session.campusadmin;
+  const oversightBoard = await call(campusAdmin.token, `/tasks/${other}/board`);
+  checkEq('campus oversight can review the faculty task board', oversightBoard.status, 200);
+  const oversightDirectory = await call(campusAdmin.token, '/tasks');
+  checkEq('campus oversight can open the campus task directory', oversightDirectory.status, 200);
+  check('campus task directory includes faculty-authored tasks for review',
+    (oversightDirectory.body?.tasks ?? []).some((task) => task.id === other),
+    JSON.stringify((oversightDirectory.body?.tasks ?? []).map((task) => task.id)));
+  const colleagueDirectory = await call(faculty2.token, '/tasks');
+  checkEq('faculty task directory remains available', colleagueDirectory.status, 200);
+  check('faculty task directory does not expose another teacher’s tasks',
+    !(colleagueDirectory.body?.tasks ?? []).some((task) => task.id === other),
+    JSON.stringify((colleagueDirectory.body?.tasks ?? []).map((task) => task.id)));
+  const oversightEdit = await call(campusAdmin.token, `/tasks/${other}`, {
+    method: 'PATCH',
+    body: { title: 'Unauthorized oversight edit' },
+  });
+  checkEq('campus oversight cannot edit a faculty task', oversightEdit.status, 403);
+  const oversightGrade = await call(campusAdmin.token, `/tasks/${other}/submissions/00000000-0000-4000-8000-000000000000/grade`, {
+    method: 'POST',
+    body: { submissionId: '00000000-0000-4000-8000-000000000000', score: 0 },
+  });
+  checkEq('campus oversight cannot grade a faculty task', oversightGrade.status, 403);
+
+  // Every other authoring/lifecycle path must enforce the same load ownership
+  // rule. These requests deliberately use the valid task id but otherwise
+  // harmless/fake child ids: the service must reject the caller before it
+  // attempts to mutate or resolve child records.
+  const oversightWrites = [
+    ['publish', `/tasks/${other}/publish`, { method: 'POST' }],
+    ['archive', `/tasks/${other}/archive`, { method: 'POST' }],
+    ['unarchive', `/tasks/${other}/unarchive`, { method: 'POST' }],
+    ['duplicate', `/tasks/${other}/duplicate`, { method: 'POST' }],
+    ['delete', `/tasks/${other}`, { method: 'DELETE' }],
+    ['set a student override', `/tasks/${other}/students/00000000-0000-4000-8000-000000000000/override`, {
+      method: 'POST', body: { excused: true, note: 'authorization regression test' },
+    }],
+    ['remove a student override', `/tasks/${other}/students/00000000-0000-4000-8000-000000000000/override`, {
+      method: 'DELETE',
+    }],
+    ['run a bulk action', `/tasks/${other}/bulk`, {
+      method: 'POST', body: { action: 'remind' },
+    }],
+    ['push scores to the gradebook', `/tasks/${other}/push-to-gradebook`, {
+      method: 'POST', body: {},
+    }],
+    ['add a question', `/tasks/${other}/questions`, {
+      method: 'POST', body: { type: 'TRUE_FALSE', prompt: 'Unauthorized question', points: 1 },
+    }],
+    ['edit a question', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000`, {
+      method: 'PATCH', body: { prompt: 'Unauthorized edit' },
+    }],
+    ['remove a question', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000`, {
+      method: 'DELETE',
+    }],
+    ['add an option', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000/options`, {
+      method: 'POST', body: { label: 'Unauthorized option' },
+    }],
+    ['edit an option', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000/options/00000000-0000-4000-8000-000000000000`, {
+      method: 'PATCH', body: { label: 'Unauthorized edit' },
+    }],
+    ['remove an option', `/tasks/${other}/questions/00000000-0000-4000-8000-000000000000/options/00000000-0000-4000-8000-000000000000`, {
+      method: 'DELETE',
+    }],
+  ];
+  for (const [action, path, options] of oversightWrites) {
+    const response = await call(campusAdmin.token, path, options);
+    checkEq(`campus oversight cannot ${action} on a faculty task`, response.status, 403);
+  }
+
   const ownLoads = await call(faculty2.token, '/tasks/loads');
   const ownIds = new Set((ownLoads.body ?? []).map((load) => load.id));
   checkEq('the colleague still sees their own classes', ownLoads.status, 200);
@@ -526,6 +598,30 @@ async function main() {
   checkEq('the teacher can record a mark', graded.status, 201);
   checkEq('the mark is stored', graded.body?.score, 17);
 
+  // Excusing a learner after grading must not overwrite the completed attempt.
+  const excuseAfterGrade = await call(
+    faculty.token,
+    `/tasks/${flow.id}/students/${ctx.students.Maria.id}/override`,
+    { method: 'POST', body: { excused: true, note: 'Post-grading preservation regression.' } },
+  );
+  check('a graded learner can receive an excuse override',
+    excuseAfterGrade.status === 200 || excuseAfterGrade.status === 201, errText(excuseAfterGrade));
+  const excusedGradedBoard = await call(faculty.token, `/tasks/${flow.id}/board`);
+  const excusedGradedRow = excusedGradedBoard.body.rows.find((row) => row.studentId === ctx.students.Maria.id);
+  checkEq('the board marks the learner excused', excusedGradedRow?.status, 'EXCUSED');
+  checkEq('the original score remains visible while excused', excusedGradedRow?.score, 17);
+
+  const unexcusedAfterGrade = await call(
+    faculty.token,
+    `/tasks/${flow.id}/students/${ctx.students.Maria.id}/override`,
+    { method: 'DELETE' },
+  );
+  checkEq('the post-grading excuse can be removed', unexcusedAfterGrade.status, 200);
+  const restoredGradedBoard = await call(faculty.token, `/tasks/${flow.id}/board`);
+  const restoredGradedRow = restoredGradedBoard.body.rows.find((row) => row.studentId === ctx.students.Maria.id);
+  checkEq('removing the excuse restores the original graded status', restoredGradedRow?.status, 'GRADED');
+  checkEq('removing the excuse preserves the original score', restoredGradedRow?.score, 17);
+
   const queueAfter = await call(faculty.token, `/tasks/${flow.id}/grading`);
   checkEq('and the submission leaves the queue', queueAfter.body.queued, 0);
 
@@ -560,7 +656,31 @@ async function main() {
      JOIN "Subject" s ON s.id = g."subjectId"
      WHERE e."studentId" = '${ctx.students.Maria.id}' AND s.code = 'MAT-G7' AND g.component = 'PT'`);
   checkEq('the existing PT row now holds the pushed aggregate', stored, '17/20');
+  const pushAudit = sql(hrMain,
+    `SELECT meta::text FROM "AuditLog"
+     WHERE action = 'grade.component_pushed'
+       AND "entityId" = '${push.body.loadId}'
+       AND meta @> '{"sourceTaskId":"${flow.id}","changes":[{"component":"PT","after":{"rawScore":17,"baseScore":20}}]}'::jsonb
+     ORDER BY "createdAt" DESC LIMIT 1`);
+  check('task-to-gradebook push audit captures the source task and replacement score',
+    Boolean(pushAudit) && pushAudit.includes('"sourceTaskId"') && pushAudit.includes('"rawScore":17'));
 
+  // Concurrent pushes on one teaching load share one transaction/lock boundary.
+  const concurrentPushes = await Promise.all([1, 2].map(() =>
+    call(faculty.token, "/tasks/" + flow.id + "/push-to-gradebook", { method: "POST", body: {} }),
+  ));
+  check("two simultaneous task aggregate pushes both complete successfully",
+    concurrentPushes.every((response) => response.status === 200 || response.status === 201),
+    JSON.stringify(concurrentPushes.map((response) => ({ status: response.status, body: response.body }))),
+  );
+  checkEq("concurrent pushes preserve the single existing grade row",
+    Number(sql(hrMain, 'SELECT count(*) FROM "Grade"')), gradesBefore);
+  const afterConcurrentPush = sql(hrMain,
+    `SELECT g."rawScore" || '/' || g."baseScore" FROM "Grade" g
+     JOIN "Enrollment" e ON e.id = g."enrollmentId"
+     JOIN "Subject" s ON s.id = g."subjectId"
+     WHERE e."studentId" = '${ctx.students.Maria.id}' AND s.code = 'MAT-G7' AND g.component = 'PT'`);
+  checkEq("concurrent aggregate pushes retain the correct component total", afterConcurrentPush, "17/20");
   /* ------------------------- 7. lock + archive --------------------------- */
 
   section('7. A locked term refuses the push; archiving keeps the gradebook');
@@ -834,6 +954,8 @@ async function main() {
     first.body.checksum, again.body.checksum);
   check('different files do not',
     first.body.checksum !== different.body.checksum);
+  const deleteUnused = await call(maria.token, `/media/${different.body.id}`, { method: 'DELETE' });
+  checkEq('the uploader can delete an unused coursework file', deleteUnused.status, 204);
 
   const notAnImage = await upload(
     maria.token, 'TASK_SUBMISSION',
@@ -845,6 +967,8 @@ async function main() {
   checkEq('a learner cannot upload staff-only kinds', wrongKind.status, 400);
   const avatar = await upload(maria.token, 'AVATAR', bytesA, 'me.png');
   checkEq('a learner can still upload their own avatar', avatar.status, 201);
+  const staffFile = await upload(faculty.token, 'TASK_SUBMISSION', bytesA, 'staff-file.png');
+  checkEq('staff accounts cannot upload learner-owned submission files', staffFile.status, 400);
 
   const fileTask = await makeTask({
     title: `Verification upload ${Date.now()}`,
@@ -853,11 +977,74 @@ async function main() {
     maxScore: 10,
   });
   await call(maria.token, `/student/tasks/${fileTask.id}/start`, { method: 'POST' });
+
+  const wrongKindSubmission = await call(maria.token, `/student/tasks/${fileTask.id}/submit`, {
+    method: 'POST',
+    body: { attachmentIds: [avatar.body.id] },
+  });
+  checkEq('a profile AVATAR cannot be attached as coursework', wrongKindSubmission.status, 400);
+
+  const juanUpload = await upload(juan.token, 'TASK_SUBMISSION', png(22, 88, 144), 'juan-work.png');
+  checkEq('a second learner can upload their own coursework', juanUpload.status, 201);
+  const foreignOwnerSubmission = await call(maria.token, `/student/tasks/${fileTask.id}/submit`, {
+    method: 'POST',
+    body: { attachmentIds: [juanUpload.body.id] },
+  });
+  checkEq('a learner cannot attach another learner\'s upload to their submission',
+    foreignOwnerSubmission.status, 400);
+
+  // FILE_UPLOAD question answers use the same ownership boundary as the
+  // submission-level attachment list. A foreign learner's valid upload must
+  // be rejected even when supplied inside an answer rather than attachments.
+  const fileQuestionCreate = await call(faculty.token, '/tasks', {
+    method: 'POST',
+    body: taskBody({
+      loadId: ctx.loads['MAT-G7'],
+      kind: 'QUIZ',
+      title: `Verification file question ${Date.now()}`,
+      component: 'PT',
+      submissionMode: 'ONLINE',
+      availableFrom: ISO(-HOUR),
+      dueAt: ISO(DAY),
+      maxScore: 5,
+    }),
+  });
+  checkEq('a FILE_UPLOAD question quiz can be created', fileQuestionCreate.status, 201);
+  const fileQuestionTask = fileQuestionCreate.body;
+  const fileQuestion = await call(faculty.token, `/tasks/${fileQuestionTask.id}/questions`, {
+    method: 'POST',
+    body: { type: 'FILE_UPLOAD', prompt: 'Upload your work', points: 5 },
+  });
+  checkEq('the FILE_UPLOAD question can be added', fileQuestion.status, 201);
+  const fileQuestionDetail = await call(faculty.token, `/tasks/${fileQuestionTask.id}`);
+  const fileQuestionId = fileQuestionDetail.body.task.questions[0]?.id;
+  const fileQuestionPublish = await call(faculty.token, `/tasks/${fileQuestionTask.id}/publish`, {
+    method: 'POST',
+  });
+  check('the file-question quiz can be published', fileQuestionPublish.status === 200 || fileQuestionPublish.status === 201, errText(fileQuestionPublish));
+  await call(maria.token, `/student/tasks/${fileQuestionTask.id}/start`, { method: 'POST' });
+  const foreignAnswerFile = await call(maria.token, `/student/tasks/${fileQuestionTask.id}/submit`, {
+    method: 'POST',
+    body: { answers: [{ questionId: fileQuestionId, fileAssetIds: [juanUpload.body.id] }] },
+  });
+  checkEq('a FILE_UPLOAD answer cannot reference another learner\'s file', foreignAnswerFile.status, 400);
+  const ownAnswerFile = await call(maria.token, `/student/tasks/${fileQuestionTask.id}/submit`, {
+    method: 'POST',
+    body: { answers: [{ questionId: fileQuestionId, fileAssetIds: [first.body.id] }] },
+  });
+  check('a FILE_UPLOAD answer accepts its own learner\'s file', ownAnswerFile.status === 200 || ownAnswerFile.status === 201,
+    errText(ownAnswerFile));
+
+
   const fileSubmit = await call(maria.token, `/student/tasks/${fileTask.id}/submit`, {
     method: 'POST',
     body: { attachmentIds: [first.body.id, again.body.id] },
   });
   checkEq('the two uploads are carried on the submission', fileSubmit.status, 201);
+  const ownerDeleteAttached = await call(maria.token, `/media/${first.body.id}`, { method: 'DELETE' });
+  checkEq('the learner cannot delete a file already attached to submitted coursework', ownerDeleteAttached.status, 409);
+  const adminDeleteAttached = await call(session.campusadmin.token, `/media/${first.body.id}`, { method: 'DELETE' });
+  checkEq('campus administrators cannot delete linked coursework evidence either', adminDeleteAttached.status, 409);
   const duplicate = (fileSubmit.body.duplicateFiles ?? [])
     .find((flag) => flag.scope === 'same-submission');
   check('the identical file submitted twice is flagged', Boolean(duplicate),
@@ -875,6 +1062,29 @@ async function main() {
     JSON.stringify(carried));
   const reopened = await call(maria.token, `/student/tasks/${fileTask.id}`);
   checkEq('a submitted task has no open attempt to resume', reopened.body.submission, null);
+
+  const ownerMediaUrl = await call(maria.token, `/media/${first.body.id}/url`);
+  checkEq('the learner who uploaded coursework can retrieve its signed URL', ownerMediaUrl.status, 200);
+  const mediaToken = new URL(ownerMediaUrl.body.url, 'http://localhost').searchParams.get('token');
+  const crossDomainMediaToken = await call(null,
+    `/admissions/public/documents/${first.body.id}?token=${encodeURIComponent(mediaToken ?? '')}`);
+  checkEq('a coursework media token cannot be replayed on the admissions document route',
+    crossDomainMediaToken.status, 404);
+
+  const servedWithSignedToken = await call(null, ownerMediaUrl.body.url);
+  checkEq('the signed media token serves only its intended asset', servedWithSignedToken.status, 200);
+  const tokenOnDifferentAsset = await call(null,
+    `/media/${again.body.id}?token=${encodeURIComponent(mediaToken ?? '')}`);
+  checkEq('a signed media token cannot be replayed against a different media id',
+    tokenOnDifferentAsset.status, 404);
+  const assignedFacultyMediaUrl = await call(faculty.token, `/media/${first.body.id}/url`);
+  checkEq('the faculty member assigned to the task can retrieve its coursework file', assignedFacultyMediaUrl.status, 200);
+  const colleagueMediaUrl = await call(faculty2.token, `/media/${first.body.id}/url`);
+  checkEq('another teacher in the same campus cannot retrieve an unassigned coursework file', colleagueMediaUrl.status, 404);
+  const registrarMediaUrl = await call(session.registrar.token, `/media/${first.body.id}/url`);
+  checkEq('a staff role without task-review authority cannot retrieve coursework files', registrarMediaUrl.status, 404);
+  const campusOversightMediaUrl = await call(session.campusadmin.token, `/media/${first.body.id}/url`);
+  checkEq('campus oversight retains read access to coursework files', campusOversightMediaUrl.status, 200);
 
   const crossCampusAsset = await call(
     admin.token, `/tasks/${fileTask.id}/board`, { campusId: hrNorth },

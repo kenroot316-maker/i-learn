@@ -1,74 +1,124 @@
-# AASS Design System — "Lucerne" (Apple-inspired, clean white + black)
+# I-LEARN Visual System — Campus
 
-**Binding for every agent.** This is the single visual contract for all portals.
-Tokens and primitives live in code — use them, never redefine them.
+**Binding for every role, portal, and feature page.** This is the single visual contract for the product.
+
+The visual identity is institutional, clear, and human: deep school navy for structure, a restrained teal for interaction, warm-neutral work surfaces, confident typography, and disciplined spacing. It should feel like a well-designed school information system—not a generic dashboard template or an AI-generated marketing kit.
 
 - Tokens: `apps/web/tailwind.config.ts` + `apps/web/src/app/globals.css`
-- Icons: `apps/web/src/components/icons.tsx` (SF Symbols-inspired line icons, 24×24
-  stroke grid, round caps, `currentColor`) — **78 icons.** Before adding one, check
-  the set: `clipboardCheck, clipboard, docText, doc, send, inbox, checkCircle, clock,
-  pencil, list, filter, download, upload, chartBar, megaphone, calendar,
-  graduationCap` already exist and the Phase 2 surfaces need them. Added for
-  elections/attendance/tasks: `ballot, trophy, radio, hourglass, scan, qrCode,
-  camera, fingerprint, userCheck, signature, image, timer, paperclip, target`.
-- Primitives: `apps/web/src/components/ui.tsx`
-- Portal chrome: `apps/web/src/components/portal/shell.tsx` (`AppShell`, `PageHeader`)
-- Session/roles: `apps/web/src/lib/session.tsx`, `apps/web/src/lib/portals.ts`
+- Shared primitives: `apps/web/src/components/ui.tsx`
+- Portal chrome: `apps/web/src/components/portal/shell.tsx` (`AppShell`)
+- Session and roles: `apps/web/src/lib/session.tsx`, `apps/web/src/lib/portals.ts`
+- All new feature pages must use the tokens and shared primitives; do not introduce a parallel palette.
 
 ## 1. Principles
 
-1. **White canvas, black ink.** Pure `#ffffff` surfaces, `#1d1d1f` text. Never dark backgrounds, never gradients (except the wordmark halo — none). Depth comes from hairlines + soft shadows, never color fills.
-2. **Content first.** Generous whitespace beats decoration. A page = `PageHeader` + content sections. No hero banners inside portals.
-3. **One accent, used sparingly.** Accent blue `#0071e3` is for links, focus rings, selection, and live/active states only. Buttons are BLACK (primary), white-with-border (secondary), or plain text (ghost). Semantic: success `#1a7f37`, warning `#b25000`, danger `#e30000`.
-4. **Calm motion.** 200ms `cubic-bezier(0.25, 0.1, 0.25, 1)` for hover/active. No scale on hover, no bouncing. Modals/overlays fade+rise 4px. Skeletons shimmer softly.
-5. **Apple geometry.** Cards `rounded-2xl` (16px), controls `rounded-[10px]`, pills/badges `rounded-full`. Hairline borders `border-hairline` (rgba(0,0,0,0.08)).
+1. **Institutional contrast.** The app canvas is a quiet blue-gray; working surfaces are white; fields are slightly tinted and visibly outlined. The shared navigation rail is the one deliberate navy surface. Do not use full-page dark themes or gradients.
+2. **Content first.** Tables, lists, records, and forms are the primary citizens. Every visual choice should make the school task easier to scan, understand, and complete.
+3. **One meaningful accent.** Deep navy anchors the brand and primary actions. Teal is reserved for links, focus, selected states, and the small number of key interactive cues. Semantic colors communicate status only.
+4. **Typography carries hierarchy.** Use consistent system sans-serif typography with clear weights. Titles are confident, labels are readable, and body copy is never faint or undersized.
+5. **Balanced surfaces.** White panels sit on the neutral canvas; form controls use a near-white field fill and a defined border so they do not disappear into cards. Use borders and subtle shadows, never decorative glow.
+6. **Calm interaction.** Use restrained 160–200ms transitions. No spring effects, scaling on hover, or motion that distracts from the work.
 
-## 2. Color tokens (Tailwind)
+## 2. Color tokens
 
 | Token | Value | Use |
 |---|---|---|
-| `ink` | `#1d1d1f` | primary text, primary buttons |
-| `ink-2` | `#6e6e73` | secondary text, subtitles |
-| `ink-3` | `#86868b` | tertiary text, table headers |
-| `surface` | `#f5f5f7` | section backgrounds, hover fills, table stripes |
-| `hairline` | `rgba(0,0,0,0.08)` | borders |
-| `accent` | `#0071e3` | links, focus, selection |
-| `success` / `warning` / `danger` | as above | status text + badge tints |
+| `brand` | `#18384D` | Navigation rail, wordmark, primary actions, strong headings |
+| `brand-strong` | `#122E40` | Primary action hover |
+| `ink` | `#193344` | Main text |
+| `ink-2` | `#536A78` | Supporting text and labels |
+| `ink-3` | `#718591` | Secondary metadata only |
+| `canvas` | `#F3F6F7` | App background |
+| `paper` | `#FFFFFF` | Cards, dialogs, and work surfaces |
+| `surface` | `#EDF2F4` | Selected navigation, grouped sections, table headers |
+| `field` | `#F8FAFB` | Inputs, selects, textareas |
+| `hairline` | `#D5E0E5` | Borders and dividers |
+| `accent` | `#146B65` | Links, focus, selected states, active progress |
+| `success` / `warning` / `danger` | semantic only | Status and validation feedback |
 
-Badge tones map: gray→`surface`+`ink-2`, green, red, amber, blue. Use `Badge` from ui.tsx.
+Text contrast must remain comfortable on both white panels and tinted surfaces. Never use the accent color as decoration on every heading or card.
 
-## 3. Typography
+## 3. Typography and number treatment
 
-- Font stack is already global (`-apple-system, SF Pro…, Segoe UI, Roboto`). **Never** set font-family yourself.
-- Page title: `text-[28px] font-semibold tracking-tight` (via `PageHeader`).
-- Section title: `text-[17px] font-semibold tracking-tight`.
-- Body: `text-[15px]` / `text-sm`. Meta/captions: `text-[13px] text-ink-2`. Table headers: `text-xs uppercase tracking-[0.06em] text-ink-3 font-medium`.
-- Numbers/KPIs: `text-[28px] font-semibold tracking-tight` with `tabular-nums`.
+Use one local system sans-serif family everywhere: `ui-sans-serif`, `system-ui`,
+`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, then `sans-serif`. The browser
+selects its platform-native system face; do not introduce page-specific fonts,
+remote font CDNs, decorative display faces, or monospace for ordinary numbers.
 
-## 4. Spacing & layout
+### Shared size scale
 
-- Portal content: `px-8 py-8`, max width `max-w-[1200px]`.
-- Page rhythm: header → 24px → content. Between sections: 32px (`mt-8`), between cards in a grid: 16px (`gap-4`).
-- Cards: `Card` (white, hairline, `rounded-2xl`, `shadow-apple` on hover only if interactive).
-- Grids: KPIs `grid gap-4 sm:grid-cols-2 lg:grid-cols-4`; lists `lg:grid-cols-2`; forms single-column `max-w-md`.
+| Token | Size | Weight | Use |
+|---|---:|---:|---|
+| `text-page-title` | 28px | 700 | Main page heading |
+| `text-section-title` | 18px | 700 | Section and major panel heading |
+| `text-card-title` | 15px | 600 | Card, record, and row title |
+| `text-body-lg` | 15px | 400–500 | Important body text and field values |
+| `text-body` | 14px | 400–500 | Standard interface copy and controls |
+| `text-table` | 14px | 400–500 | Standard table cell content |
+| `text-label` | 13px | 600 | Field labels, tabs, action labels |
+| `text-meta` | 12px | 400–600 | Secondary metadata, timestamps, quiet status text |
+| `text-kpi` | 30px | 700 | Dashboard totals and primary numeric indicators |
 
-## 5. Components (use these — do not hand-roll)
+Named tokens are defined in `apps/web/tailwind.config.ts`. Shared primitives
+must use these tokens rather than inventing arbitrary sizes. The public landing
+page may use a larger headline; the scan kiosk may use large task-specific type
+because it is read at a distance. Those are intentional exceptions.
 
-`Button` (primary/secondary/ghost/danger/accent × sm/md/lg, `loading`), `IconButton`, `Input`+`Field`, `Textarea`, `Select`+`Field`, `Toggle` (iOS switch — feature flags), `Card` + `CardHeader`, `Badge`, `Table/THead/TBody/TR/TH/TD`, `Modal`, `Menu` (dropdown), `Tabs` (segmented control), `EmptyState`, `Spinner`, `Skeleton`, `Avatar` (initials), `StatCard`, `ProgressBar`, `PageHeader` (title/subtitle/actions).
+### Weights and hierarchy
 
-Patterns:
-- **Toolbar**: search input (`Input` w/ leading search icon) + filters (`Select`) + primary action (`Button`) — 12px gap, aligned end.
-- **Row actions**: `IconButton` ghost style, or a `Menu` triggered by ellipsis.
-- **Money**: `₱1,234.50` — `formatPeso()` in `lib/format.ts`.
-- **Dates**: `formatDate('MMM d, yyyy')` in `lib/format.ts`.
-- **Status**: always a `Badge` with the correct tone; define a `statusTone()` helper per domain.
+- Use 400 for normal reading copy, 500 for emphasis inside body text, 600 for
+  labels and card/row titles, and 700 for page/section titles and KPI totals.
+- Use sentence case. Do not make all text bold; contrast is created by a small
+  number of deliberate hierarchy levels.
+- Keep body line-height at 1.5 or above; do not compress paragraphs to fit.
+- Meaningful text should not fall below 12px, except tiny initials or explicitly
+  approved dense/at-distance controls.
+
+### Numbers, grades, dates, and money
+
+- The global UI uses **lining figures and tabular (fixed-width) numerals**.
+  All numbers therefore align consistently by default, not only when a page
+  author remembers a utility class.
+- Tables and financial columns remain right-aligned where numeric comparison
+  matters, with tabular figures retained.
+- Use a responsive 24–30px bold scale for primary dashboard totals; use normal table/body scale for
+  row-level grades, fees, student counts, dates, and balances.
+- Do not enlarge every number indiscriminately. Hierarchy follows meaning:
+  KPI totals are prominent; grades and transaction values remain easy to scan
+  beside their labels and row context.
+- Dates, currency, decimal precision, and percentages must retain their
+  domain-specific formatting. Typography changes must never change values or
+  rounding.
+
+The signed-in workspace layer enforces heading and table hierarchy across every role portal. Tiny legacy 10–11px utilities are lifted to 12px in workspaces; public, voting, and scan surfaces remain outside this rule. Two-column forms stack to one column on narrow screens, compact three/four-column summaries reduce to two columns, and StatCard metric groups deliberately use two columns on phones. Mobile fields remain at least 16px to avoid iOS Safari input zoom.
+
+## 4. Spacing and layout
+
+- Use an 8px rhythm: 8 / 16 / 24 / 32 / 40px. Use 4px only for tight icon or inline alignment.
+- Portal content: responsive horizontal padding (`px-4` on narrow screens, `sm:px-8` on desktop), vertical spacing 24–32px, content width up to 1440px.
+- Cards: 16px radius, 20–24px padding, visible hairline border, subtle panel shadow.
+- Forms: group related fields, keep labels directly above controls, use consistent 16px vertical rhythm, and avoid full-width fields when the form is naturally narrow.
+- Toolbars: search, filters, and one primary action aligned consistently; secondary actions belong in row menus.
+- Data tables: same header treatment, row height, cell padding, and numeric alignment in every portal.
+
+## 5. Components
+
+Use `Button`, `IconButton`, `Input`, `Field`, `Textarea`, `Select`, `Toggle`, `Card`, `CardHeader`, `Badge`, `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `Modal`, `Menu`, `Tabs`, `EmptyState`, `Spinner`, `Skeleton`, `Avatar`, `StatCard`, `ProgressBar`, and `ErrorNote` from `components/ui.tsx`.
+
+- Primary buttons are navy with white text; secondary buttons are white with a clear border; accent is for focused/link actions, not every CTA.
+- All text fields use the same near-white fill, 1px border, 10px radius, and teal focus treatment.
+- Cards use a consistent white surface and subtle shadow; avoid stacking cards inside cards without a clear information hierarchy.
+- Badges are restrained, text-first status indicators. Never use them as decorative labels.
+- Tables share the same neutral header, readable row text, subtle separators, and tabular numeric alignment.
 
 ## 6. Portal chrome
 
-Every portal page sits inside `AppShell` (portal layout owns it — one `layout.tsx` per route group, wrapping `SessionProvider` + `AppShell` with the portal key from `lib/portals.ts`). The shell provides: top navbar (wordmark, campus switcher for SUPER_ADMIN, notifications, user menu), left sidebar (nav from `lib/portals.ts` — extend it ONLY by appending your portal's entries; it is partitioned per portal, agents don't collide), content area.
+Every signed-in portal uses the shared `AppShell`: navy sidebar, white top bar, neutral canvas, and consistent content padding. No role should implement its own sidebar or top navigation.
 
-- Sidebar item: 20px icon + 14px label, `rounded-[8px]`, active = `bg-surface font-medium text-ink`, inactive `text-ink-2 hover:bg-surface`.
-- Never render your own navbar/sidebar. Never `p-*` the shell content yourself beyond the standard `px-8 py-8 max-w-[1200px] mx-auto` wrapper.
+- The sidebar uses white text on navy. Section labels are subdued; inactive links are quiet white; the active item uses a restrained translucent white surface and remains clearly readable.
+- The top bar stays white with the navy wordmark, campus selector, notifications, and user menu.
+- Main page content sits on the same canvas in every portal. Panels and fields establish the working hierarchy.
+- Responsive mobile navigation retains the same navy identity and accessible focus behavior.
 
 ## 7. Interaction rules
 
@@ -100,7 +150,7 @@ Dashboard, Linear, Apple Business Essentials, Notion). Every screen is judged ag
 3. **Color is data, not decoration.** Text is ink/ink-2/ink-3. Color appears ONLY as: status
    (Badge tones), interactive affordance (accent links/focus), or a single black primary action
    per view. Never color a heading, never tint a card background, never gradient anything.
-4. **Typography carries hierarchy.** Weight (400/500/600) and size (28/17/15/13/12) do the work.
+4. **Typography carries hierarchy.** Weight (400/500/600) and size (28/18/15/14/13/12) do the work.
    Sentence case everywhere — "Enroll student", NOT "Enroll Student". Never uppercase body text;
    uppercase only 11–12px section labels (`tracking-[0.08em]`).
 5. **Real domain content.** Filipino names (Maria Santos, Juan Dela Cruz), real LRNs, ₱ amounts,
@@ -145,5 +195,7 @@ feedback. It is not a marketing page — it is a tool at tool scale.
 
 ## 10. Do / Don't
 
-✅ Do: white cards on `bg-surface` sections; black primary buttons; hairline dividers; SF-style icons at 20px (sidebar) / 16px (inline); `tracking-tight` on all headings; `tabular-nums` on tables of numbers.
-❌ Don't: dark mode, drop shadows on text, colored page backgrounds, custom fonts, icon libraries/CDNs, gradients, rounded-none, border-2+, `text-xs` below 12px, emoji in UI chrome.
+✅ Do: navy navigation and primary actions; teal focus and links; warm-neutral canvas; white work panels; visibly tinted fields; strong readable labels; consistent table density; restrained borders and shadows.
+❌ Don't: gradients, glass effects, glowing cards, giant decorative icon grids, randomly colored headings, faint white-on-white fields, mixed font families, oversized rounded pills everywhere, or marketing layouts inside role workspaces.
+
+A design should look considered because its hierarchy, spacing, and data presentation are precise—not because it contains decorative elements.

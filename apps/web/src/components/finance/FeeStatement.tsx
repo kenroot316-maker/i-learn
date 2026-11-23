@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Badge,
   Button,
   Card,
   CardHeader,
   EmptyState,
+  ErrorNote,
   TBody,
   TD,
   TH,
@@ -15,10 +16,11 @@ import {
   TR,
 } from '@/components/ui';
 import { formatDate, formatPeso } from '@/lib/format';
+import { api } from '@/lib/api';
 import { methodLabel } from '@/components/finance/status';
 import { paymentLabel, paymentTone } from '@/components/student/status';
 import { PayAssessmentModal, type PayTarget } from '@/components/student/PayAssessmentModal';
-import type { StudentStatement, StatementItem } from '@/components/finance/types';
+import type { StudentStatement, StatementItem, StatementPayment } from '@/components/finance/types';
 
 /**
  * Read-only per-fee statement (v2.1) — the family-facing view of the same
@@ -60,16 +62,78 @@ function groupItems(items: StatementItem[]): ItemGroup[] {
   return groups;
 }
 
+interface StatementPaymentPage {
+  payments: StatementPayment[];
+  page: { limit: number; hasMore: boolean; nextCursor: { paidAt: string; id: string } | null };
+}
+
 export function FeeStatement({
   statement,
+  studentId,
   studentName,
   onPaid,
 }: {
   statement: StudentStatement;
+  studentId: string;
   studentName: string;
   /** Called after a demo payment settles so the caller can reload the statement. */
   onPaid: () => void;
 }) {
+  const [payments, setPayments] = useState(statement.payments);
+  const [paymentCursor, setPaymentCursor] = useState<StatementPaymentPage['page']['nextCursor']>(null);
+  const [paymentsHasMore, setPaymentsHasMore] = useState(false);
+  const [paymentsLoading, setPaymentsLoading] = useState(true);
+  const [paymentsLoadingMore, setPaymentsLoadingMore] = useState(false);
+  const [paymentsError, setPaymentsError] = useState<string | null>(null);
+  const [paymentsReload, setPaymentsReload] = useState(0);
+  const historyRequestRef = useRef(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    historyRequestRef.current += 1;
+    setPaymentsLoading(true);
+    setPaymentsError(null);
+    api<StatementPaymentPage>(`/finance/students/${studentId}/statement/payments?limit=50`)
+      .then((result) => {
+        if (cancelled) return;
+        setPayments(result.payments);
+        setPaymentCursor(result.page.nextCursor);
+        setPaymentsHasMore(result.page.hasMore);
+      })
+      .catch((error) => {
+        if (!cancelled) setPaymentsError((error as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setPaymentsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [studentId, statement, paymentsReload]);
+
+  async function loadMorePayments() {
+    if (!paymentCursor || paymentsLoadingMore) return;
+    const requestGeneration = historyRequestRef.current;
+    setPaymentsLoadingMore(true);
+    setPaymentsError(null);
+    const params = new URLSearchParams({
+      limit: '50',
+      cursorPaidAt: paymentCursor.paidAt,
+      cursorId: paymentCursor.id,
+    });
+    try {
+      const result = await api<StatementPaymentPage>(
+        `/finance/students/${studentId}/statement/payments?${params.toString()}`,
+      );
+      if (requestGeneration !== historyRequestRef.current) return;
+      setPayments((current) => [...current, ...result.payments]);
+      setPaymentCursor(result.page.nextCursor);
+      setPaymentsHasMore(result.page.hasMore);
+    } catch (error) {
+      setPaymentsError((error as Error).message);
+    } finally {
+      setPaymentsLoadingMore(false);
+    }
+  }
+
   const [payTarget, setPayTarget] = useState<PayTarget | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const groups = groupItems(statement.items);
@@ -176,7 +240,11 @@ export function FeeStatement({
       <Card>
         <CardHeader title="Payment history" sub="Where each receipt's money was applied" />
         <div className="px-5 pb-5">
-          {statement.payments.length ? (
+          {paymentsLoading ? (
+            <div className="py-6 text-center text-[13px] text-ink-3">Loading payment history…</div>
+          ) : paymentsError && !payments.length ? (
+            <div className="space-y-3"><ErrorNote>{paymentsError}</ErrorNote><Button variant="secondary" onClick={() => setPaymentsReload((value) => value + 1)}>Retry</Button></div>
+          ) : payments.length ? (
             <div className="overflow-hidden rounded-xl border border-hairline">
               <Table>
                 <THead>
@@ -190,7 +258,7 @@ export function FeeStatement({
                   </TR>
                 </THead>
                 <TBody>
-                  {statement.payments.map((p) => {
+                  {payments.map((p) => {
                     const applied = p.allocations.length
                       ? p.allocations.map((a) => `${a.itemName} ${formatPeso(a.amount)}`).join(' · ')
                       : null;
@@ -225,6 +293,16 @@ export function FeeStatement({
               title="No payments recorded"
               body="Payments made at the Finance Office or through the demo gateway appear here with their OR number."
             />
+          )}
+          {paymentsError && payments.length > 0 && <div className="mt-3"><ErrorNote>{paymentsError}</ErrorNote></div>}
+          {paymentsHasMore && (
+            <div className="mt-4 flex items-center justify-between gap-3">
+              <span className="text-[12px] text-ink-3">Showing {payments.length} receipts · more available</span>
+              <Button size="sm" variant="secondary" onClick={loadMorePayments} loading={paymentsLoadingMore} disabled={paymentsLoadingMore}>Load more</Button>
+            </div>
+          )}
+          {!paymentsHasMore && !paymentsLoading && payments.length > 0 && (
+            <p className="mt-4 text-[12px] text-ink-3">All {payments.length} receipts loaded</p>
           )}
         </div>
       </Card>

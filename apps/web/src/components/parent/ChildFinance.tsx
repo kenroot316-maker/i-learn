@@ -18,6 +18,7 @@ import {
 } from '@/components/ui';
 import { formatPeso } from '@/lib/format';
 import { useApi } from '@/components/student/use-api';
+import { RetryButton } from '@/components/portal/retry';
 import { PaymentHistoryTable } from '@/components/student/PaymentHistoryTable';
 import { PayAssessmentModal, type PayTarget } from '@/components/student/PayAssessmentModal';
 import type { ChildDetail, FinancePayload } from '@/components/student/portal-types';
@@ -115,7 +116,10 @@ export function ChildFinanceSection({ childId, childName }: { childId: string; c
     <section>
       <h2 className="mb-3 text-[17px] font-semibold tracking-tight text-ink">{childName}</h2>
       {detail.error ? (
-        <ErrorNote>{detail.error}</ErrorNote>
+        <div className="space-y-3">
+          <ErrorNote>{detail.error}</ErrorNote>
+          <RetryButton onClick={detail.reload} loading={detail.loading} />
+        </div>
       ) : detail.loading ? (
         <Skeleton className="h-56 rounded-2xl" />
       ) : detail.data ? (

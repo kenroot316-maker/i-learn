@@ -1,13 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import {
   AcademicLevelType,
   AttendanceStatus,
   EnrollmentStatus,
   GradeComponent,
   PaymentStatus,
+  Prisma,
+  Role,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
-import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
 import {
   attendanceAtRisk,
@@ -25,12 +26,12 @@ import {
  * — plus one org-level totals row.
  *
  * TENANCY
- * Every campus's figures are computed inside withTenant(campusId), because RLS
- * hides campus rows from a session that has not selected that tenant. There is
- * deliberately no tenant-less aggregate: the same query run per campus is the
- * sanctioned shape (docs/04 §2), and two campuses cost two short transactions,
- * not N+1 — each campus does a fixed handful of grouped queries, never one
- * query per student or per section.
+ * Every campus's figures are computed after setting app.tenant_id to that
+ * campus on the same transaction that locks and validates the network caller.
+ * This keeps the caller's organization authorization stable for the entire
+ * report and preserves RLS isolation. Campus reads are sequential because
+ * tenant GUC changes share one transaction connection; each campus still uses
+ * a fixed handful of grouped queries, never one query per student or section.
  *
  * WHICH CAMPUSES
  * The caller's own organization's campuses when the account carries one
@@ -54,32 +55,42 @@ export class NetworkService {
     campuses: CampusMetrics[];
     totals: CampusMetrics;
   }> {
-    const me = await this.prisma.user.findUnique({
-      where: { id: caller.sub },
-      select: { organizationId: true },
+    return this.prisma.$transaction(async (tx) => {
+      const actors = await tx.$queryRaw<Array<{
+        role: string; campusId: string | null; organizationId: string | null;
+        active: boolean; sessionGeneration: number;
+      }>>`
+        SELECT "role", "campusId", "organizationId", "active", "sessionGeneration"
+          FROM "User" WHERE "id" = ${caller.sub} FOR SHARE
+      `;
+      const actor = actors[0];
+      if (!actor || !actor.active || actor.role !== caller.role || actor.campusId !== null ||
+          (caller.sessionGeneration !== undefined && actor.sessionGeneration !== caller.sessionGeneration)) {
+        throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
+      }
+      if (actor.role !== Role.SUPER_ADMIN && actor.role !== Role.HR_OFFICER) {
+        throw new ForbiddenException('Network dashboard access is no longer available to this account.');
+      }
+      if (!actor.organizationId) {
+        throw new ForbiddenException('Your network account is not assigned to an organization.');
+      }
+      const campuses = await tx.campus.findMany({
+        where: { organizationId: actor.organizationId },
+        select: { id: true, name: true, slug: true, levelTypes: true },
+        orderBy: { name: 'asc' },
+      });
+      const rows: CampusMetrics[] = [];
+      for (const campus of campuses) rows.push(await this.campusMetrics(tx, campus));
+      return { generatedAt: new Date().toISOString(), campuses: rows, totals: networkTotals(rows) };
     });
-    const campuses = await this.prisma.campus.findMany({
-      where: me?.organizationId ? { organizationId: me.organizationId } : undefined,
-      select: { id: true, name: true, slug: true, levelTypes: true },
-      orderBy: { name: 'asc' },
-    });
-
-    const rows = await Promise.all(campuses.map((campus) => this.campusMetrics(campus)));
-    return {
-      generatedAt: new Date().toISOString(),
-      campuses: rows,
-      totals: networkTotals(rows),
-    };
   }
 
   /** One campus's dashboard row — a fixed set of grouped queries, no loops. */
-  private async campusMetrics(campus: {
-    id: string;
-    name: string;
-    slug: string;
-    levelTypes: AcademicLevelType[];
-  }): Promise<CampusMetrics> {
-    return withTenant(this.prisma, campus.id, async (tx) => {
+  private async campusMetrics(
+    tx: Prisma.TransactionClient,
+    campus: { id: string; name: string; slug: string; levelTypes: AcademicLevelType[] },
+  ): Promise<CampusMetrics> {
+      await tx.$executeRaw`SELECT set_config('app.tenant_id', ${campus.id}, true)`;
       const now = new Date();
       const years = await tx.academicYear.findMany({
         select: { id: true, code: true, startsAt: true, endsAt: true },
@@ -203,6 +214,5 @@ export class NetworkService {
         attendanceRatePct: attendanceRatePct(attendancePresentish, attendanceMarks),
         atRiskCount: atRiskStudentIds(gradeFlagged, attendanceFlagged).size,
       };
-    });
   }
 }

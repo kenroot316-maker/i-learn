@@ -151,6 +151,16 @@ export class EnrollmentService {
     return withTenant(this.prisma, campusId, async (tx) => {
       const academicYearId = query.academicYearId ?? (await this.activeYearId(tx));
       if (!academicYearId) return { academicYearId: null, candidates: [] };
+
+      // A caller-supplied year must belong to this campus. Without this
+      // check, a foreign year ID makes every local learner appear unenrolled.
+      if (query.academicYearId) {
+        const year = await tx.academicYear.findFirst({
+          where: { id: academicYearId, campusId },
+          select: { id: true },
+        });
+        if (!year) throw new NotFoundException('Academic year not found');
+      }
       const where: Prisma.StudentWhereInput = {
         enrollments: { none: { academicYearId } },
       };
@@ -184,7 +194,10 @@ export class EnrollmentService {
   /* ------------------------------- enrollment ------------------------------ */
 
   async create(campusId: string, dto: EnrollStudentDto, caller: AuthUser) {
-    const created = await withTenant(this.prisma, campusId, async (tx) => {
+    return withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize capacity-consuming writes so concurrent requests cannot both
+      // observe the final seat as available.
+      await this.lockSectionCapacity(tx, dto.sectionId);
       const section = await this.loadSection(tx, dto.sectionId);
       const student = await tx.student.findUnique({
         where: { id: dto.studentId },
@@ -195,6 +208,7 @@ export class EnrollmentService {
       if (academicYearId !== section.academicYearId) {
         throw new BadRequestException('That section belongs to another school year.');
       }
+      await this.lockStudentEnrollment(tx, dto.studentId, academicYearId);
       const duplicate = await tx.enrollment.findFirst({
         where: { studentId: dto.studentId, academicYearId },
         select: { id: true },
@@ -207,20 +221,20 @@ export class EnrollmentService {
         data: { campusId, studentId: dto.studentId, sectionId: section.id, academicYearId },
         include: { student: { include: { person: true } }, section: true, academicYear: true },
       });
+      await this.record(tx, campusId, caller, 'enrollment.created', 'Enrollment', row.id, {
+        studentId: row.student.id,
+        sectionId: row.section.id,
+        sectionName: row.section.name,
+        academicYearCode: row.academicYear.code,
+      });
       return this.toEnrollmentDto(row);
     });
-
-    await this.record(campusId, caller, 'enrollment.created', 'Enrollment', created.id, {
-      studentId: created.student.id,
-      sectionId: created.section.id,
-      sectionName: created.section.name,
-      academicYearCode: created.academicYear.code,
-    });
-    return created;
   }
 
   async batch(campusId: string, dto: BatchEnrollDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Batch and single enrollment share this lock until the batch commits.
+      await this.lockSectionCapacity(tx, dto.sectionId);
       const section = await this.loadSection(tx, dto.sectionId);
       const academicYearId = dto.academicYearId ?? section.academicYearId;
       if (academicYearId !== section.academicYearId) {
@@ -232,7 +246,10 @@ export class EnrollmentService {
         where: { sectionId: section.id, status: EnrollmentStatus.ENROLLED },
       });
 
-      for (const studentId of [...new Set(dto.studentIds)]) {
+      // A learner can be targeted by concurrent batches into different
+      // sections. Acquire the same learner/year lock used by single enrollment
+      // creation, in a stable order, before checking the unique enrollment key.
+      for (const studentId of [...new Set(dto.studentIds)].sort()) {
         const student = await tx.student.findUnique({
           where: { id: studentId },
           include: { person: { select: { firstName: true, lastName: true } } },
@@ -241,6 +258,7 @@ export class EnrollmentService {
           skipped.push({ studentId, reason: 'Learner not found on this campus' });
           continue;
         }
+        await this.lockStudentEnrollment(tx, studentId, academicYearId);
         const duplicate = await tx.enrollment.findFirst({
           where: { studentId, academicYearId },
           select: { id: true },
@@ -266,17 +284,17 @@ export class EnrollmentService {
         enrolled += 1;
         created.push({ studentId, enrollmentId: row.id });
       }
+      await this.record(tx, campusId, caller, 'enrollment.created', 'Enrollment', null, {
+        batch: true,
+        sectionId: section.id,
+        sectionName: section.name,
+        created: created.length,
+        skipped: skipped.length,
+        studentIds: created.map((row) => row.studentId),
+      });
       return { section, created, skipped };
     });
 
-    await this.record(campusId, caller, 'enrollment.created', 'Enrollment', null, {
-      batch: true,
-      sectionId: result.section.id,
-      sectionName: result.section.name,
-      created: result.created.length,
-      skipped: result.skipped.length,
-      studentIds: result.created.map((row) => row.studentId),
-    });
     return {
       section: { id: result.section.id, name: result.section.name },
       created: result.created,
@@ -286,6 +304,9 @@ export class EnrollmentService {
 
   async update(campusId: string, id: string, dto: UpdateEnrollmentDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize reassignment/status requests against a fresh enrollment row.
+      const lockedRows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "Enrollment" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', id, campusId);
+      if (!lockedRows.length) throw new NotFoundException('Enrollment not found');
       const enrollment = await tx.enrollment.findUnique({
         where: { id },
         include: { section: true, academicYear: true },
@@ -294,17 +315,36 @@ export class EnrollmentService {
 
       const data: Prisma.EnrollmentUncheckedUpdateInput = {};
       let movedTo: SectionRow | null = null;
-      if (dto.sectionId && dto.sectionId !== enrollment.sectionId) {
-        const section = await this.loadSection(tx, dto.sectionId);
+      const nextStatus = dto.status ?? enrollment.status;
+      const sectionChanged = Boolean(dto.sectionId && dto.sectionId !== enrollment.sectionId);
+
+      if (sectionChanged) {
+        await this.lockSectionCapacity(tx, dto.sectionId!);
+        const section = await this.loadSection(tx, dto.sectionId!);
         if (section.academicYearId !== enrollment.academicYearId) {
           throw new BadRequestException(
             'A learner can only move between sections of the same school year.',
           );
         }
-        await this.assertCapacity(tx, section, 1);
+        // Only an enrollment that will occupy a seat consumes capacity.
+        // Moving a dropped/transferred/graduated record must not reserve one.
+        if (nextStatus === EnrollmentStatus.ENROLLED) {
+          await this.assertCapacity(tx, section, 1);
+        }
         data.sectionId = section.id;
         movedTo = section;
+      } else if (
+        nextStatus === EnrollmentStatus.ENROLLED &&
+        enrollment.status !== EnrollmentStatus.ENROLLED
+      ) {
+        // Re-activating a previously inactive enrollment consumes a seat too.
+        // Lock the section before counting so this path serializes with create,
+        // batch enrollment, and other status transitions.
+        await this.lockSectionCapacity(tx, enrollment.sectionId);
+        const section = await this.loadSection(tx, enrollment.sectionId);
+        await this.assertCapacity(tx, section, 1);
       }
+
       if (dto.status) data.status = dto.status;
 
       const updated = await tx.enrollment.update({
@@ -312,25 +352,26 @@ export class EnrollmentService {
         data,
         include: { student: { include: { person: true } }, section: true, academicYear: true },
       });
+      const statusChanged = dto.status !== undefined && dto.status !== enrollment.status;
+      await this.record(
+        tx,
+        campusId,
+        caller,
+        statusChanged ? 'enrollment.status_changed' : 'enrollment.reassigned',
+        'Enrollment',
+        updated.id,
+        {
+          studentId: updated.studentId,
+          statusFrom: enrollment.status,
+          statusTo: updated.status,
+          sectionFrom: enrollment.section.name,
+          sectionTo: updated.section.name,
+          note: dto.note,
+        },
+      );
       return { before: enrollment, movedTo, updated: this.toEnrollmentDto(updated) };
     });
 
-    const statusChanged = dto.status !== undefined && dto.status !== result.before.status;
-    await this.record(
-      campusId,
-      caller,
-      statusChanged ? 'enrollment.status_changed' : 'enrollment.reassigned',
-      'Enrollment',
-      result.updated.id,
-      {
-        studentId: result.updated.student.id,
-        statusFrom: result.before.status,
-        statusTo: result.updated.status,
-        sectionFrom: result.before.section.name,
-        sectionTo: result.updated.section.name,
-        note: dto.note,
-      },
-    );
     return result.updated;
   }
 
@@ -338,8 +379,31 @@ export class EnrollmentService {
 
   async profile(campusId: string, studentId: string) {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const student = await tx.student.findUnique({
-        where: { id: studentId },
+      // Stabilize the learner's campus identity before any profile data is read.
+      const identity = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT s."id"
+        FROM "Student" s
+        WHERE s."id" = ${studentId}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF s
+      `;
+      if (!identity.length) throw new NotFoundException('Student not found');
+
+      // GuardianStudent is not independently tenant-RLS protected. Lock only
+      // links whose Guardian and Student both belong to this campus.
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT gs."id"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."studentId" = ${studentId}
+          AND g."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs, g, s
+      `;
+
+      const student = await tx.student.findFirst({
+        where: { id: studentId, campusId },
         include: { person: true, campus: { select: { id: true, name: true } } },
       });
       if (!student) throw new NotFoundException('Student not found');
@@ -354,12 +418,12 @@ export class EnrollmentService {
           orderBy: { academicYear: { startsAt: 'desc' } },
         }),
         tx.guardianStudent.findMany({
-          where: { studentId },
+          where: { studentId, guardian: { campusId } },
           include: { guardian: { include: { person: true } } },
         }),
-        buildAttendancePayload(tx, studentId),
-        buildGradesPayload(tx, studentId),
-        buildFinancePayload(tx, studentId),
+        buildAttendancePayload(tx, studentId, campusId),
+        buildGradesPayload(tx, studentId, campusId),
+        buildFinancePayload(tx, studentId, campusId),
       ]);
 
       const current = enrollments[0] ?? null;
@@ -436,13 +500,31 @@ export class EnrollmentService {
       });
       if (!section) throw new NotFoundException('Section not found');
 
+      // GuardianStudent has no standalone tenant policy; lock the roster's
+      // valid campus-local guardian links before the nested relation is read.
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT gs."id"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        INNER JOIN "Enrollment" e ON e."studentId" = s."id"
+        INNER JOIN "Section" sec ON sec."id" = e."sectionId"
+        WHERE e."sectionId" = ${sectionId}
+          AND e."status" = ${EnrollmentStatus.ENROLLED}::"EnrollmentStatus"
+          AND e."campusId" = ${campusId}
+          AND sec."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+          AND g."campusId" = ${campusId}
+        FOR KEY SHARE OF gs, g, s
+      `;
+
       const enrollments = await tx.enrollment.findMany({
-        where: { sectionId, status: EnrollmentStatus.ENROLLED },
+        where: { sectionId, campusId, status: EnrollmentStatus.ENROLLED },
         include: {
           student: {
             include: {
               person: true,
-              guardians: { include: { guardian: { include: { person: true } } } },
+              guardians: { where: { guardian: { campusId } }, include: { guardian: { include: { person: true } } } },
             },
           },
         },
@@ -511,6 +593,25 @@ export class EnrollmentService {
   }
 
   /* -------------------------------- helpers -------------------------------- */
+
+  /** Serialize enrollment creation across different sections for one learner/year. */
+  private async lockStudentEnrollment(
+    tx: Tx,
+    studentId: string,
+    academicYearId: string,
+  ): Promise<void> {
+    const lockKey = `enrollment:${studentId}:${academicYearId}`;
+    await tx.$queryRawUnsafe(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      lockKey,
+    );
+  }
+
+  /** Lock the parent section row before counting or inserting enrollments. */
+  private async lockSectionCapacity(tx: Tx, sectionId: string): Promise<void> {
+    const rows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "Section" WHERE "id" = $1 FOR UPDATE', sectionId);
+    if (!rows.length) throw new NotFoundException('Section not found');
+  }
 
   private async loadSection(tx: Tx, sectionId: string): Promise<SectionRow> {
     const section = await tx.section.findUnique({
@@ -581,6 +682,7 @@ export class EnrollmentService {
   }
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -588,7 +690,7 @@ export class EnrollmentService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,

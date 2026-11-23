@@ -22,7 +22,7 @@ export function AttendancePanel({ payload }: { payload: AttendancePayload }) {
             {monthLabel(s.month)}
           </h2>
           <p className="text-[13px] text-ink-2">
-            {s.total} {s.total === 1 ? 'record' : 'records'} this month
+            {s.total} {s.total === 1 ? 'homeroom mark' : 'homeroom marks'} this month
           </p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -30,7 +30,7 @@ export function AttendancePanel({ payload }: { payload: AttendancePayload }) {
             label="Attendance rate"
             value={s.rate === null ? '—' : `${s.rate}%`}
             icon="checkCircle"
-            hint={`${s.PRESENT} of ${s.total} present`}
+            hint={`${s.PRESENT + s.LATE} present or late out of ${s.total} recorded homeroom marks, including excused`}
           />
           <StatCard label="Present" value={s.PRESENT} icon="check" />
           <StatCard label="Late" value={s.LATE} icon="clock" />

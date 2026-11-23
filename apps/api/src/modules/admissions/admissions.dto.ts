@@ -430,6 +430,10 @@ export class CreateWindowDto {
 
   @IsOptional()
   @IsString()
+  bannerAssetId?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(2000)
   blurb?: string;
 
@@ -438,10 +442,6 @@ export class CreateWindowDto {
   @Min(1)
   @Max(1_000_000)
   submissionCap?: number;
-
-  @IsOptional()
-  @IsString()
-  bannerAssetId?: string;
 
   @IsOptional()
   @IsString()
@@ -488,7 +488,7 @@ export class UpdateWindowDto {
 
   @IsOptional()
   @IsString()
-  academicYearId?: string;
+  academicYearId?: string | null;
 
   @IsOptional()
   @IsString()
@@ -499,11 +499,11 @@ export class UpdateWindowDto {
   @IsInt()
   @Min(1)
   @Max(1_000_000)
-  submissionCap?: number;
+  submissionCap?: number | null;
 
   @IsOptional()
   @IsString()
-  bannerAssetId?: string;
+  bannerAssetId?: string | null;
 
   @IsOptional()
   @IsString()

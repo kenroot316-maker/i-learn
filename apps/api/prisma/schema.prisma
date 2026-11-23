@@ -84,6 +84,7 @@ enum ScanResult {
   NOT_ENROLLED
   WRONG_SECTION
   TOO_EARLY
+  IN_REQUIRED
   CLOSED
 }
 
@@ -162,6 +163,7 @@ model Organization {
   createdAt DateTime @default(now())
   campuses  Campus[]
   users     User[]   @relation("OrgLevelUser")
+  auditLogs AuditLog[]
 }
 
 model Campus {
@@ -202,6 +204,7 @@ model Campus {
   feeItems              FeeItem[]
   assessments           Assessment[]
   payments              Payment[]
+  paymentRefunds        PaymentRefund[]
   sacramentRecords      SacramentRecord[]
   formationEvents       FormationEvent[]
   serviceHourLogs       ServiceHourLog[]
@@ -282,7 +285,7 @@ model Person {
   /// Only the registrar/campus admin may change it on a student; anyone may set
   /// their own (see modules/profiles).
   photoAssetId     String?             @unique
-  photo            MediaAsset?         @relation("PersonPhoto", fields: [photoAssetId], references: [id])
+  photo            MediaAsset?         @relation("PersonPhoto", fields: [photoAssetId], references: [id], onDelete: Restrict)
   student          Student?
   guardian         Guardian?
   candidateEntries ElectionCandidate[] @relation("CandidatePerson")
@@ -375,7 +378,7 @@ model User {
   /// guardians carry theirs on Person instead — see modules/profiles, which
   /// resolves "my photo" as person.photo ?? user.photo.
   photoAssetId         String?             @unique
-  photo                MediaAsset?         @relation("UserPhoto", fields: [photoAssetId], references: [id])
+  photo                MediaAsset?         @relation("UserPhoto", fields: [photoAssetId], references: [id], onDelete: Restrict)
   student              Student?            @relation("UserStudent")
   guardian             Guardian?           @relation("UserGuardian")
   advisedSections      Section[]           @relation("SectionAdviser")
@@ -430,6 +433,7 @@ model Student {
   grades               Grade[]
   assessments          Assessment[]
   payments             Payment[]
+  paymentRefunds       PaymentRefund[]
   sacramentRecords     SacramentRecord[]
   formationAttendances RetreatAttendance[]
   serviceHourLogs      ServiceHourLog[]
@@ -799,8 +803,37 @@ model Payment {
   reissueOfId  String?
 
   allocations PaymentAllocation[]
+  refunds      PaymentRefund[]
 
   @@index([campusId, status])
+  @@unique([reissueOfId], map: "Payment_reissueOfId_key")
+}
+
+
+/// Immutable record of money returned against a previously settled receipt.
+/// Payment.status remains REFUNDED for balance calculations; this event keeps
+/// the actual refund business date available for cash-flow reporting.
+/// The full-refund workflow permits one event per receipt; corrections require
+/// a separate audited adjustment workflow, not a second PaymentRefund row.
+model PaymentRefund {
+  id         String   @id @default(cuid())
+  campusId   String
+  campus     Campus   @relation(fields: [campusId], references: [id], onDelete: Restrict)
+  paymentId  String
+  payment    Payment  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  studentId  String
+  student    Student  @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  amount     Float
+  refundedAt DateTime @default(now())
+  /// Actor identity is snapshotted so history survives account changes.
+  actorId    String
+  actorName  String
+  reason     String   @db.VarChar(300)
+  createdAt  DateTime @default(now())
+
+  @@unique([paymentId], map: "PaymentRefund_paymentId_key")
+  @@index([campusId, refundedAt])
+  @@index([studentId, refundedAt])
 }
 
 /// One payment's contribution to one assessment item. A CONFIRMED payment is
@@ -902,9 +935,11 @@ model Announcement {
 // Governance (audit)
 model AuditLog {
   id        String   @id @default(cuid())
-  campusId  String?
-  campus    Campus?  @relation(fields: [campusId], references: [id])
-  userId    String
+  campusId       String?
+  campus         Campus?      @relation(fields: [campusId], references: [id])
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  userId         String
   actor     User     @relation("AuditActor", fields: [userId], references: [id])
   actorName String
   action    String
@@ -914,6 +949,7 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([campusId, createdAt])
+  @@index([organizationId, createdAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -981,7 +1017,7 @@ model Election {
   /// Campus-uploaded branding image. Served only through the guarded media
   /// route (signed, 15-minute URL) — never as a public path.
   bannerAssetId String?
-  banner        MediaAsset? @relation("ElectionBanner", fields: [bannerAssetId], references: [id])
+  banner        MediaAsset? @relation("ElectionBanner", fields: [bannerAssetId], references: [id], onDelete: Restrict)
 
   /// The voting window, enforced SERVER-SIDE on every cast. The page countdown
   /// is cosmetic and authoritative for nothing.
@@ -1090,7 +1126,7 @@ model ElectionCandidate {
   slogan       String?
   bio          String?
   photoAssetId String?
-  photo        MediaAsset?     @relation("CandidatePhoto", fields: [photoAssetId], references: [id])
+  photo        MediaAsset?     @relation("CandidatePhoto", fields: [photoAssetId], references: [id], onDelete: Restrict)
   order        Int             @default(0)
   status       CandidateStatus @default(ACTIVE)
   createdAt    DateTime        @default(now())
@@ -1583,7 +1619,7 @@ model AdmissionWindow {
   /// Blurb on the public landing card. Rendered as text, never as HTML.
   blurb                    String?
   bannerAssetId            String?
-  banner                   MediaAsset?            @relation("WindowBanner", fields: [bannerAssetId], references: [id])
+  banner                   MediaAsset?            @relation("WindowBanner", fields: [bannerAssetId], references: [id], onDelete: Restrict)
   /// Version of the privacy notice shown and acknowledged at intake (RA 10173).
   /// Bumping it does NOT retroactively rewrite a stored acknowledgement —
   /// `Application.consentVersion` records what was actually agreed to.
@@ -1771,7 +1807,7 @@ model ApplicationDocument {
   /// The uploaded file. Null for DECLARE / SCHOOL_REQUESTS items, and for an
   /// item the applicant deferred — all three are legitimate, not missing data.
   assetId       String?
-  asset         MediaAsset?             @relation("ApplicationDocumentAsset", fields: [assetId], references: [id])
+  asset         MediaAsset?             @relation("ApplicationDocumentAsset", fields: [assetId], references: [id], onDelete: Restrict)
   /// Set when the applicant chose "bring it later", carrying the date the
   /// school committed to. This is the conditional-enrollment deficiency the
   /// registrar can then track, not a silent gap in the form.

@@ -52,21 +52,42 @@ const exe = [
 // can import them without importing this file, which spawns Chrome. `coverage.mjs`
 // is the enforcement behind the rule this list used to state but not hold: a route
 // missing from it was a route this tool silently did not cover.
-import { ROLES, ROUTES } from './route-list.mjs';
+import { EXPECTED_ROLES, ROLES, ROUTES } from './route-list.mjs';
 
 const tokens = {};
+const loginFailures = [];
 for (const [role, email] of Object.entries(ROLES)) {
   try {
-    const r = await fetch(`${API}/auth/login`, {
+    const response = await fetch(`${API}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password: PASSWORD }),
-    }).then((x) => x.json());
-    if (r.accessToken) tokens[role] = r;
-    else console.log(`login FAILED ${email}: ${JSON.stringify(r).slice(0, 120)}`);
+    });
+    const r = await response.json().catch(() => null);
+    if (!response.ok || !r?.accessToken || !r?.user) {
+      const failure = `${role} (${email}) login returned HTTP ${response.status}: ${JSON.stringify(r).slice(0, 160)}`;
+      loginFailures.push(failure);
+      console.error('LOGIN FAIL', failure);
+      continue;
+    }
+    const expectedRole = EXPECTED_ROLES[role];
+    if (!expectedRole || r.user.role !== expectedRole) {
+      const failure = `${role} (${email}) expected role ${expectedRole ?? 'to be declared'}, received ${r.user.role}`;
+      loginFailures.push(failure);
+      console.error('ROLE MISMATCH', failure);
+      continue;
+    }
+    tokens[role] = r;
+    console.log(`login ok: ${role} (${r.user.role})`);
   } catch (e) {
-    console.log(`login ERROR ${email}: ${e.message}`);
+    const failure = `${role} (${email}) login error: ${e.message}`;
+    loginFailures.push(failure);
+    console.error('LOGIN ERROR', failure);
   }
+}
+if (loginFailures.length) {
+  console.error(`\n${loginFailures.length}/${Object.keys(ROLES).length} role logins failed. Refusing to mark routes clean with missing role sessions.`);
+  process.exit(1);
 }
 
 const proc = spawn(
@@ -187,7 +208,8 @@ for (const [route, role] of ROUTES) {
   } else {
     const t = tokens[role];
     if (!t) {
-      console.log(`SKIP     ${route.padEnd(30)} no ${role} token`);
+      console.error(`FAIL     ${route.padEnd(30)} no ${role} token after mandatory role login validation`);
+      bad++;
       continue;
     }
     await ev(`localStorage.clear();

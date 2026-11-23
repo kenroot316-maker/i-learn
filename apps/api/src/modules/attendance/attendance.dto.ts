@@ -4,6 +4,7 @@ import {
   ArrayNotEmpty,
   IsArray,
   IsIn,
+  IsDateString,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -25,7 +26,7 @@ export const ATTENDANCE_STATUSES = Object.values(AttendanceStatus);
 export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 /** Manila wall-clock time, e.g. "07:30". */
-export const HHMM_PATTERN = /^\d{1,2}:\d{2}$/;
+export const HHMM_PATTERN = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
 
 /** Attendance is taken either for a subject load or for a homeroom section. */
 export class AttendanceScopeDto {
@@ -43,16 +44,19 @@ export class AttendanceScopeDto {
 export class RosterQueryDto extends AttendanceScopeDto {
   /** Defaults to today (server clock). */
   @IsOptional()
+  @IsDateString({ strict: true })
   @Matches(DATE_PATTERN, { message: 'date must be YYYY-MM-DD' })
   date?: string;
 }
 
 export class SummaryQueryDto extends AttendanceScopeDto {
   @IsOptional()
+  @IsDateString({ strict: true })
   @Matches(DATE_PATTERN, { message: 'from must be YYYY-MM-DD' })
   from?: string;
 
   @IsOptional()
+  @IsDateString({ strict: true })
   @Matches(DATE_PATTERN, { message: 'to must be YYYY-MM-DD' })
   to?: string;
 }
@@ -73,6 +77,7 @@ export class AttendanceRowDto {
 
 /** One save of a whole class for one date — the faculty grading sheet. */
 export class MarkAttendanceDto extends AttendanceScopeDto {
+  @IsDateString({ strict: true })
   @Matches(DATE_PATTERN, { message: 'date must be YYYY-MM-DD' })
   date!: string;
 
@@ -102,6 +107,7 @@ export class Sf2QueryDto {
 export class OpenSessionDto extends AttendanceScopeDto {
   /** Defaults to today on the server clock. */
   @IsOptional()
+  @IsDateString({ strict: true })
   @Matches(DATE_PATTERN, { message: 'date must be YYYY-MM-DD' })
   date?: string;
 
@@ -178,6 +184,7 @@ export class StaffScanDto {
 
 export class SessionQueryDto {
   @IsOptional()
+  @IsDateString({ strict: true })
   @Matches(DATE_PATTERN, { message: 'date must be YYYY-MM-DD' })
   date?: string;
 
@@ -199,10 +206,12 @@ export class ScanLogQueryDto {
   sessionId?: string;
 
   @IsOptional()
+  @IsDateString({ strict: true })
   @Matches(DATE_PATTERN, { message: 'from must be YYYY-MM-DD' })
   from?: string;
 
   @IsOptional()
+  @IsDateString({ strict: true })
   @Matches(DATE_PATTERN, { message: 'to must be YYYY-MM-DD' })
   to?: string;
 

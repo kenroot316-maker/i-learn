@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
 import {
@@ -95,6 +95,7 @@ export function AdmissionsQueue() {
   const [dialogAction, setDialogAction] = useState<DecisionAction | null>(null);
   const [dialogRequirements, setDialogRequirements] = useState<RequirementOption[]>([]);
   const [preparing, setPreparing] = useState(false);
+  const requirementsRequestRef = useRef(0);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
@@ -165,6 +166,8 @@ export function AdmissionsQueue() {
 
   /** Open a decision. REQUEST_DOCS needs the checklist, so it is fetched first. */
   async function openDecision(row: ApplicationRow, action: DecisionAction) {
+    const requestId = ++requirementsRequestRef.current;
+    setPreparing(action === 'REQUEST_DOCS');
     setDialogFor(row);
     setDialogAction(action);
     setDialogRequirements([]);
@@ -173,19 +176,23 @@ export function AdmissionsQueue() {
     setPreparing(true);
     try {
       const detail = toDetail(await api<unknown>(`/admissions/applications/${row.id}`));
-      setDialogRequirements(
-        requestableDocuments(detail.documents).map((doc) => ({ code: doc.code, label: doc.label })),
-      );
+      if (requestId === requirementsRequestRef.current) {
+        setDialogRequirements(
+          requestableDocuments(detail.documents).map((doc) => ({ code: doc.code, label: doc.label })),
+        );
+      }
     } catch {
       // Falling back to "no list" is honest: the dialog then asks for everything
       // still outstanding, which is what an empty tick-list means.
-      setDialogRequirements([]);
+      if (requestId === requirementsRequestRef.current) setDialogRequirements([]);
     } finally {
-      setPreparing(false);
+      if (requestId === requirementsRequestRef.current) setPreparing(false);
     }
   }
 
   function closeDialog() {
+    requirementsRequestRef.current += 1;
+    setPreparing(false);
     setDialogFor(null);
     setDialogAction(null);
     setDialogRequirements([]);
@@ -331,14 +338,18 @@ export function AdmissionsQueue() {
       </div>
 
       {error && (
-        <div className="mb-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{error}</ErrorNote>
+          <Button variant="secondary" size="sm" onClick={reload}>
+            <Icon name="refresh" className="h-4 w-4" />
+            Retry loading applications
+          </Button>
         </div>
       )}
 
       {loading ? (
         <Skeleton className="h-80 rounded-2xl" />
-      ) : rows.length === 0 ? (
+      ) : error ? null : rows.length === 0 ? (
         <Card>
           <EmptyState
             icon="inbox"

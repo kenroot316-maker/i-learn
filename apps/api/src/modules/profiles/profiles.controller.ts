@@ -17,7 +17,6 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
-import { AuditService } from '../audit/audit.service';
 import { AuthUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
@@ -43,21 +42,6 @@ const SEX_VALUES = ['MALE', 'FEMALE'] as const;
 
 /** Clears a nullable field when the client explicitly sends null. */
 const nullable = ({ value }: { value: unknown }) => (value === null ? null : value);
-
-/**
- * The fields the caller actually sent.
- *
- * `Object.keys(dto)` alone would be wrong here: class-transformer materialises
- * every declared property on the instance, so an omitted field still appears as
- * a key holding `undefined`. An audit entry that claims four fields changed when
- * one did is a defective audit trail, so the undefined ones are filtered out —
- * while `null` is kept, because "cleared this field" is a real change.
- */
-function changedFields(dto: object): string[] {
-  return Object.entries(dto)
-    .filter(([, value]) => value !== undefined)
-    .map(([key]) => key);
-}
 
 /**
  * The self-service edit. Note what is absent: firstName, lastName, birthDate,
@@ -151,10 +135,7 @@ export class UpdateOfficialProfileDto {
 @Controller('profiles')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class ProfilesController {
-  constructor(
-    private readonly profiles: ProfilesService,
-    private readonly audit: AuditService,
-  ) {}
+  constructor(private readonly profiles: ProfilesService) {}
 
   @Get('me')
   me(@Req() req: { user: AuthUser }) {
@@ -162,21 +143,8 @@ export class ProfilesController {
   }
 
   @Patch('me')
-  async updateMe(@Body() dto: UpdateSelfProfileDto, @Req() req: { user: AuthUser }) {
-    const updated = await this.profiles.updateSelf(req.user, dto);
-    const touched = changedFields(dto);
-    if (touched.length > 0) {
-      await this.audit.write({
-        campusId: updated.campusId,
-        userId: req.user.sub,
-        actorName: updated.displayName,
-        action: 'profile.self.update',
-        entity: 'Person',
-        entityId: updated.personId ?? req.user.sub,
-        meta: { fields: touched },
-      });
-    }
-    return updated;
+  updateMe(@Body() dto: UpdateSelfProfileDto, @Req() req: { user: AuthUser }) {
+    return this.profiles.updateSelf(req.user, dto);
   }
 
   @Get(':personId')
@@ -187,24 +155,11 @@ export class ProfilesController {
 
   @Patch(':personId')
   @Roles(...OFFICIAL_EDITOR_ROLES)
-  async updatePerson(
+  updatePerson(
     @Param('personId') personId: string,
     @Body() dto: UpdateOfficialProfileDto,
     @Req() req: { user: AuthUser },
   ) {
-    const updated = await this.profiles.updatePerson(personId, req.user, dto);
-    const touched = changedFields(dto);
-    if (touched.length > 0) {
-      await this.audit.write({
-        campusId: updated.campusId,
-        userId: req.user.sub,
-        actorName: req.user.name ?? req.user.email,
-        action: 'profile.official.update',
-        entity: 'Person',
-        entityId: personId,
-        meta: { fields: touched, subject: updated.displayName },
-      });
-    }
-    return updated;
+    return this.profiles.updatePerson(personId, req.user, dto);
   }
 }

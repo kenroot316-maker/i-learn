@@ -1,18 +1,22 @@
 name: I-LEARN CI
 
 on:
+  # Pull-request head branches are validated by pull_request below. Restrict
+  # push runs to main so each feature commit does not start the same full CI
+  # workflow twice (push + pull_request), consuming duplicate private-runner
+  # compute and racing the shared concurrency group.
   push:
     branches:
-      - "**"
+      - main
   pull_request:
     branches:
-      - main
+      - "**"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ilearn-ci-${{ github.ref }}
+  group: ilearn-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -144,6 +148,85 @@ jobs:
       - name: Prepare schema in disposable CI database
         run: npm run db:push --workspace apps/api
 
+      - name: Apply audit event organization snapshot migration
+        run: psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261122-audit-event-organization-snapshot.sql
+
+      - name: Enforce media asset reference delete restrictions
+        run: psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261121-media-asset-delete-restrict.sql
+
+      - name: Verify media reference foreign keys reject deletes
+        run: |
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            missing TEXT;
+          BEGIN
+            SELECT string_agg(format('%I.%I', refs.table_name, refs.column_name), ', ')
+              INTO missing
+              FROM (VALUES
+                ('Person', 'photoAssetId'),
+                ('User', 'photoAssetId'),
+                ('Election', 'bannerAssetId'),
+                ('ElectionCandidate', 'photoAssetId'),
+                ('AdmissionWindow', 'bannerAssetId'),
+                ('ApplicationDocument', 'assetId')
+              ) AS refs(table_name, column_name)
+             WHERE NOT EXISTS (
+               SELECT 1
+                 FROM pg_constraint constraint_row
+                 JOIN pg_attribute source_column
+                   ON source_column.attrelid = constraint_row.conrelid
+                  AND source_column.attname = refs.column_name
+                  AND NOT source_column.attisdropped
+                WHERE constraint_row.contype = 'f'
+                  AND constraint_row.conrelid = to_regclass(format('%I', refs.table_name))
+                  AND constraint_row.confrelid = '"MediaAsset"'::regclass
+                  AND constraint_row.conkey = ARRAY[source_column.attnum]::SMALLINT[]
+                  AND constraint_row.confdeltype = 'r'
+             );
+            IF missing IS NOT NULL THEN
+              RAISE EXCEPTION 'Media delete restrictions missing for: %', missing;
+            END IF;
+          END
+          $$;
+          SQL
+
+      - name: Apply immutable refund ledger and full-refund database guards
+        run: |
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120-payment-refund-ledger.sql
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 -f scripts/db/migrations/20261120z-payment-refund-full-amount.sql
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            refund_table RECORD;
+            guard_definition TEXT;
+          BEGIN
+            SELECT c.relrowsecurity, c.relforcerowsecurity
+              INTO refund_table
+              FROM pg_class c
+              WHERE c.oid = '"PaymentRefund"'::regclass;
+            IF NOT refund_table.relrowsecurity OR NOT refund_table.relforcerowsecurity THEN
+              RAISE EXCEPTION 'PaymentRefund RLS is not enabled and forced';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_trigger t
+              WHERE t.tgrelid = '"PaymentRefund"'::regclass
+                AND t.tgname = 'PaymentRefund_validate_insert'
+                AND NOT t.tgisinternal
+            ) THEN
+              RAISE EXCEPTION 'PaymentRefund validation trigger is missing';
+            END IF;
+            SELECT pg_get_functiondef(p.oid) INTO guard_definition
+              FROM pg_proc p
+              WHERE p.proname = 'validate_payment_refund_insert';
+            IF guard_definition IS NULL
+              OR position('Refund amount must equal the full receipt amount' IN guard_definition) = 0 THEN
+              RAISE EXCEPTION 'Full-refund amount guard is missing';
+            END IF;
+          END
+          $$;
+          SQL
+
       - name: Seed demo tenants in disposable CI database
         run: npm run db:seed --workspace apps/api
 
@@ -175,6 +258,9 @@ jobs:
 
       - name: Verify admission-table RLS denies cross-campus access
         run: node scripts/verify/admissions-rls.mjs
+
+      - name: Verify network-wide rows require tenant-less write context
+        run: node scripts/verify/network-null-scope-rls.mjs
 
       - name: Build applications with a local same-origin API proxy
         env:

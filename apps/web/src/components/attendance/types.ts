@@ -33,6 +33,7 @@ export const SCAN_RESULTS = [
   'NOT_ENROLLED',
   'WRONG_SECTION',
   'TOO_EARLY',
+  'IN_REQUIRED',
   'CLOSED',
 ] as const;
 export type ScanResult = (typeof SCAN_RESULTS)[number];
@@ -44,6 +45,7 @@ export const RESULT_LABELS: Record<ScanResult, string> = {
   NOT_ENROLLED: 'Not enrolled',
   WRONG_SECTION: 'Not in this class',
   TOO_EARLY: 'Too early',
+  IN_REQUIRED: 'Time-in required first',
   CLOSED: 'Session closed',
 };
 
@@ -55,6 +57,7 @@ export const RESULT_HINTS: Record<ScanResult, string> = {
   NOT_ENROLLED: 'A real learner, but not in this section.',
   WRONG_SECTION: 'Enrolled elsewhere — send them to their own class station.',
   TOO_EARLY: 'Recorded in the scan log but not applied: the bell is over an hour away.',
+  IN_REQUIRED: 'This campus requires a recorded time-in before a staff time-out can be accepted.',
   CLOSED: 'This session has been closed. Reopen it before scanning again.',
 };
 
@@ -65,6 +68,7 @@ const RESULT_TONES: Record<ScanResult, BadgeTone> = {
   NOT_ENROLLED: 'red',
   WRONG_SECTION: 'amber',
   TOO_EARLY: 'purple',
+  IN_REQUIRED: 'amber',
   CLOSED: 'gray',
 };
 
@@ -110,9 +114,11 @@ export interface BoardRow {
   sex: string | null;
   status: 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED' | null;
   timeIn: string | null;
+  scannedAt: string | null;
   timeOut: string | null;
   minutesLate: number | null;
   note: string | null;
+  marked: boolean;
   scanned: boolean;
 }
 
@@ -161,6 +167,7 @@ export interface BoardPayload {
     absent: number;
     excused: number;
     rate: number | null;
+    coverageRate: number | null;
   };
 }
 

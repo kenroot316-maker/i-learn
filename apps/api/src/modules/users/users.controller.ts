@@ -39,9 +39,22 @@ import { explicitPasswordError, generatePassword } from './passwords';
 
 const NETWORK_ROLES: readonly Role[] = [Role.SUPER_ADMIN, Role.HR_OFFICER];
 
-/** Roles a campus admin may create/assign — everything except network roles. */
+// Student and parent accounts are identities linked to protected school
+// records. The generic user directory cannot create or re-role them: only a
+// dedicated, verified account-linking workflow may do that.
+const RECORD_LINKED_ROLES: readonly Role[] = [Role.STUDENT, Role.PARENT];
+
+/**
+ * Roles a campus admin may create/assign. Campus administrator seats are
+ * network-governed: allowing a campus admin to mint another campus admin
+ * would let a tenant delegate its own top-level authority without oversight.
+ * Student/parent identities are excluded because they require verified links.
+ */
 const CAMPUS_ASSIGNABLE = Object.values(Role).filter(
-  (r) => !NETWORK_ROLES.includes(r),
+  (r) =>
+    !NETWORK_ROLES.includes(r) &&
+    !RECORD_LINKED_ROLES.includes(r) &&
+    r !== Role.CAMPUS_ADMIN,
 );
 
 export class ListUsersDto {
@@ -85,6 +98,11 @@ export class CreateUserDto {
   @IsString()
   campusId?: string | null;
 
+  /** Explicit organization assignment for network-level accounts. */
+  @IsOptional()
+  @IsString()
+  organizationId?: string | null;
+
   /**
    * Omitted = a strong password is generated for the account. The generated
    * value is returned ONCE, as `generatedPassword` in the create response,
@@ -94,7 +112,7 @@ export class CreateUserDto {
    */
   @IsOptional()
   @IsString()
-  @MinLength(8)
+  @MinLength(10)
   password?: string;
 }
 
@@ -132,6 +150,11 @@ export class UpdateUserDto {
   )
   @IsBoolean()
   active?: boolean;
+
+  /** Organization assignment for network-level accounts; SUPER_ADMIN only. */
+  @IsOptional()
+  @IsString()
+  organizationId?: string | null;
 }
 
 interface UserRow {
@@ -140,6 +163,8 @@ interface UserRow {
   name: string;
   role: Role;
   campusId: string | null;
+  organizationId: string | null;
+  organizationName: string | null;
   campusName: string | null;
   active: boolean;
   createdAt: Date;
@@ -157,8 +182,8 @@ interface PasswordResetResult {
 
 /**
  * User directory & account management (M2 slice). User/Campus carry no RLS
- * policies — visibility is enforced here: SUPER_ADMIN and HR_OFFICER see the
- * whole network; CAMPUS_ADMIN is restricted to their own campus. Password
+ * policies — visibility is enforced here: SUPER_ADMIN is global, HR_OFFICER
+ * is organization-scoped, and CAMPUS_ADMIN is restricted to their own campus. Password
  * hashes never leave this module; a generated password is returned once, in
  * the response that issued it, and never again.
  */
@@ -176,19 +201,83 @@ export class UsersController {
     @Query() query: ListUsersDto,
     @Req() req: { user: AuthUser },
   ): Promise<UserRow[]> {
-    const where = this.scopeWhere(req.user, query);
-    const rows = await this.prisma.user.findMany({
-      where,
-      include: { campus: { select: { name: true } } },
-      orderBy: [{ active: 'desc' }, { createdAt: 'desc' }],
-      take: 300,
-    });
+    let rows: Prisma.UserGetPayload<{
+      include: {
+        campus: { select: { name: true } };
+        organization: { select: { name: true } };
+      };
+    }>[];
+    if (req.user.role === Role.HR_OFFICER) {
+      // Lock the HR account while resolving its organization and reading the
+      // directory. A concurrent organization reassignment waits for this
+      // request, while a reassignment that committed first invalidates it.
+      rows = await this.prisma.$transaction(async (tx) => {
+        const actors = await tx.$queryRaw<Array<{
+          role: string;
+          campusId: string | null;
+          organizationId: string | null;
+          active: boolean;
+          sessionGeneration: number;
+        }>>`
+          SELECT "role", "campusId", "organizationId", "active", "sessionGeneration"
+            FROM "User"
+           WHERE "id" = ${req.user.sub}
+           FOR SHARE
+        `;
+        const actor = actors[0];
+        if (
+          !actor ||
+          !actor.active ||
+          actor.role !== Role.HR_OFFICER ||
+          actor.campusId !== null ||
+          (req.user.sessionGeneration !== undefined &&
+            actor.sessionGeneration !== req.user.sessionGeneration)
+        ) {
+          throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
+        }
+        if (!actor.organizationId) {
+          throw new ForbiddenException('Your network account is not assigned to an organization.');
+        }
+        const campuses = await tx.campus.findMany({
+          where: { organizationId: actor.organizationId },
+          select: { id: true },
+        });
+        const campusIds = campuses.map((campus) => campus.id);
+        if (query.campusId && !campusIds.includes(query.campusId)) {
+          throw new ForbiddenException('You cannot list users from another organization.');
+        }
+        return tx.user.findMany({
+          where: this.scopeWhere(req.user, query, {
+            organizationId: actor.organizationId,
+            campusIds,
+          }),
+          include: {
+            campus: { select: { name: true } },
+            organization: { select: { name: true } },
+          },
+          orderBy: [{ active: 'desc' }, { createdAt: 'desc' }],
+          take: 300,
+        });
+      });
+    } else {
+      rows = await this.prisma.user.findMany({
+        where: this.scopeWhere(req.user, query),
+        include: {
+          campus: { select: { name: true } },
+          organization: { select: { name: true } },
+        },
+        orderBy: [{ active: 'desc' }, { createdAt: 'desc' }],
+        take: 300,
+      });
+    }
     return rows.map((row) => ({
       id: row.id,
       email: row.email,
       name: row.name,
       role: row.role,
       campusId: row.campusId,
+      organizationId: row.organizationId,
+      organizationName: row.organization?.name ?? null,
       campusName: row.campus?.name ?? null,
       active: row.active,
       createdAt: row.createdAt,
@@ -202,12 +291,17 @@ export class UsersController {
     @Req() req: { user: AuthUser },
   ): Promise<CreatedUser> {
     const caller = req.user;
+    if (RECORD_LINKED_ROLES.includes(dto.role)) {
+      throw new ForbiddenException(
+        'Student and parent accounts must be created through a verified school-record linking workflow.',
+      );
+    }
     let campusId = dto.campusId ?? null;
     if (caller.role === Role.CAMPUS_ADMIN) {
       campusId = this.ownCampus(caller);
-      if (NETWORK_ROLES.includes(dto.role)) {
+      if (!CAMPUS_ASSIGNABLE.includes(dto.role)) {
         throw new ForbiddenException(
-          'Campus admins cannot create network-level roles.',
+          'Campus admins cannot create this role. Campus administrator and network roles are assigned by a SUPER_ADMIN.',
         );
       }
     }
@@ -221,26 +315,71 @@ export class UsersController {
       );
     }
 
+    // Apply the same minimum length and known-default refusal to newly
+    // created accounts as to administrator password resets.
+    if (dto.password !== undefined) {
+      const problem = explicitPasswordError(dto.password);
+      if (problem) throw new BadRequestException(problem);
+    }
+
     // No default. An omitted password is generated, and the plaintext leaves
     // this module exactly once — in the response the caller is about to get.
     const password = dto.password ?? generatePassword();
     const generatedPassword = dto.password ? undefined : password;
     const passwordHash = await bcrypt.hash(password, 10);
-    // Network-level accounts attach to the (single) demo organization so the
-    // org relation is populated for both create paths.
-    const orgId = campusId ? null : await this.callerOrgId();
+    // Network-level accounts must have a deterministic organization. A
+    // SUPER_ADMIN may explicitly choose one; the legacy default is retained
+    // for existing single-organization account-creation screens.
+    let orgId: string | null = null;
+    if (!campusId) {
+      orgId = dto.organizationId ?? await this.callerOrgId();
+      if (!orgId) {
+        throw new BadRequestException('Select an organization for this network-level account.');
+      }
+      const organization = await this.prisma.organization.findUnique({
+        where: { id: orgId },
+        select: { id: true },
+      });
+      if (!organization) throw new NotFoundException('Organization not found');
+    }
     let created: { id: string };
     try {
-      created = await this.prisma.user.create({
-        data: {
-          email: dto.email,
-          name: dto.name,
-          role: dto.role,
+      created = await this.prisma.$transaction(async (tx) => {
+        await this.lockActorForMutation(tx, caller);
+        if (campusId) {
+          const campusRows = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT "id"
+              FROM "Campus"
+             WHERE "id" = ${campusId}
+             FOR SHARE
+          `;
+          if (!campusRows.length) throw new NotFoundException('Campus not found');
+        }
+        const account = await tx.user.create({
+          data: {
+            email: dto.email,
+            name: dto.name,
+            role: dto.role,
+            campusId,
+            passwordHash,
+            organizationId: orgId,
+          },
+          select: { id: true },
+        });
+        await this.audit.writeInTransaction(tx, {
           campusId,
-          passwordHash,
-          organizationId: orgId,
-        },
-        select: { id: true },
+          userId: caller.sub,
+          actorName: caller.name ?? caller.email,
+          action: 'user.created',
+          entity: 'User',
+          entityId: account.id,
+          meta: {
+            email: dto.email,
+            role: dto.role,
+            passwordIssued: generatedPassword ? 'generated' : 'admin-set',
+          },
+        });
+        return account;
       });
     } catch (e) {
       if (
@@ -252,20 +391,6 @@ export class UsersController {
       throw e;
     }
 
-    await this.audit.write({
-      campusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'user.created',
-      entity: 'User',
-      entityId: created.id,
-      meta: {
-        email: dto.email,
-        role: dto.role,
-        // That a password was issued and how — never its value.
-        passwordIssued: generatedPassword ? 'generated' : 'admin-set',
-      },
-    });
     const row = await this.byId(created.id);
     return generatedPassword ? { ...row, generatedPassword } : row;
   }
@@ -283,6 +408,14 @@ export class UsersController {
 
     /** The role/campus pair this update would leave behind. */
     const nextRole = dto.role ?? target.role;
+    if (
+      nextRole !== target.role &&
+      (RECORD_LINKED_ROLES.includes(target.role) || RECORD_LINKED_ROLES.includes(nextRole))
+    ) {
+      throw new ForbiddenException(
+        'Student and parent account roles cannot be changed outside a verified school-record linking workflow.',
+      );
+    }
     const networkRole = NETWORK_ROLES.includes(nextRole);
 
     if (caller.role === Role.CAMPUS_ADMIN) {
@@ -292,9 +425,9 @@ export class UsersController {
           'Campus admins can only manage users on their own campus.',
         );
       }
-      if (dto.role && NETWORK_ROLES.includes(dto.role)) {
+      if (dto.role && !CAMPUS_ASSIGNABLE.includes(dto.role)) {
         throw new ForbiddenException(
-          'Campus admins cannot assign network-level roles.',
+          'Campus admins cannot assign this role. Campus administrator and network roles are assigned by a SUPER_ADMIN.',
         );
       }
       // Clearing campusId is how the tenant guard is escaped — a campus-less
@@ -331,43 +464,93 @@ export class UsersController {
       }
     }
 
-    const data: Prisma.UserUpdateInput = {};
-    if (dto.name !== undefined) data.name = dto.name;
-    if (dto.role !== undefined) data.role = dto.role;
-    if (dto.active !== undefined) {
-      data.active = dto.active;
-      if (dto.active !== target.active) {
-        data.sessionGeneration = { increment: 1 };
-      }
-    }
-    if (nextCampusId === null) {
-      if (target.campusId !== null) data.campus = { disconnect: true };
-    } else if (nextCampusId !== target.campusId) {
-      const campus = await this.prisma.campus.findUnique({
-        where: { id: nextCampusId },
-        select: { id: true },
-      });
-      if (!campus) throw new NotFoundException('Campus not found');
-      data.campus = { connect: { id: nextCampusId } };
+    if (dto.organizationId !== undefined && caller.role !== Role.SUPER_ADMIN) {
+      throw new ForbiddenException('Only a SUPER_ADMIN may assign a network account organization.');
     }
 
-    await this.prisma.user.update({ where: { id }, data });
-    await this.audit.write({
-      campusId: nextCampusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'user.updated',
-      entity: 'User',
-      entityId: id,
-      meta: {
-        email: target.email,
-        changes: {
-          ...(dto.name !== undefined ? { name: dto.name } : {}),
-          ...(dto.role !== undefined ? { role: dto.role } : {}),
-          ...(dto.active !== undefined ? { active: dto.active } : {}),
-          ...(dto.campusId !== undefined ? { campusId: dto.campusId } : {}),
+    let nextOrganizationId: string | null = target.organizationId ?? null;
+    if (networkRole) {
+      nextOrganizationId = dto.organizationId ?? target.organizationId;
+      if (!nextOrganizationId) {
+        throw new BadRequestException('Select an organization for this network-level account.');
+      }
+      const organization = await this.prisma.organization.findUnique({
+        where: { id: nextOrganizationId },
+        select: { id: true },
+      });
+      if (!organization) throw new NotFoundException('Organization not found');
+    } else {
+      // Campus-scoped accounts are authorized through their campus, not a
+      // stale network assignment. Clear the organization relation on demotion
+      // so HR cannot retain visibility after the account moves to another org.
+      nextOrganizationId = null;
+    }
+
+    // Use scalar compare-and-swap rather than a blind update by id. The
+    // authorization decision above is valid only while the target remains in
+    // the same role, campus, organization, and active/session state.
+    const scopeChanged =
+      nextRole !== target.role ||
+      nextCampusId !== target.campusId ||
+      nextOrganizationId !== target.organizationId ||
+      (dto.active !== undefined && dto.active !== target.active);
+    const data: Prisma.UserUncheckedUpdateManyInput = {};
+    if (dto.name !== undefined) data.name = dto.name;
+    if (dto.role !== undefined) data.role = dto.role;
+    if (dto.active !== undefined) data.active = dto.active;
+    data.campusId = nextCampusId;
+    data.organizationId = nextOrganizationId;
+    if (scopeChanged) data.sessionGeneration = { increment: 1 };
+
+    await this.prisma.$transaction(async (tx) => {
+      await this.lockActorForMutation(tx, caller);
+      if (nextCampusId) {
+        // Serialize the assignment with campus deletion/tenant maintenance.
+        // The campus row remains stable until the account mutation commits.
+        const campusRows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"
+            FROM "Campus"
+           WHERE "id" = ${nextCampusId}
+           FOR SHARE
+        `;
+        if (!campusRows.length) throw new NotFoundException('Campus not found');
+      }
+      const changed = await tx.user.updateMany({
+        where: {
+          id,
+          role: target.role,
+          campusId: target.campusId,
+          organizationId: target.organizationId,
+          active: target.active,
+          sessionGeneration: target.sessionGeneration,
         },
-      },
+        data,
+      });
+      if (changed.count !== 1) {
+        throw new ConflictException(
+          'The account changed while this update was being processed. Refresh and try again.',
+        );
+      }
+      await this.audit.writeInTransaction(tx, {
+        campusId: nextCampusId,
+        userId: caller.sub,
+        actorName: caller.name ?? caller.email,
+        action: 'user.updated',
+        entity: 'User',
+        entityId: id,
+        meta: {
+          email: target.email,
+          changes: {
+            ...(dto.name !== undefined ? { name: dto.name } : {}),
+            ...(dto.role !== undefined ? { role: dto.role } : {}),
+            ...(dto.active !== undefined ? { active: dto.active } : {}),
+            ...(dto.campusId !== undefined ? { campusId: dto.campusId } : {}),
+            ...(nextOrganizationId !== target.organizationId
+              ? { organizationId: nextOrganizationId }
+              : {}),
+          },
+        },
+      });
     });
     return this.byId(id);
   }
@@ -388,8 +571,26 @@ export class UsersController {
     @Req() req: { user: AuthUser },
   ): Promise<PasswordResetResult> {
     const caller = req.user;
-    const target = await this.prisma.user.findUnique({ where: { id } });
+    const target = await this.prisma.user.findUnique({
+      where: { id },
+      include: { campus: { select: { organizationId: true } } },
+    });
     if (!target) throw new NotFoundException('User not found');
+
+    let hrOrganizationId: string | null = null;
+    if (caller.role === Role.HR_OFFICER) {
+      const account = await this.prisma.user.findUnique({
+        where: { id: caller.sub },
+        select: { organizationId: true },
+      });
+      if (!account?.organizationId) {
+        throw new ForbiddenException('Your network account is not assigned to an organization.');
+      }
+      hrOrganizationId = account.organizationId;
+      if (target.campus?.organizationId !== hrOrganizationId) {
+        throw new ForbiddenException('You can only reset passwords for users in your organization.');
+      }
+    }
 
     if (caller.role === Role.CAMPUS_ADMIN) {
       const own = this.ownCampus(caller);
@@ -411,8 +612,8 @@ export class UsersController {
       );
     }
 
-    // Self-service password change does not exist yet; this endpoint administers
-    // other accounts. update() guards its dangerous self-actions the same way.
+    // Self-service password changes use PATCH /auth/password. This endpoint
+    // administers other accounts only, so keep self-reset prohibited here.
     if (id === caller.sub) {
       throw new ForbiddenException(
         'You cannot reset your own password here — ask another admin instead.',
@@ -429,29 +630,113 @@ export class UsersController {
 
     const password = explicit ?? generatePassword();
     const passwordHash = await bcrypt.hash(password, 10);
-    await this.prisma.user.update({
-      where: { id },
-      data: { passwordHash },
-      select: { id: true },
-    });
+    // Re-check the exact credential and authorization scope that were read
+    // above. A competing reset, self-service password change, role change, or
+    // campus/organization move must not be overwritten using stale authority.
+    const changed = await this.prisma.$transaction(async (tx) => {
+      const actor = await this.lockActorForMutation(tx, caller);
+      if (caller.role === Role.HR_OFFICER && hrOrganizationId) {
+        // Keep the HR authority and target campus in the same organization
+        // for the entire mutation. The actor row is already locked and checked.
+        if (actor.organizationId !== hrOrganizationId) {
+          throw new ForbiddenException('Your network account organization changed. Refresh and try again.');
+        }
 
-    await this.audit.write({
-      campusId: target.campusId,
-      userId: caller.sub,
-      actorName: caller.name ?? caller.email,
-      action: 'user.password_reset',
-      entity: 'User',
-      entityId: target.id,
-      meta: {
-        email: target.email,
-        passwordIssued: explicit === undefined ? 'generated' : 'admin-set',
-      },
-    });
+        const campusRows = target.campusId
+          ? await tx.$queryRaw<Array<{ id: string }>>`
+              SELECT "id"
+                FROM "Campus"
+               WHERE "id" = ${target.campusId}
+                 AND "organizationId" = ${hrOrganizationId}
+               FOR SHARE
+            `
+          : [];
+        if (!campusRows.length) {
+          throw new ForbiddenException('You can only reset passwords for users in your organization.');
+        }
+      }
 
+      const changed = await tx.user.updateMany({
+        where: {
+          id,
+          passwordHash: target.passwordHash,
+          sessionGeneration: target.sessionGeneration,
+          role: target.role,
+          campusId: target.campusId,
+          organizationId: target.organizationId,
+        },
+        data: {
+          passwordHash,
+          sessionGeneration: { increment: 1 },
+        },
+      });
+      if (changed.count !== 1) {
+        throw new ConflictException(
+          'The account changed during this reset. Refresh the account and try again.',
+        );
+      }
+      await this.audit.writeInTransaction(tx, {
+        campusId: target.campusId,
+        userId: caller.sub,
+        actorName: caller.name ?? caller.email,
+        action: 'user.password_reset',
+        entity: 'User',
+        entityId: target.id,
+        meta: {
+          email: target.email,
+          passwordIssued: explicit === undefined ? 'generated' : 'admin-set',
+        },
+      });
+      return changed;
+    });
     return explicit === undefined ? { generatedPassword: password } : {};
   }
 
   /* ------------------------------- helpers -------------------------------- */
+
+  /**
+   * Serialize privileged account mutations against caller deactivation,
+   * role changes, and campus reassignment. JWT authorization is refreshed at
+   * request start; this row lock keeps that authority valid until commit.
+   */
+  private async lockActorForMutation(
+    tx: Prisma.TransactionClient,
+    caller: AuthUser,
+  ): Promise<{
+    role: string;
+    campusId: string | null;
+    organizationId: string | null;
+    active: boolean;
+    sessionGeneration: number;
+  }> {
+    const rows = await tx.$queryRaw<Array<{
+      role: string;
+      campusId: string | null;
+      organizationId: string | null;
+      active: boolean;
+      sessionGeneration: number;
+    }>>`
+      SELECT "role", "campusId", "organizationId", "active", "sessionGeneration"
+        FROM "User"
+       WHERE "id" = ${caller.sub}
+       FOR SHARE
+    `;
+    const actor = rows[0];
+    if (
+      !actor ||
+      !actor.active ||
+      actor.role !== caller.role ||
+      actor.campusId !== (caller.campusId ?? null) ||
+      (caller.sessionGeneration !== undefined &&
+        actor.sessionGeneration !== caller.sessionGeneration)
+    ) {
+      throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
+    }
+    if (caller.role === Role.CAMPUS_ADMIN && actor.campusId !== this.ownCampus(caller)) {
+      throw new ForbiddenException('Your campus assignment changed. Refresh and try again.');
+    }
+    return actor;
+  }
 
   private ownCampus(caller: AuthUser): string {
     const own = tenantStorage.getStore()?.campusId ?? caller.campusId ?? null;
@@ -465,13 +750,20 @@ export class UsersController {
 
   /** Organization id for network-level accounts (single-org demo network). */
   private async callerOrgId(): Promise<string | null> {
-    const org = await this.prisma.organization.findFirst({ select: { id: true } });
-    return org?.id ?? null;
+    // Preserve the old implicit assignment only for a genuinely single-org
+    // installation. In a multi-org network, an unordered findFirst silently
+    // assigns a new HR account to an arbitrary tenant.
+    const organizations = await this.prisma.organization.findMany({
+      select: { id: true },
+      take: 2,
+    });
+    return organizations.length === 1 ? organizations[0].id : null;
   }
 
   private scopeWhere(
     caller: AuthUser,
     query: ListUsersDto,
+    organization?: { organizationId?: string; campusIds?: string[] },
   ): Prisma.UserWhereInput {
     const where: Prisma.UserWhereInput = {};
     if (caller.role === Role.CAMPUS_ADMIN) {
@@ -479,21 +771,36 @@ export class UsersController {
     } else if (query.campusId) {
       where.campusId = query.campusId;
     }
+    const and: Prisma.UserWhereInput[] = [];
+    if (caller.role === Role.HR_OFFICER && organization?.organizationId) {
+      and.push({
+        OR: [
+          { organizationId: organization.organizationId },
+          { campusId: { in: organization.campusIds ?? [] } },
+        ],
+      });
+    }
     if (query.role) where.role = query.role as Role;
     if (typeof query.active === 'boolean') where.active = query.active;
     if (query.q) {
-      where.OR = [
-        { name: { contains: query.q, mode: 'insensitive' } },
-        { email: { contains: query.q, mode: 'insensitive' } },
-      ];
+      and.push({
+        OR: [
+          { name: { contains: query.q, mode: 'insensitive' } },
+          { email: { contains: query.q, mode: 'insensitive' } },
+        ],
+      });
     }
+    if (and.length) where.AND = and;
     return where;
   }
 
   private async byId(id: string): Promise<UserRow> {
     const row = await this.prisma.user.findUniqueOrThrow({
       where: { id },
-      include: { campus: { select: { name: true } } },
+      include: {
+        campus: { select: { name: true } },
+        organization: { select: { name: true } },
+      },
     });
     return {
       id: row.id,
@@ -501,6 +808,8 @@ export class UsersController {
       name: row.name,
       role: row.role,
       campusId: row.campusId,
+      organizationId: row.organizationId,
+      organizationName: row.organization?.name ?? null,
       campusName: row.campus?.name ?? null,
       active: row.active,
       createdAt: row.createdAt,

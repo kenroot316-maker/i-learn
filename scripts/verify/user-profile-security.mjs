@@ -26,9 +26,10 @@ function message(response) {
   return Array.isArray(value) ? value.join('; ') : value ?? response.raw ?? '';
 }
 
-async function call(token, path, { method = 'GET', body } = {}) {
+async function call(token, path, { method = 'GET', body, tenantId } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (tenantId) headers['x-tenant-id'] = tenantId;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(API + path, {
     method,
@@ -43,6 +44,28 @@ async function call(token, path, { method = 'GET', body } = {}) {
     payload = raw;
   }
   return { status: response.status, body: payload, raw };
+}
+
+
+async function uploadAsset(token, kind) {
+  const form = new FormData();
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a0cAAAAASUVORK5CYII=',
+    'base64',
+  );
+  form.append('file', new Blob([png], { type: 'image/png' }), 'profile-test.png');
+  const response = await fetch(`${API}/media?kind=${encodeURIComponent(kind)}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  const raw = await response.text();
+  let body = null;
+  try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }
+  if (!response.ok || !body?.id) {
+    throw new Error(`Unable to create synthetic ${kind} test asset: ${response.status} ${body?.message ?? raw}`);
+  }
+  return body;
 }
 
 function expectStatus(name, response, expected) {
@@ -83,11 +106,12 @@ async function main() {
       login('pedro'),
     ]);
 
-  const [networkIdentity, mainIdentity, northIdentity, mariaIdentity, juanIdentity, pedroIdentity] =
+  const [networkIdentity, mainIdentity, northIdentity, registrarIdentity, mariaIdentity, juanIdentity, pedroIdentity] =
     await Promise.all([
       currentUser(superadmin.token),
       currentUser(campusAdmin.token),
       currentUser(northAdmin.token),
+      currentUser(registrar.token),
       currentUser(maria.token),
       currentUser(juan.token),
       currentUser(pedro.token),
@@ -190,6 +214,30 @@ async function main() {
     });
   check('campus administrator cannot reset a foreign-campus account',
     campusCannotResetForeignUser.status === 403);
+
+  const campusCannotPromoteOwnUserToNetworkRole = await call(campusAdmin.token,
+    `/users/${encodeURIComponent(registrarIdentity.sub)}`, {
+      method: 'PATCH',
+      body: { role: 'SUPER_ADMIN' },
+    });
+  check('campus administrator cannot promote a campus user to SUPER_ADMIN',
+    campusCannotPromoteOwnUserToNetworkRole.status === 403);
+
+  const campusCannotDetachOwnUser = await call(campusAdmin.token,
+    `/users/${encodeURIComponent(registrarIdentity.sub)}`, {
+      method: 'PATCH',
+      body: { campusId: null },
+    });
+  check('campus administrator cannot detach a campus user into network scope',
+    campusCannotDetachOwnUser.status === 403);
+
+  const campusCannotMoveOwnUser = await call(campusAdmin.token,
+    `/users/${encodeURIComponent(registrarIdentity.sub)}`, {
+      method: 'PATCH',
+      body: { campusId: northIdentity.campusId },
+    });
+  check('campus administrator cannot move a campus user to another campus',
+    campusCannotMoveOwnUser.status === 403);
 
   /* ----------------------- one-time account provisioning --------------------- */
 
@@ -332,6 +380,75 @@ async function main() {
     selfEdit.official?.firstName === mariaProfile.official?.firstName &&
     selfEdit.official?.lastName === mariaProfile.official?.lastName);
 
+  /* --------------------- profile photo asset authorization ------------------ */
+
+  const mariaAvatar = await uploadAsset(maria.token, 'AVATAR');
+  const acceptedOwnAvatar = expectStatus('student can assign their own campus AVATAR upload',
+    await call(maria.token, '/profiles/me', {
+      method: 'PATCH',
+      body: { photoAssetId: mariaAvatar.id },
+    }), [200]);
+  check('self profile accepts an owned AVATAR asset and returns a photo URL',
+    acceptedOwnAvatar.photoAssetId === mariaAvatar.id &&
+    typeof acceptedOwnAvatar.photoUrl === 'string');
+
+  const deleteAssignedAvatar = await call(maria.token, `/media/${mariaAvatar.id}`, {
+    method: 'DELETE',
+  });
+  check('an avatar currently referenced by a person profile cannot be deleted',
+    deleteAssignedAvatar.status === 409);
+
+  // Staff profiles are stored on User rather than Person. This exercises the
+  // separate self-service branch and ensures its asset lock remains held until
+  // the User.photoAssetId write commits.
+  const facultyAvatar = await uploadAsset(faculty.token, 'AVATAR');
+  const assignedFacultyAvatar = expectStatus('staff account can assign its own campus AVATAR upload',
+    await call(faculty.token, '/profiles/me', {
+      method: 'PATCH',
+      body: { photoAssetId: facultyAvatar.id },
+    }), [200]);
+  check('staff profile stores the avatar on the account record',
+    assignedFacultyAvatar.photoAssetId === facultyAvatar.id);
+  const deleteFacultyAvatar = await call(faculty.token, `/media/${facultyAvatar.id}`, {
+    method: 'DELETE',
+  });
+  check('an avatar currently referenced by a staff account cannot be deleted',
+    deleteFacultyAvatar.status === 409);
+
+  const forgedTenantSelfEdit = expectStatus('self profile edit stays bound to the account campus despite a foreign tenant header',
+    await call(maria.token, '/profiles/me', {
+      method: 'PATCH',
+      tenantId: northIdentity.campusId,
+      body: { photoAssetId: mariaAvatar.id },
+    }), [200]);
+  check('foreign tenant header cannot redirect self-profile asset validation away from the account campus',
+    forgedTenantSelfEdit.campusId === mainIdentity.campusId &&
+    forgedTenantSelfEdit.photoAssetId === mariaAvatar.id);
+
+  const taskAttachment = await uploadAsset(registrar.token, 'TASK_ATTACHMENT');
+  const rejectedTaskAsAvatar = await call(maria.token, '/profiles/me', {
+    method: 'PATCH',
+    body: { photoAssetId: taskAttachment.id },
+  });
+  check('student cannot expose a coursework attachment through the profile photo URL',
+    rejectedTaskAsAvatar.status === 400);
+
+  const northAvatar = await uploadAsset(northAdmin.token, 'AVATAR');
+  const rejectedForeignAvatar = await call(maria.token, '/profiles/me', {
+    method: 'PATCH',
+    body: { photoAssetId: northAvatar.id },
+  });
+  check('student cannot attach an avatar asset from another campus',
+    rejectedForeignAvatar.status === 400);
+
+  const rejectedOfficialTaskAvatar = await call(registrar.token,
+    `/profiles/${encodeURIComponent(mariaProfile.personId)}`, {
+      method: 'PATCH',
+      body: { photoAssetId: taskAttachment.id },
+    });
+  check('official profile editor cannot attach a non-AVATAR media asset',
+    rejectedOfficialTaskAvatar.status === 400);
+
   const selfOfficialAttempt = expectStatus('self-service endpoint safely ignores registrar-only fields',
     await call(maria.token, '/profiles/me', {
       method: 'PATCH',
@@ -384,6 +501,16 @@ async function main() {
   check('registrar cannot assign an LRN already used by another learner',
     duplicateLrn.status === 409);
 
+  const pedroOfficial = expectStatus('North Campus administrator can inspect a learner in its own campus',
+    await call(northAdmin.token, `/profiles/${encodeURIComponent(pedroProfile.personId)}`), [200]);
+  const crossCampusDuplicateLrn = await call(registrar.token,
+    `/profiles/${encodeURIComponent(mariaProfile.personId)}`, {
+      method: 'PATCH',
+      body: { lrn: pedroOfficial.official?.lrn },
+    });
+  check('globally unique LRN collision from another campus returns a conflict instead of a server error',
+    Boolean(pedroOfficial.official?.lrn) && crossCampusDuplicateLrn.status === 409);
+
   check('faculty cannot patch the registrar-managed official identity block',
     (await call(faculty.token, `/profiles/${encodeURIComponent(mariaProfile.personId)}`, {
       method: 'PATCH',
@@ -396,8 +523,12 @@ async function main() {
       body: { firstName: 'Unauthorized Student Edit' },
     })).status === 403);
 
-  expectStatus('faculty can read a learner profile within the same campus',
+  expectStatus('faculty assigned to a learner can read that learner profile',
     await call(faculty.token, `/profiles/${encodeURIComponent(mariaProfile.personId)}`), [200]);
+
+  check('same-campus faculty without an assigned load or advisee relationship cannot read a learner profile',
+    (await call(reactivatedSession.token,
+      `/profiles/${encodeURIComponent(mariaProfile.personId)}`)).status === 404);
 
   check('Main Campus administrator cannot read a North Campus student profile',
     (await call(campusAdmin.token, `/profiles/${encodeURIComponent(pedroProfile.personId)}`)).status === 404);

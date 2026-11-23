@@ -164,8 +164,16 @@ describe('dedupKeyFor — two scans of one event share a key', () => {
     );
   });
 
-  it('names the sessionless case explicitly rather than interpolating a null', () => {
-    expect(dedupKeyFor(null, 'staff1', ScanKind.IN)).toBe('gate:staff1:IN');
-    expect(dedupKeyFor(null, 'staff1', ScanKind.IN)).not.toContain('null');
+  it('scopes sessionless gate scans to a Manila calendar date', () => {
+    expect(dedupKeyFor(null, 'staff1', ScanKind.IN, '2026-11-20')).toBe(
+      'gate:2026-11-20:staff1:IN',
+    );
+    expect(dedupKeyFor(null, 'staff1', ScanKind.IN, '2026-11-20')).toBe(
+      dedupKeyFor(null, 'staff1', ScanKind.IN, '2026-11-20'),
+    );
+    expect(dedupKeyFor(null, 'staff1', ScanKind.IN, '2026-11-20')).not.toBe(
+      dedupKeyFor(null, 'staff1', ScanKind.IN, '2026-11-21'),
+    );
+    expect(dedupKeyFor(null, 'staff1', ScanKind.IN, '2026-11-20')).not.toContain('null');
   });
 });

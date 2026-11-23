@@ -39,14 +39,20 @@ const ATTENDANCE_READ: Role[] = [
   Role.DEAN,
   Role.FACULTY,
 ];
-const ATTENDANCE_WRITE: Role[] = ATTENDANCE_READ;
+/**
+ * Manual attendance changes and session lifecycle are operational actions,
+ * not read-only oversight. Teachers manage their own classes in the service;
+ * the Registrar administers records campus-wide. Campus Admin, Principal and
+ * Dean retain visibility but do not directly alter learner attendance.
+ */
+const ATTENDANCE_WRITE: Role[] = [Role.SUPER_ADMIN, Role.REGISTRAR, Role.FACULTY];
 /**
  * Who may hold a scanner. Deliberately broader than "owns this class": manning
  * a station is not taking your own attendance, and a learner or a parent is
  * deliberately excluded — otherwise a student account could mark a teacher
  * present at the gate.
  */
-const ATTENDANCE_SCAN: Role[] = ATTENDANCE_WRITE;
+const ATTENDANCE_SCAN: Role[] = ATTENDANCE_READ;
 
 /**
  * Who may read the *whole campus's* staff attendance.
@@ -153,15 +159,15 @@ export class AttendanceController {
   /** The kiosk's own ticker. */
   @Get('scans/recent')
   @Roles(...ATTENDANCE_READ)
-  recentScans(@Query() query: ScanLogQueryDto) {
-    return this.scans.recent(requireTenantCampusId(), query.limit);
+  recentScans(@Query() query: ScanLogQueryDto, @Req() req: { user: AuthUser }) {
+    return this.scans.recent(requireTenantCampusId(), query.limit, req.user);
   }
 
   /** The ledger, read back — refusals included, which is the point of it. */
   @Get('scan-log')
   @Roles(...ATTENDANCE_READ)
-  scanLog(@Query() query: ScanLogQueryDto) {
-    return this.sessions.scanLog(requireTenantCampusId(), query);
+  scanLog(@Query() query: ScanLogQueryDto, @Req() req: { user: AuthUser }) {
+    return this.sessions.scanLog(requireTenantCampusId(), query, req.user);
   }
 
   /* ------------------------------- staff attendance -------------------------- */

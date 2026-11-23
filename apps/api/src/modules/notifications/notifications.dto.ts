@@ -53,3 +53,14 @@ export class AnnounceDto {
   })
   link?: string;
 }
+
+/** Firebase Installation ID supplied by the browser's FCM SDK. */
+export class PushInstallationDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  @Matches(/^[A-Za-z0-9_-]{22,128}$/, {
+    message: 'The Firebase installation ID has an invalid format.',
+  })
+  fid!: string;
+}

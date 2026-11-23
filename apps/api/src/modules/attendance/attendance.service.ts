@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import {
   AcademicLevelType,
+  AttendanceMode,
   AttendanceStatus,
   EnrollmentStatus,
   Prisma,
@@ -96,9 +97,9 @@ export class AttendanceService {
 
   async roster(campusId: string, query: RosterQueryDto, caller: AuthUser) {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, query);
+      const scope = await this.resolveScope(tx, campusId, caller, query);
       const date = query.date ? dayOf(query.date) : today();
-      const enrollments = await this.loadRoster(tx, scope.sectionId);
+      const enrollments = await this.loadRoster(tx, campusId, scope.sectionId);
       const ids = enrollments.map((row) => row.id);
       const existing = await this.findMarks(tx, ids, date, scope);
       const byEnrollment = new Map(existing.map((row) => [row.enrollmentId, row]));
@@ -140,6 +141,7 @@ export class AttendanceService {
           total: rows.length,
           marked: marks,
           unmarked: rows.length - marks,
+          coverageRate: rows.length ? Math.round((marks / rows.length) * 1000) / 10 : null,
           present: rows.filter((row) => row.status === AttendanceStatus.PRESENT).length,
           late: rows.filter((row) => row.status === AttendanceStatus.LATE).length,
           absent: rows.filter((row) => row.status === AttendanceStatus.ABSENT).length,
@@ -161,12 +163,30 @@ export class AttendanceService {
     }
 
     const wanted = new Map<string, AttendanceRowDto>();
-    for (const row of dto.records) wanted.set(row.enrollmentId, row);
+    for (const row of dto.records) {
+      if (wanted.has(row.enrollmentId)) {
+        throw new BadRequestException(
+          'The attendance submission contains the same learner more than once.',
+        );
+      }
+      wanted.set(row.enrollmentId, row);
+    }
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, dto);
+      const scope = await this.resolveScope(tx, campusId, caller, dto);
+      // Homeroom attendance has a nullable loadId, so PostgreSQL's ordinary
+      // unique constraint cannot prevent duplicate rows from concurrent saves.
+      // Serialize saves for this campus/section/scope/day before reading marks.
+      const lockKey = `${scope.sectionId}:${scope.loadId ?? 'HOMEROOM'}:${isoDay(date)}`;
+      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+        SELECT pg_advisory_xact_lock(hashtext(${campusId}), hashtext(${lockKey}))`;
       const enrollments = await tx.enrollment.findMany({
-        where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
+        where: {
+          campusId,
+          sectionId: scope.sectionId,
+          status: EnrollmentStatus.ENROLLED,
+          student: { campusId },
+        },
         select: { id: true, studentId: true },
       });
       if (!enrollments.length) {
@@ -180,28 +200,53 @@ export class AttendanceService {
         );
       }
 
+      // Manual roster saves and ID scans must coordinate on the same daily
+      // attendance-record lock. The section/day lock above serializes manual
+      // batches with each other, but scans lock per learner and do not take
+      // that batch lock. Acquire the shared per-record lock in stable order so
+      // a manual save cannot race a scan into duplicate homeroom rows or lose
+      // one writer's status update.
+      const recordScope = scope.loadId ?? 'homeroom';
+      for (const enrollmentId of [...wanted.keys()].sort()) {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(
+          hashtext(${`student-attendance:${campusId}:${enrollmentId}:${recordScope}:${isoDay(date)}`})
+        )`;
+      }
+
       const existing = await this.findMarks(tx, [...studentByEnrollment.keys()], date, scope);
       const byEnrollment = new Map(existing.map((row) => [row.enrollmentId, row]));
       const tally = { PRESENT: 0, LATE: 0, ABSENT: 0, EXCUSED: 0 };
       let created = 0;
       let updated = 0;
+      const changes: Array<Record<string, unknown>> = [];
 
       for (const [enrollmentId, row] of wanted) {
         tally[row.status] += 1;
         const current = byEnrollment.get(enrollmentId);
         if (current) {
-          if (current.status === row.status && row.note === undefined) continue;
+          if (
+            current.status === row.status &&
+            row.note === undefined &&
+            current.source === AttendanceMode.MANUAL
+          ) continue;
+          const nextNote = row.note !== undefined ? row.note || null : current.note;
           await tx.attendanceRecord.update({
             where: { id: current.id },
             data: {
               status: row.status,
-              ...(row.note !== undefined ? { note: row.note || null } : {}),
+              // A teacher's later correction becomes the current source of the
+              // mark. Keep any scan timestamps and session link as supporting
+              // history, but do not continue labelling the corrected status
+              // as if the scanner made the final decision.
+              source: AttendanceMode.MANUAL,
+              ...(row.note !== undefined ? { note: nextNote } : {}),
               recordedById: caller.sub,
             },
           });
+          changes.push({ operation: 'UPDATED', recordId: current.id, enrollmentId, before: { status: current.status, note: current.note, source: current.source }, after: { status: row.status, note: nextNote, source: AttendanceMode.MANUAL } });
           updated += 1;
         } else {
-          await tx.attendanceRecord.create({
+          const inserted = await tx.attendanceRecord.create({
             data: {
               campusId,
               enrollmentId,
@@ -213,26 +258,28 @@ export class AttendanceService {
               note: row.note || null,
               recordedById: caller.sub,
             },
+            select: { id: true },
           });
+          changes.push({ operation: 'CREATED', recordId: inserted.id, enrollmentId, before: null, after: { status: row.status, note: row.note || null } });
           created += 1;
         }
       }
-      return { scope, created, updated, tally };
-    });
-
-    await this.record(campusId, caller, 'attendance.marked', 'AttendanceRecord', null, {
-      date: isoDay(date),
-      kind: result.scope.kind,
-      sectionId: result.scope.sectionId,
-      sectionName: result.scope.sectionName,
-      loadId: result.scope.loadId,
-      subjectCode: result.scope.subjectCode,
-      created: result.created,
-      updated: result.updated,
-      present: result.tally.PRESENT,
-      late: result.tally.LATE,
-      absent: result.tally.ABSENT,
-      excused: result.tally.EXCUSED,
+      await this.record(tx, campusId, caller, 'attendance.marked', 'AttendanceRecord', null, {
+        date: isoDay(date),
+        kind: scope.kind,
+        sectionId: scope.sectionId,
+        sectionName: scope.sectionName,
+        loadId: scope.loadId,
+        subjectCode: scope.subjectCode,
+        created,
+        updated,
+        changes,
+        present: tally.PRESENT,
+        late: tally.LATE,
+        absent: tally.ABSENT,
+        excused: tally.EXCUSED,
+      });
+      return { scope, created, updated, tally, changes };
     });
 
     return {
@@ -249,9 +296,15 @@ export class AttendanceService {
 
   /** Per-learner attendance totals for a load or section over a date range. */
   async summary(campusId: string, query: SummaryQueryDto, caller: AuthUser) {
+    // YYYY-MM-DD values sort lexicographically, so reject inverted ranges
+    // before opening a tenant transaction or issuing a database query.
+    if (query.from && query.to && query.from > query.to) {
+      throw new BadRequestException('"from" must be on or before "to".');
+    }
+
     return withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, query);
-      const enrollments = await this.loadRoster(tx, scope.sectionId);
+      const scope = await this.resolveScope(tx, campusId, caller, query);
+      const enrollments = await this.loadRoster(tx, campusId, scope.sectionId);
       const ids = enrollments.map((row) => row.id);
 
       const where: Prisma.AttendanceRecordWhereInput = { loadId: scope.loadId };
@@ -467,6 +520,7 @@ export class AttendanceService {
    */
   async resolveScope(
     tx: Tx,
+    campusId: string,
     caller: AuthUser,
     ref: { loadId?: string; sectionId?: string },
   ): Promise<Scope> {
@@ -475,8 +529,8 @@ export class AttendanceService {
     }
 
     if (ref.loadId) {
-      const load = await tx.sectionSubject.findUnique({
-        where: { id: ref.loadId },
+      const load = await tx.sectionSubject.findFirst({
+        where: { id: ref.loadId, section: { campusId } },
         include: {
           subject: true,
           term: true,
@@ -518,8 +572,8 @@ export class AttendanceService {
       };
     }
 
-    const section = await tx.section.findUnique({
-      where: { id: ref.sectionId! },
+    const section = await tx.section.findFirst({
+      where: { id: ref.sectionId!, campusId },
       include: { adviser: { select: { id: true, name: true } } },
     });
     if (!section) throw new NotFoundException('Section not found');
@@ -545,9 +599,14 @@ export class AttendanceService {
     };
   }
 
-  private loadRoster(tx: Tx, sectionId: string) {
+  private loadRoster(tx: Tx, campusId: string, sectionId: string) {
     return tx.enrollment.findMany({
-      where: { sectionId, status: EnrollmentStatus.ENROLLED },
+      where: {
+        campusId,
+        sectionId,
+        status: EnrollmentStatus.ENROLLED,
+        student: { campusId },
+      },
       include: { student: { include: { person: true } } },
       orderBy: [{ student: { person: { lastName: 'asc' } } }, { student: { person: { firstName: 'asc' } } }],
     });
@@ -566,6 +625,7 @@ export class AttendanceService {
           enrollmentId: string;
           status: AttendanceStatus;
           note: string | null;
+          source: AttendanceMode;
           createdAt: Date;
         }>,
       );
@@ -577,11 +637,12 @@ export class AttendanceService {
         loadId: scope.loadId,
         subjectId: scope.subjectId,
       },
-      select: { id: true, enrollmentId: true, status: true, note: true, createdAt: true },
+      select: { id: true, enrollmentId: true, status: true, note: true, source: true, createdAt: true },
     });
   }
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -589,7 +650,7 @@ export class AttendanceService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,

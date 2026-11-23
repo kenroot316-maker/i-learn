@@ -1,8 +1,9 @@
 'use client';
 
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
+import { RetryButton } from '@/components/portal/retry';
 import {
   Badge,
   Button,
@@ -25,8 +26,7 @@ import {
   Textarea,
 } from '@/components/ui';
 import { formatDate, formatPeso } from '@/lib/format';
-import { api } from '@/lib/api';
-import { useApi } from '@/components/student/use-api';
+import { api, apiText, downloadText } from '@/lib/api';
 import { methodLabel, methodTone, orLabel } from '@/components/finance/status';
 import { paymentLabel, paymentTone } from '@/components/student/status';
 import { RecordPaymentModal, type ReissueContext } from '@/components/finance/RecordPaymentModal';
@@ -50,11 +50,117 @@ function allocationSummary(
   return parts.join(' · ');
 }
 
+interface PaymentHistoryPage {
+  items: AdminPayment[];
+  page: { limit: number; hasMore: boolean; nextCursor: { paidAt: string; id: string } | null };
+}
+
 export default function FinancePaymentsPage() {
-  const payments = useApi<AdminPayment[]>('/finance/payments');
+  const [history, setHistory] = useState<AdminPayment[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<PaymentHistoryPage['page']['nextCursor']>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [historyReload, setHistoryReload] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const reloadHistory = useCallback(() => setHistoryReload((n) => n + 1), []);
+  const historyGenerationRef = useRef(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    historyGenerationRef.current += 1;
+    setLoadingMore(false);
+    setNextCursor(null);
+    setHasMore(false);
+    if (fromDate && toDate && fromDate > toDate) {
+      setHistory([]);
+      setNextCursor(null);
+      setHasMore(false);
+      setHistoryError('The start date must be on or before the end date.');
+      setHistoryLoading(false);
+      return () => { cancelled = true; };
+    }
+    setHistoryLoading(true);
+    const params = new URLSearchParams();
+    params.set('limit', '50');
+    if (query.trim()) params.set('search', query.trim());
+    if (statusFilter) params.set('status', statusFilter);
+    if (methodFilter) params.set('method', methodFilter);
+    if (fromDate) params.set('from', fromDate);
+    if (toDate) params.set('to', toDate);
+    const timer = window.setTimeout(() => {
+      setHistoryLoading(true);
+      setHistoryError(null);
+      api<PaymentHistoryPage>(`/finance/payments/history?${params.toString()}`)
+        .then((result) => {
+          if (cancelled) return;
+          setHistory(result.items);
+          setNextCursor(result.page.nextCursor);
+          setHasMore(result.page.hasMore);
+        })
+        .catch((e) => { if (!cancelled) setHistoryError((e as Error).message); })
+        .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    }, query.trim() ? 250 : 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [query, statusFilter, methodFilter, fromDate, toDate, historyReload]);
+
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return;
+    const generation = historyGenerationRef.current;
+    setLoadingMore(true);
+    setHistoryError(null);
+    const params = new URLSearchParams({ limit: '50', cursorPaidAt: nextCursor.paidAt, cursorId: nextCursor.id });
+    if (query.trim()) params.set('search', query.trim());
+    if (statusFilter) params.set('status', statusFilter);
+    if (methodFilter) params.set('method', methodFilter);
+    if (fromDate) params.set('from', fromDate);
+    if (toDate) params.set('to', toDate);
+    try {
+      const result = await api<PaymentHistoryPage>(`/finance/payments/history?${params.toString()}`);
+      if (generation !== historyGenerationRef.current) return;
+      setHistory((current) => [...current, ...result.items]);
+      setNextCursor(result.page.nextCursor);
+      setHasMore(result.page.hasMore);
+    } catch (e) {
+      if (generation === historyGenerationRef.current) {
+        setHistoryError((e as Error).message);
+      }
+    } finally {
+      if (generation === historyGenerationRef.current) {
+        setLoadingMore(false);
+      }
+    }
+  }
+  async function exportAllMatchingPayments() {
+    if (exportLoading) return;
+    if (fromDate && toDate && fromDate > toDate) {
+      setError('The start date must be on or before the end date.');
+      return;
+    }
+    setExportLoading(true);
+    setError(null);
+    const params = new URLSearchParams();
+    if (query.trim()) params.set('search', query.trim());
+    if (statusFilter) params.set('status', statusFilter);
+    if (methodFilter) params.set('method', methodFilter);
+    if (fromDate) params.set('from', fromDate);
+    if (toDate) params.set('to', toDate);
+    try {
+      const csv = await apiText(`/finance/payments/history.csv?${params.toString()}`);
+      downloadText(`payment-history-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setExportLoading(false);
+    }
+  }
+
   const [recordOpen, setRecordOpen] = useState(false);
   const [reissue, setReissue] = useState<ReissueContext | null>(null);
   const [receipt, setReceipt] = useState<{
@@ -72,22 +178,15 @@ export default function FinancePaymentsPage() {
   const [voidReason, setVoidReason] = useState('');
   const [offerReplacement, setOfferReplacement] = useState<AdminPayment | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Payment mutations are serialized across rows so one request cannot clear
+  // another row's busy indicator or overlap a conflicting receipt operation.
+  const mutationInFlightRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
-  const rows = useMemo(() => {
-    let list = payments.data ?? [];
-    const q = query.trim().toLowerCase();
-    if (q) {
-      list = list.filter((p) =>
-        `${p.student.person.firstName} ${p.student.person.lastName} ${p.orNumber} ${p.reference ?? ''}`
-          .toLowerCase()
-          .includes(q),
-      );
-    }
-    if (statusFilter) list = list.filter((p) => p.status === statusFilter);
-    if (methodFilter) list = list.filter((p) => p.method === methodFilter);
-    return list;
-  }, [payments.data, query, statusFilter, methodFilter]);
+  const rows = useMemo(() => history, [history]);
+  const hasActiveFilters = Boolean(
+    query.trim() || statusFilter || methodFilter || fromDate || toDate,
+  );
 
   function openReplacementOffer(p: AdminPayment) {
     setOfferReplacement(p);
@@ -106,24 +205,28 @@ export default function FinancePaymentsPage() {
   }
 
   async function confirmPayment(p: AdminPayment) {
+    if (mutationInFlightRef.current) return;
+    mutationInFlightRef.current = true;
     setBusyId(p.id);
     setError(null);
     try {
       await api(`/finance/payments/${p.id}/confirm`, { method: 'POST' });
-      payments.reload();
+      reloadHistory();
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusyId(null);
     }
   }
 
   async function submitRefund() {
-    if (!refund) return;
+    if (!refund || mutationInFlightRef.current) return;
     if (!refundNote.trim()) {
       setError('A refund note is required.');
       return;
     }
+    mutationInFlightRef.current = true;
     setBusyId(refund.id);
     setError(null);
     try {
@@ -133,20 +236,22 @@ export default function FinancePaymentsPage() {
       });
       setRefund(null);
       setRefundNote('');
-      payments.reload();
+      reloadHistory();
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusyId(null);
     }
   }
 
   async function submitVoid() {
-    if (!voiding) return;
+    if (!voiding || mutationInFlightRef.current) return;
     if (!voidReason.trim()) {
       setError('A void reason is required.');
       return;
     }
+    mutationInFlightRef.current = true;
     setBusyId(voiding.id);
     setError(null);
     try {
@@ -157,12 +262,13 @@ export default function FinancePaymentsPage() {
       const voided = voiding;
       setVoiding(null);
       setVoidReason('');
-      payments.reload();
+      reloadHistory();
       // H5: right after voiding, offer to re-cut the OR as a replacement.
       openReplacementOffer(voided);
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusyId(null);
     }
   }
@@ -172,7 +278,14 @@ export default function FinancePaymentsPage() {
       <PageHeader
         title="Payments"
         sub="Record collections, confirm pending, issue refunds, and void receipts"
-        actions={<Button onClick={() => { setReissue(null); setRecordOpen(true); }}>Record payment</Button>}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={exportAllMatchingPayments} loading={exportLoading} disabled={exportLoading}>
+              <Icon name="download" className="h-4 w-4" /> Export all matching
+            </Button>
+            <Button onClick={() => { setReissue(null); setRecordOpen(true); }}>Record payment</Button>
+          </div>
+        }
       />
 
       {error && (
@@ -181,13 +294,10 @@ export default function FinancePaymentsPage() {
         </div>
       )}
 
-      {payments.error && (
+      {historyError && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <ErrorNote>{payments.error}</ErrorNote>
-          <Button variant="secondary" size="sm" onClick={payments.reload}>
-            <Icon name="refresh" className="h-4 w-4" />
-            Retry
-          </Button>
+          <ErrorNote>{historyError}</ErrorNote>
+          <RetryButton onClick={reloadHistory} loading={historyLoading} />
         </div>
       )}
 
@@ -197,6 +307,20 @@ export default function FinancePaymentsPage() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search name, OR or reference"
           className="max-w-xs"
+        />
+        <Input
+          type="date"
+          aria-label="Payments from date"
+          value={fromDate}
+          onChange={(e) => setFromDate(e.target.value)}
+          className="w-[155px]"
+        />
+        <Input
+          type="date"
+          aria-label="Payments to date"
+          value={toDate}
+          onChange={(e) => setToDate(e.target.value)}
+          className="w-[155px]"
         />
         <Select
           value={statusFilter}
@@ -224,10 +348,11 @@ export default function FinancePaymentsPage() {
         </Select>
       </div>
 
-      {payments.loading ? (
+      {historyLoading ? (
         <Skeleton className="h-72 rounded-2xl" />
-      ) : payments.error ? null : rows.length ? (
-        <TableWrap>
+      ) : historyError && !rows.length ? null : rows.length ? (
+        <>
+          <TableWrap>
           <Table>
             <THead>
               <TR>
@@ -335,7 +460,7 @@ export default function FinancePaymentsPage() {
                       <IconButton
                         icon="ellipsis"
                         label="Payment actions"
-                        disabled={busyId === p.id}
+                        disabled={busyId !== null}
                       />
                     </Menu>
                   </TD>
@@ -363,18 +488,25 @@ export default function FinancePaymentsPage() {
             </TBody>
           </Table>
         </TableWrap>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[12px] text-ink-3">
+            Showing {rows.length} receipt{rows.length === 1 ? '' : 's'}{hasMore ? ' · more available' : ' · all matching receipts loaded'}
+          </p>
+          {hasMore && <Button variant="secondary" onClick={loadMore} loading={loadingMore} disabled={loadingMore}>Load more receipts</Button>}
+        </div>
+        </>
       ) : (
         <Card>
           <EmptyState
             icon="wallet"
-            title={query || statusFilter || methodFilter ? 'No matching payments' : 'No payments yet'}
+            title={hasActiveFilters ? 'No matching payments' : 'No payments yet'}
             body={
-              query || statusFilter || methodFilter
+              hasActiveFilters
                 ? 'Try clearing the filters or search term.'
                 : 'Record a payment to issue the next OR number for this campus.'
             }
             action={
-              !(query || statusFilter || methodFilter) ? (
+              !hasActiveFilters ? (
                 <Button onClick={() => { setReissue(null); setRecordOpen(true); }}>Record payment</Button>
               ) : undefined
             }
@@ -395,7 +527,7 @@ export default function FinancePaymentsPage() {
             allocations: payment.allocations ?? null,
             unallocated: payment.unallocated ?? 0,
           });
-          payments.reload();
+          reloadHistory();
         }}
         reissue={reissue}
       />

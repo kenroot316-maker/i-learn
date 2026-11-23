@@ -29,10 +29,33 @@
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROUTES, suggestRole } from './route-list.mjs';
+import { EXPECTED_ROLES, ROLES, ROUTES, suggestRole } from './route-list.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const APP = resolve(here, '../../../apps/web/src/app');
+
+const REQUIRED_ROLE_KEYS = [
+  'admin', 'superadmin', 'hr', 'registrar', 'principal', 'dean',
+  'faculty', 'accounting', 'ffc', 'student', 'parent', 'northadmin',
+];
+const roleKeys = Object.keys(ROLES).sort();
+const expectedKeys = Object.keys(EXPECTED_ROLES).sort();
+const missingRoleKeys = REQUIRED_ROLE_KEYS.filter((key) => !ROLES[key] || !EXPECTED_ROLES[key]);
+const undeclaredRouteRoles = [...new Set(
+  ROUTES.map(([, role]) => role).filter((role) => role !== 'public' && !ROLES[role]),
+)];
+if (
+  missingRoleKeys.length ||
+  JSON.stringify(roleKeys) !== JSON.stringify(expectedKeys) ||
+  undeclaredRouteRoles.length
+) {
+  console.error('Role coverage is incomplete.');
+  if (missingRoleKeys.length) console.error('Missing seeded role accounts:', missingRoleKeys.join(', '));
+  if (JSON.stringify(roleKeys) !== JSON.stringify(expectedKeys)) console.error('ROLES and EXPECTED_ROLES keys do not match.');
+  if (undeclaredRouteRoles.length) console.error('Routes reference roles with no login account:', undeclaredRouteRoles.join(', '));
+  process.exit(1);
+}
+
 
 /** Every `page.tsx` under the app dir, at any depth. */
 function walk(dir, out = []) {

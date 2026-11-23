@@ -28,6 +28,22 @@ describe('media signing', () => {
     expect(secondsOut).toBeLessThanOrEqual(MEDIA_TOKEN_TTL_SECONDS);
   });
 
+  it('fails closed when production has no media signing secret', () => {
+    const previousNodeEnv = process.env.NODE_ENV;
+    const previousJwtSecret = process.env.JWT_SECRET;
+    delete process.env.MEDIA_SIGNING_SECRET;
+    delete process.env.JWT_SECRET;
+    process.env.NODE_ENV = 'production';
+
+    expect(() => signMediaToken(payload)).toThrow(/must be configured in production/);
+    expect(verifyMediaToken('any.body')).toBeNull();
+
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousJwtSecret;
+  });
+
   it('rejects a missing or non-string token', () => {
     expect(verifyMediaToken(undefined)).toBeNull();
     expect(verifyMediaToken('')).toBeNull();

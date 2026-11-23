@@ -91,7 +91,7 @@ export default function FaithRetreatsPage() {
 
       {events.loading ? (
         <Skeleton className="h-64 rounded-2xl" />
-      ) : rows.length ? (
+      ) : events.error ? null : rows.length ? (
         <TableWrap>
           <Table>
             <THead>

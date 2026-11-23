@@ -13,6 +13,7 @@ import {
 import { Role } from '@prisma/client';
 import type { Response } from 'express';
 import { requireTenantCampusId } from '../../common/tenant-context';
+import { escapeCsvCell } from '../../common/csv';
 import { AuthUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -91,11 +92,6 @@ export class EnrollmentController {
   @Roles(...ENROLLMENT_READ)
   async sf1Csv(@Query() query: Sf1QueryDto, @Res({ passthrough: true }) res: Response) {
     const report = await this.enrollment.sf1(requireTenantCampusId(), query.sectionId);
-    const escape = (value: unknown): string => {
-      const text = value === null || value === undefined ? '' : String(value);
-      // Quote anything that could break the grid: comma, quote, newline.
-      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-    };
     const header = [
       'No',
       'LRN',
@@ -133,7 +129,7 @@ export class EnrollmentController {
           report.section.gradeLevel,
           report.academicYear.code,
         ]
-          .map(escape)
+          .map(escapeCsvCell)
           .join(','),
       );
     }

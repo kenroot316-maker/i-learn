@@ -57,9 +57,9 @@ export class ExportAuditDto {
 
 /**
  * Governance audit log — searchable activity feed for the admin console.
- * Visibility: SUPER_ADMIN/HR_OFFICER see all rows (incl. network rows with
- * campusId null); CAMPUS_ADMIN and PRINCIPAL (C5) see their own campus only.
- * Ordering: createdAt desc.
+ * Visibility: SUPER_ADMIN/HR_OFFICER see campus and network history for
+ * their organization at event time; CAMPUS_ADMIN and PRINCIPAL (C5) see only
+ * their own campus. Ordering: createdAt desc.
  */
 @Controller('audit')
 @UseGuards(JwtAuthGuard, RolesGuard)

@@ -130,15 +130,46 @@ ALTER TABLE "Announcement" FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS announcement_tenant_isolation ON "Announcement";
 CREATE POLICY announcement_tenant_isolation ON "Announcement"
   USING ("campusId" IS NULL OR "campusId" = NULLIF(current_setting('app.tenant_id', true), ''))
-  WITH CHECK ("campusId" IS NULL OR "campusId" = NULLIF(current_setting('app.tenant_id', true), ''));
+  WITH CHECK (
+    "campusId" = NULLIF(current_setting('app.tenant_id', true), '')
+    OR ("campusId" IS NULL AND NULLIF(current_setting('app.tenant_id', true), '') IS NULL)
+  );
 
--- Audit log: same visibility rule as announcements (network rows have NULL campus).
+-- Audit log: network rows are visible under the read policy, but may only be
+-- written without a tenant session. Campus-scoped audit writes must match the
+-- current tenant exactly.
 ALTER TABLE "AuditLog" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "AuditLog" FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS auditlog_tenant_isolation ON "AuditLog";
 CREATE POLICY auditlog_tenant_isolation ON "AuditLog"
-  USING ("campusId" IS NULL OR "campusId" = NULLIF(current_setting('app.tenant_id', true), ''))
-  WITH CHECK ("campusId" IS NULL OR "campusId" = NULLIF(current_setting('app.tenant_id', true), ''));
+  USING (
+    "campusId" = NULLIF(current_setting('app.tenant_id', true), '')
+    OR (
+      -- Network history is visible only in a tenant-less transaction with an
+      -- explicit organization scope. A campus transaction must never inherit
+      -- network rows, even if an organization GUC is accidentally present.
+      NULLIF(current_setting('app.tenant_id', true), '') IS NULL
+      AND (
+        -- Event-time organization applies to both campus and network rows.
+        "organizationId" = NULLIF(current_setting('app.organization_id', true), '')
+        -- Compatibility for legacy network rows not yet backfilled.
+        OR (
+          "campusId" IS NULL
+          AND "organizationId" IS NULL
+          AND EXISTS (
+            SELECT 1
+              FROM "User" AS audit_actor
+             WHERE audit_actor."id" = "AuditLog"."userId"
+               AND audit_actor."organizationId" = NULLIF(current_setting('app.organization_id', true), '')
+          )
+        )
+      )
+    )
+  )
+  WITH CHECK (
+    "campusId" = NULLIF(current_setting('app.tenant_id', true), '')
+    OR ("campusId" IS NULL AND NULLIF(current_setting('app.tenant_id', true), '') IS NULL)
+  );
 
 -- User: deliberately NOT the standard pattern above. Two differences, both forced
 -- by how accounts are actually read:

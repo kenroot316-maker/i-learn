@@ -4,15 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import {
   AdmissionStatus,
   AcademicLevelType,
   ApplicantDocumentStatus,
   Prisma,
-  Role,
 } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
-import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../common/prisma.service';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
@@ -21,6 +19,8 @@ import { AdmissionsPublicService } from './admissions.public.service';
 import { canSetDocumentStatus } from './admissions.levels';
 import {
   CreateRequirementDto,
+  CreateWindowDto,
+  UpdateWindowDto,
   DecisionDto,
   DocumentStatusDto,
   ListApplicationsDto,
@@ -44,7 +44,7 @@ const MAX_PAGE = 200;
  * Every statement on the five admissions tables runs inside withTenant(), so
  * RLS scopes it — same as the public half. What this half ADDS is the one
  * write the public half may never do: approval, which provisions a Person + a
- * Student (and, when the application carries an email to hang one on, a login)
+ * Student (without creating an account from guardian contact details)
  * inside the same transaction that marks the application APPROVED. Nothing
  * touches a permanent identity table before that moment (docs/08 §4.2).
  *
@@ -98,6 +98,114 @@ export class AdmissionsService {
       // The desk's one credential to hand out.
       campusCode: campus?.admissionCode ?? null,
     }));
+  }
+
+  /** Create a tenant-owned intake window with validated academic-year and banner references. */
+  async createWindow(campusId: string, dto: CreateWindowDto, caller: AuthUser) {
+    const opensAt = new Date(dto.opensAt);
+    const closesAt = new Date(dto.closesAt);
+    if (!Number.isFinite(opensAt.getTime()) || !Number.isFinite(closesAt.getTime()) || opensAt >= closesAt) {
+      throw new BadRequestException('The admission window closing date must be after its opening date.');
+    }
+
+    const created = await withTenant(this.prisma, campusId, async (tx) => {
+      if (dto.academicYearId) {
+        const year = await tx.academicYear.findFirst({ where: { id: dto.academicYearId, campusId }, select: { id: true } });
+        if (!year) throw new BadRequestException('The selected academic year does not belong to this campus.');
+      }
+      if (dto.bannerAssetId) {
+        // Serialize attachment with media deletion, which locks the asset
+        // FOR UPDATE before checking references.
+        await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${dto.bannerAssetId} AND "campusId" = ${campusId} FOR KEY SHARE`;
+        const asset = await tx.mediaAsset.findFirst({
+          where: { id: dto.bannerAssetId, campusId },
+          select: { id: true },
+        });
+        if (!asset) throw new BadRequestException('The selected banner asset does not belong to this campus.');
+      }
+      const created = await tx.admissionWindow.create({
+        data: {
+          campusId,
+          name: dto.name.trim(),
+          opensAt,
+          closesAt,
+          levelTypes: dto.levelTypes as never,
+          academicYearId: dto.academicYearId ?? null,
+          blurb: dto.blurb?.trim() || null,
+          submissionCap: dto.submissionCap ?? null,
+          bannerAssetId: dto.bannerAssetId ?? null,
+          privacyNoticeVersion: dto.privacyNoticeVersion?.trim() || 'v1',
+          documentsDeleteAfterDays: dto.documentsDeleteAfterDays ?? 30,
+          status: (dto.status ?? 'OPEN') as never,
+        },
+      });
+      await this.record(tx, campusId, caller, 'admissions.window_created', 'AdmissionWindow', created.id, {
+        after: admissionWindowAuditSnapshot(created),
+      });
+      return created;
+    });
+    return admissionWindowPayload(created);
+  }
+
+  /** Update a window under a row lock so submissions cannot race its capacity or lifecycle. */
+  async updateWindow(campusId: string, id: string, dto: UpdateWindowDto, caller: AuthUser) {
+    const after = await withTenant(this.prisma, campusId, async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "AdmissionWindow" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Admission window not found');
+      const before = await tx.admissionWindow.findFirst({ where: { id, campusId } });
+      if (!before) throw new NotFoundException('Admission window not found');
+
+      const opensAt = dto.opensAt !== undefined ? new Date(dto.opensAt) : before.opensAt;
+      const closesAt = dto.closesAt !== undefined ? new Date(dto.closesAt) : before.closesAt;
+      if (!Number.isFinite(opensAt.getTime()) || !Number.isFinite(closesAt.getTime()) || opensAt >= closesAt) {
+        throw new BadRequestException('The admission window closing date must be after its opening date.');
+      }
+      if (dto.submissionCap !== undefined && dto.submissionCap !== null && dto.submissionCap < before.submissions) {
+        throw new ConflictException(`The submission cap cannot be lower than the ${before.submissions} applications already submitted.`);
+      }
+      if (dto.academicYearId !== undefined && dto.academicYearId !== before.academicYearId) {
+        if (before.submissions > 0) {
+          throw new ConflictException('The academic year cannot be changed after applications have been submitted.');
+        }
+        if (dto.academicYearId) {
+          const year = await tx.academicYear.findFirst({ where: { id: dto.academicYearId, campusId }, select: { id: true } });
+          if (!year) throw new BadRequestException('The selected academic year does not belong to this campus.');
+        }
+      }
+      if (dto.bannerAssetId) {
+        // Serialize attachment with media deletion, which locks the asset
+        // FOR UPDATE before checking references.
+        await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${dto.bannerAssetId} AND "campusId" = ${campusId} FOR KEY SHARE`;
+        const asset = await tx.mediaAsset.findFirst({
+          where: { id: dto.bannerAssetId, campusId },
+          select: { id: true },
+        });
+        if (!asset) throw new BadRequestException('The selected banner asset does not belong to this campus.');
+      }
+      const updated = await tx.admissionWindow.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.opensAt !== undefined ? { opensAt } : {}),
+          ...(dto.closesAt !== undefined ? { closesAt } : {}),
+          ...(dto.levelTypes !== undefined ? { levelTypes: dto.levelTypes as never } : {}),
+          ...(dto.academicYearId !== undefined ? { academicYearId: dto.academicYearId || null } : {}),
+          ...(dto.blurb !== undefined ? { blurb: dto.blurb.trim() || null } : {}),
+          ...(dto.submissionCap !== undefined ? { submissionCap: dto.submissionCap } : {}),
+          ...(dto.bannerAssetId !== undefined ? { bannerAssetId: dto.bannerAssetId || null } : {}),
+          ...(dto.privacyNoticeVersion !== undefined ? { privacyNoticeVersion: dto.privacyNoticeVersion.trim() } : {}),
+          ...(dto.documentsDeleteAfterDays !== undefined ? { documentsDeleteAfterDays: dto.documentsDeleteAfterDays } : {}),
+          ...(dto.status !== undefined ? { status: dto.status as never } : {}),
+        },
+      });
+      await this.record(tx, campusId, caller, 'admissions.window_updated', 'AdmissionWindow', id, {
+        before: admissionWindowAuditSnapshot(before),
+        after: admissionWindowAuditSnapshot(updated),
+      });
+      return updated;
+    });
+    return admissionWindowPayload(after);
   }
 
   /* ------------------------------- the queue ------------------------------- */
@@ -304,8 +412,8 @@ export class AdmissionsService {
   /**
    * The four decisions. ACCEPT is the big one: it marks the application
    * APPROVED and provisions the learner in the SAME transaction — Person,
-   * Student, a login when there is an email to invite, and a draft Enrollment
-   * when a section for this level already has room (docs/08 §1, decision 4).
+   * Student, and a draft Enrollment when a section for this level already has
+   * room. Guardian contact details never create or attach a student login.
    */
   async decide(campusId: string, id: string, dto: DecisionDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
@@ -329,6 +437,15 @@ export class AdmissionsService {
         reviewedById: caller.sub,
         decisionNote: dto.note ?? null,
       };
+      const recordDecision = (provisionedStudentId: string | null) =>
+        this.record(tx, campusId, caller, 'admissions.decision', 'Application', id, {
+          action: dto.action,
+          ...(dto.reason !== undefined ? { reason: dto.reason } : {}),
+          ...(dto.note !== undefined ? { note: dto.note } : {}),
+          ...(dto.requirementCodes !== undefined ? { requirementCodes: dto.requirementCodes } : {}),
+          ...(dto.dueAt !== undefined ? { dueAt: dto.dueAt } : {}),
+          ...(provisionedStudentId ? { provisionedStudentId } : {}),
+        });
 
       if (dto.action === 'ACCEPT') {
         if (application.provisionedStudentId) {
@@ -356,11 +473,13 @@ export class AdmissionsService {
             meta: { action: 'ACCEPT', provisioned: true } as Prisma.InputJsonValue,
           },
         });
-        return {
+        const result = {
           status: updated.status,
           provisionedStudentId: updated.provisionedStudentId,
           student: provisioned.student,
         };
+        await recordDecision(result.provisionedStudentId);
+        return result;
       }
 
       if (dto.action === 'WAITLIST') {
@@ -369,7 +488,9 @@ export class AdmissionsService {
           data: { status: AdmissionStatus.WAITLISTED, decisionReason: dto.reason ?? null, ...review },
         });
         await this.decisionEvent(tx, campusId, id, 'WAITLIST');
-        return { status: updated.status, provisionedStudentId: null, student: null };
+        const result = { status: updated.status, provisionedStudentId: null, student: null };
+        await recordDecision(null);
+        return result;
       }
 
       if (dto.action === 'REJECT') {
@@ -383,7 +504,9 @@ export class AdmissionsService {
           data: { status: AdmissionStatus.REJECTED, decisionReason: dto.reason, ...review },
         });
         await this.decisionEvent(tx, campusId, id, 'REJECT');
-        return { status: updated.status, provisionedStudentId: null, student: null };
+        const result = { status: updated.status, provisionedStudentId: null, student: null };
+        await recordDecision(null);
+        return result;
       }
 
       // REQUEST_DOCS — back to the family with a named list. With no codes the
@@ -420,16 +543,9 @@ export class AdmissionsService {
         data: { status: AdmissionStatus.NEEDS_DOCUMENTS, decisionReason: dto.note ?? null, ...review },
       });
       await this.decisionEvent(tx, campusId, id, 'REQUEST_DOCS', targets.length);
-      return { status: updated.status, provisionedStudentId: null, student: null };
-    });
-
-    await this.record(campusId, caller, 'admissions.decision', 'Application', id, {
-      action: dto.action,
-      ...(dto.reason !== undefined ? { reason: dto.reason } : {}),
-      ...(dto.note !== undefined ? { note: dto.note } : {}),
-      ...(dto.requirementCodes !== undefined ? { requirementCodes: dto.requirementCodes } : {}),
-      ...(dto.dueAt !== undefined ? { dueAt: dto.dueAt } : {}),
-      ...(result.provisionedStudentId ? { provisionedStudentId: result.provisionedStudentId } : {}),
+      const result = { status: updated.status, provisionedStudentId: null, student: null };
+      await recordDecision(null);
+      return result;
     });
 
     return result;
@@ -476,12 +592,12 @@ export class AdmissionsService {
           meta: { reason: dto.reason } as Prisma.InputJsonValue,
         },
       });
+      await this.record(tx, campusId, caller, 'admissions.reopened', 'Application', id, {
+        reason: dto.reason,
+      });
       return AdmissionStatus.UNDER_REVIEW;
     });
 
-    await this.record(campusId, caller, 'admissions.reopened', 'Application', id, {
-      reason: dto.reason,
-    });
     return { status };
   }
 
@@ -521,8 +637,9 @@ export class AdmissionsService {
 
     const created = await withTenant(this.prisma, campusId, async (tx) => {
       await this.requireWindow(tx, campusId, windowId);
+      let created;
       try {
-        return await tx.admissionRequirement.create({
+        created = await tx.admissionRequirement.create({
           data: {
             campusId,
             windowId,
@@ -548,18 +665,18 @@ export class AdmissionsService {
         }
         throw error;
       }
-    });
-
-    await this.record(campusId, caller, 'admissions.requirement_created', 'AdmissionRequirement', created.id, {
-      windowId,
-      code: created.code,
-      label: created.label,
-      mode: created.mode,
-      required: created.required,
-      isSubmitBlocker: created.required,
-      levelTypes: created.levelTypes,
-      applicantTypes: created.applicantTypes,
-      order: created.order,
+      await this.record(tx, campusId, caller, 'admissions.requirement_created', 'AdmissionRequirement', created.id, {
+        windowId,
+        code: created.code,
+        label: created.label,
+        mode: created.mode,
+        required: created.required,
+        isSubmitBlocker: created.required,
+        levelTypes: created.levelTypes,
+        applicantTypes: created.applicantTypes,
+        order: created.order,
+      });
+      return created;
     });
     return requirementPayload(created);
   }
@@ -570,11 +687,14 @@ export class AdmissionsService {
     dto: UpdateRequirementDto,
     caller: AuthUser,
   ) {
-    const { before, after } = await withTenant(this.prisma, campusId, async (tx) => {
+    const after = await withTenant(this.prisma, campusId, async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "AdmissionRequirement" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Requirement not found');
       const before = await tx.admissionRequirement.findFirst({ where: { id, campusId } });
       if (!before) throw new NotFoundException('Requirement not found');
 
-      const after = await tx.admissionRequirement.update({
+      const updated = await tx.admissionRequirement.update({
         where: { id },
         data: {
           ...(dto.label !== undefined ? { label: dto.label } : {}),
@@ -589,20 +709,22 @@ export class AdmissionsService {
           ...(dto.order !== undefined ? { order: dto.order } : {}),
         },
       });
-      return { before, after };
-    });
-
-    // The before/after pair is the C5 meta convention: the audit drawer turns
-    // these two keys into a side-by-side diff instead of raw JSON.
-    await this.record(campusId, caller, 'admissions.requirement_updated', 'AdmissionRequirement', id, {
-      before: requirementAuditSnapshot(before),
-      after: requirementAuditSnapshot(after),
+      // The before/after pair is the C5 meta convention: the audit drawer turns
+      // these two keys into a side-by-side diff instead of raw JSON.
+      await this.record(tx, campusId, caller, 'admissions.requirement_updated', 'AdmissionRequirement', id, {
+        before: requirementAuditSnapshot(before),
+        after: requirementAuditSnapshot(updated),
+      });
+      return updated;
     });
     return requirementPayload(after);
   }
 
   async deleteRequirement(campusId: string, id: string, caller: AuthUser) {
-    const before = await withTenant(this.prisma, campusId, async (tx) => {
+    await withTenant(this.prisma, campusId, async (tx) => {
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "AdmissionRequirement" WHERE "id" = ${id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Requirement not found');
       const before = await tx.admissionRequirement.findFirst({
         where: { id, campusId },
         include: { _count: { select: { documents: true } } },
@@ -621,11 +743,9 @@ export class AdmissionsService {
       }
 
       await tx.admissionRequirement.delete({ where: { id } });
-      return before;
-    });
-
-    await this.record(campusId, caller, 'admissions.requirement_deleted', 'AdmissionRequirement', id, {
-      before: requirementAuditSnapshot(before),
+      await this.record(tx, campusId, caller, 'admissions.requirement_deleted', 'AdmissionRequirement', id, {
+        before: requirementAuditSnapshot(before),
+      });
     });
     return { ok: true };
   }
@@ -647,6 +767,15 @@ export class AdmissionsService {
     caller: AuthUser,
   ) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize document verdicts with decisions/reopens on the parent
+      // application. This prevents a late review mutation from landing after
+      // an ACCEPT/REJECT transaction has already committed its decision.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Application"
+        WHERE "id" = ${applicationId} AND "campusId" = ${campusId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Application not found');
+
       const application = await tx.application.findFirst({
         where: { id: applicationId, campusId },
         select: { id: true, windowId: true },
@@ -744,15 +873,15 @@ export class AdmissionsService {
         });
       }
 
-      return { id: row.id, code: row.requirement.code, before: beforeStatus, after: dto.status };
-    });
-
-    await this.record(campusId, caller, 'admissions.document_marked', 'ApplicationDocument', result.id, {
-      applicationId,
-      requirementCode: result.code,
-      before: { status: result.before },
-      after: { status: result.after },
-      ...(dto.note !== undefined ? { note: dto.note } : {}),
+      const result = { id: row.id, code: row.requirement.code, before: beforeStatus, after: dto.status };
+      await this.record(tx, campusId, caller, 'admissions.document_marked', 'ApplicationDocument', result.id, {
+        applicationId,
+        requirementCode: result.code,
+        before: { status: result.before },
+        after: { status: result.after },
+        ...(dto.note !== undefined ? { note: dto.note } : {}),
+      });
+      return result;
     });
 
     return {
@@ -771,28 +900,25 @@ export class AdmissionsService {
    * untouched — the code gates START, never READ (docs/08 §4.1).
    */
   async rotateCampusCode(campusId: string, caller: AuthUser) {
-    const campus = await this.prisma.campus.findUnique({
-      where: { id: campusId },
-      select: { id: true, admissionCode: true },
-    });
-    if (!campus) throw new NotFoundException('Campus not found');
-
     const admissionCode = await this.freshCode();
-    await this.prisma.campus.update({ where: { id: campusId }, data: { admissionCode } });
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const [campus] = await tx.$queryRaw<Array<{ admissionCode: string | null }>>`
+        SELECT "admissionCode" FROM "Campus" WHERE "id" = ${campusId} FOR UPDATE`;
+      if (!campus) throw new NotFoundException('Campus not found');
 
-    await withTenant(this.prisma, campusId, (tx) =>
-      tx.admissionEvent.create({
+      await tx.campus.update({ where: { id: campusId }, data: { admissionCode } });
+      await tx.admissionEvent.create({
         data: {
           campusId,
           kind: 'ROTATED',
           meta: { hadCode: Boolean(campus.admissionCode) } as Prisma.InputJsonValue,
         },
-      }),
-    );
-    await this.record(campusId, caller, 'admissions.campus_code_rotated', 'Campus', campusId, {
-      hadCode: Boolean(campus.admissionCode),
+      });
+      await this.record(tx, campusId, caller, 'admissions.campus_code_rotated', 'Campus', campusId, {
+        hadCode: Boolean(campus.admissionCode),
+      });
+      return { admissionCode, campus: { id: campusId, admissionCode } };
     });
-    return { admissionCode, campus: { id: campusId, admissionCode } };
   }
 
   /* -------------------------------- helpers -------------------------------- */
@@ -800,15 +926,14 @@ export class AdmissionsService {
   /**
    * The ACCEPT provisioning, inside the decision transaction.
    *
-   *   Person  — the cross-campus identity, written ONLY now (docs/08 §4.2).
+   *   Person  — the learner's identity, written ONLY now (docs/08 §4.2).
    *   Student — campus-scoped, carrying the LRN when the family gave one; an
    *             LRN that already belongs to another learner is a 409, not a
    *             silent overwrite.
-   *   Login   — only when the application carries an email to invite. There is
-   *             no email delivery in this product yet (docs/08 §5), so the
-   *             invite is an account with an unguessable password the office
-   *             resets on first contact — and no email means no login, which
-   *             the desk sees in the audit trail, not as a failure.
+   *   Account — deliberately NOT provisioned from guardian contact details.
+   *             A guardian email is not proof of the learner's identity and
+   *             must never be attached to Student.userId. A verified account
+   *             linking workflow is required before portal access is granted.
    *   Enrollment — a DRAFT seat only when a section for this level and grade
    *             already exists in the window's school year with room. Section
    *             assignment is the registrar's act (M6); this never invents one.
@@ -843,8 +968,8 @@ export class AdmissionsService {
         middleName: application.middleName,
         sex: application.sex,
         birthDate: application.birthDate,
-        email: application.guardianEmail?.trim() || null,
-        phone: application.guardianPhone?.trim() || null,
+        // Guardian contact fields belong to the application/guardian record,
+        // never to the learner's own Person identity.
         address:
           [application.addressStreet, application.addressBarangay, application.addressCity, application.addressProvince]
             .map((part) => part?.trim())
@@ -868,42 +993,13 @@ export class AdmissionsService {
       throw error;
     }
 
-    // The login invite — best-effort by design, and every outcome is recorded.
-    let userId: string | null = null;
-    const email = application.guardianEmail?.trim().toLowerCase() ?? '';
-    if (email) {
-      const existing = await tx.user.findUnique({ where: { email }, select: { id: true } });
-      if (existing) {
-        userId = existing.id; // a family login already exists — link, don't duplicate
-      } else {
-        // 32 random bytes, hashed and never surfaced: the office resets it on
-        // first contact, which is what "no invite flow yet" makes honest.
-        const temporary = randomBytes(32).toString('base64url');
-        const user = await tx.user.create({
-          data: {
-            email,
-            passwordHash: bcrypt.hashSync(temporary, 10),
-            name:
-              [application.firstName, application.lastName].filter(Boolean).join(' ') ||
-              application.guardianName ||
-              'Admitted learner',
-            role: Role.STUDENT,
-            campusId,
-          },
-          select: { id: true },
-        });
-        userId = user.id;
-      }
-      await tx.student.update({ where: { id: student.id }, data: { userId } });
-    }
-
-    // The draft enrollment — only into a section that already fits.
+    // Draft enrollment is created only when an eligible section has capacity.
     const window_ = await tx.admissionWindow.findFirstOrThrow({
       where: { id: application.windowId },
       select: { academicYearId: true },
     });
     if (window_.academicYearId) {
-      const section = await tx.section.findFirst({
+      const candidate = await tx.section.findFirst({
         where: {
           campusId,
           academicYearId: window_.academicYearId,
@@ -911,21 +1007,37 @@ export class AdmissionsService {
           gradeLevel: application.gradeLevel,
         },
         orderBy: { name: 'asc' },
-        select: { id: true, capacity: true },
+        select: { id: true },
       });
-      if (section) {
-        const enrolled = await tx.enrollment.count({
-          where: { sectionId: section.id, status: 'ENROLLED' },
-        });
-        if (enrolled < section.capacity) {
-          await tx.enrollment.create({
-            data: {
-              campusId,
-              studentId: student.id,
-              sectionId: section.id,
-              academicYearId: window_.academicYearId,
-            },
+      if (candidate) {
+        // Share the exact section-row lock used by registrar create/batch/move.
+        // Re-read capacity only after acquiring it so concurrent admissions and
+        // registrar enrollment cannot both consume the final seat.
+        const locked = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+          'SELECT "id" FROM "Section" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE',
+          candidate.id,
+          campusId,
+        );
+        if (locked.length) {
+          const section = await tx.section.findFirst({
+            where: { id: candidate.id, campusId },
+            select: { id: true, capacity: true },
           });
+          if (section) {
+            const enrolled = await tx.enrollment.count({
+              where: { sectionId: section.id, status: 'ENROLLED' },
+            });
+            if (enrolled < section.capacity) {
+              await tx.enrollment.create({
+                data: {
+                  campusId,
+                  studentId: student.id,
+                  sectionId: section.id,
+                  academicYearId: window_.academicYearId,
+                },
+              });
+            }
+          }
         }
       }
     }
@@ -993,6 +1105,7 @@ export class AdmissionsService {
   }
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -1000,7 +1113,7 @@ export class AdmissionsService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,
@@ -1010,6 +1123,32 @@ export class AdmissionsService {
       meta,
     });
   }
+}
+
+/** Small stable window shape used by audit diffs and registrar responses. */
+function admissionWindowAuditSnapshot(row: {
+  name: string; status: string; opensAt: Date; closesAt: Date; levelTypes: string[];
+  academicYearId: string | null; submissionCap: number | null; submissions: number;
+  blurb: string | null; bannerAssetId: string | null; privacyNoticeVersion: string;
+  documentsDeleteAfterDays: number;
+}) {
+  return {
+    name: row.name, status: row.status, opensAt: row.opensAt.toISOString(),
+    closesAt: row.closesAt.toISOString(), levelTypes: row.levelTypes,
+    academicYearId: row.academicYearId, submissionCap: row.submissionCap,
+    submissions: row.submissions, blurb: row.blurb, bannerAssetId: row.bannerAssetId,
+    privacyNoticeVersion: row.privacyNoticeVersion,
+    documentsDeleteAfterDays: row.documentsDeleteAfterDays,
+  };
+}
+
+function admissionWindowPayload(row: {
+  id: string; name: string; status: string; opensAt: Date; closesAt: Date;
+  levelTypes: string[]; academicYearId: string | null; submissionCap: number | null;
+  submissions: number; blurb: string | null; bannerAssetId: string | null;
+  privacyNoticeVersion: string; documentsDeleteAfterDays: number;
+}) {
+  return { id: row.id, ...admissionWindowAuditSnapshot(row) };
 }
 
 /** The requirement shape the desk's config editor reads (dates dropped). */

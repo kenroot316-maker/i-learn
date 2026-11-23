@@ -523,7 +523,7 @@ function LiveRoster({
             {arrived.map((row) => (
               <li key={row.enrollmentId} className="flex items-center gap-3 py-2.5">
                 <span className="w-[46px] shrink-0 text-[13px] tabular-nums text-ink-3">
-                  {clockOf(row.timeIn)}
+                  {clockOf(row.scannedAt)}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[14px] text-ink">
                   {row.lastName}, {row.firstName}

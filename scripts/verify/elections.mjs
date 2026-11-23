@@ -193,6 +193,93 @@ async function main() {
 
   const target = seededOpen;
 
+  /* -------------------- candidate eligibility guards ------------------ */
+
+  section('0. Candidate eligibility and usable ballot positions');
+  const inactiveCandidateElection = await createElection(
+    admin,
+    { title: 'Verification election — inactive candidate guard' },
+    [{
+      title: 'President',
+      scope: 'CAMPUS',
+      candidates: [{ personId: personIds[0], displayName: 'Withdrawn Candidate' }],
+    }],
+  );
+  const inactiveCandidateDetail = await call(
+    admin.token,
+    `/elections/${inactiveCandidateElection.id}/admin`,
+  );
+  const inactiveCandidateId = inactiveCandidateDetail.body?.positions?.[0]?.candidates?.[0]?.id;
+  const withdrawn = await call(
+    admin.token,
+    `/elections/${inactiveCandidateElection.id}/candidates/${inactiveCandidateId}`,
+    { method: 'PATCH', body: { status: 'WITHDRAWN' } },
+  );
+  check('candidate can be withdrawn before opening', withdrawn.status === 200,
+    `got ${withdrawn.status}: ${errText(withdrawn)}`);
+  const noActiveCandidateOpen = await call(
+    admin.token,
+    `/elections/${inactiveCandidateElection.id}/open`,
+    { method: 'POST' },
+  );
+  check('an election cannot open when a position has no active candidate',
+    noActiveCandidateOpen.status === 400,
+    `got ${noActiveCandidateOpen.status}: ${errText(noActiveCandidateOpen)}`);
+
+  const invalidBanner = await call(admin.token, '/elections', {
+    method: 'POST',
+    body: electionBody({
+      title: 'Verification election — invalid banner asset',
+      bannerAssetId: '00000000-0000-4000-8000-000000000001',
+    }),
+  });
+  check('an election cannot attach a nonexistent or wrong-kind banner asset',
+    invalidBanner.status === 404,
+    `got ${invalidBanner.status}: ${errText(invalidBanner)}`);
+
+  const wrongRoleElection = await createElection(
+    admin,
+    { title: 'Verification election — faculty candidate role guard' },
+    [{ title: 'President', scope: 'CAMPUS' }],
+  );
+  const wrongRolePosition = await call(
+    admin.token,
+    `/elections/${wrongRoleElection.id}/admin`,
+  );
+  const positionId = wrongRolePosition.body?.positions?.[0]?.id;
+  const nonFacultyCandidate = await call(
+    admin.token,
+    `/elections/${wrongRoleElection.id}/candidates`,
+    {
+      method: 'POST',
+      body: {
+        positionId,
+        userId: admin.user.id,
+        displayName: 'Administrator must not be a faculty candidate',
+      },
+    },
+  );
+  check('an administrator account cannot be registered as a faculty candidate',
+    nonFacultyCandidate.status === 404,
+    `got ${nonFacultyCandidate.status}: ${errText(nonFacultyCandidate)}`);
+
+  const invalidCandidatePhoto = await call(
+    admin.token,
+    `/elections/${wrongRoleElection.id}/candidates`,
+    {
+      method: 'POST',
+      body: {
+        positionId,
+        personId: personIds[0],
+        displayName: 'Candidate with invalid photo asset',
+        photoAssetId: '00000000-0000-4000-8000-000000000002',
+      },
+    },
+  );
+  check('a candidate cannot attach a nonexistent or wrong-kind photo asset',
+    invalidCandidatePhoto.status === 404,
+    `got ${invalidCandidatePhoto.status}: ${errText(invalidCandidatePhoto)}`);
+
   /* ------------------------- 1. cross-tenant -------------------------- */
 
   section('1. Cross-tenant isolation');
@@ -428,6 +515,26 @@ async function main() {
     restored.body?.valid === true && restored.body?.matchesSealedHead === true,
     JSON.stringify({ valid: restored.body?.valid, matches: restored.body?.matchesSealedHead }));
 
+  /* ------------------- 10. lifecycle transition race ------------------ */
+
+  section('10. Publish and cancel cannot both win');
+  const lifecycleRace = await Promise.all([
+    call(admin.token, `/elections/${target.id}/publish`, { method: 'POST' }),
+    call(admin.token, `/elections/${target.id}/cancel`, { method: 'POST' }),
+  ]);
+  const lifecycleWinners = lifecycleRace.filter((response) => response.status === 200 || response.status === 201);
+  const lifecycleConflicts = lifecycleRace.filter((response) => response.status === 409);
+  check('simultaneous publish/cancel yields exactly one transition and one conflict',
+    lifecycleWinners.length === 1 && lifecycleConflicts.length === 1,
+    lifecycleRace.map((response) => `${response.status}: ${errText(response)}`).join(' | '));
+
+  const lifecycleFinal = await call(admin.token, `/elections/${target.id}/admin`);
+  check('the persisted election lifecycle is exactly the winning terminal state',
+    lifecycleFinal.status === 200 &&
+      ['PUBLISHED', 'CANCELLED'].includes(lifecycleFinal.body?.status) &&
+      lifecycleFinal.body.status === lifecycleWinners[0]?.body?.status,
+    `status=${lifecycleFinal.body?.status}; winner=${lifecycleWinners[0]?.body?.status}`);
+
   /* --------------------------- 10. publish ---------------------------- */
 
   section('10. Publishing, and what it refuses');
@@ -438,18 +545,37 @@ async function main() {
     publishFromOpen.status === 409,
     `got ${publishFromOpen.status}: ${errText(publishFromOpen)}`);
 
-  const publish = await call(admin.token, `/elections/${target.id}/publish`, { method: 'POST' });
+  // The preceding publish/cancel race intentionally leaves `target` in
+  // whichever terminal state won. Use a separate election for the ordinary
+  // CLOSED -> PUBLISHED path so these independent assertions cannot interfere.
+  const publishTarget = await createElection(
+    admin,
+    { title: 'Verification election — publish after close' },
+    [{
+      title: 'President',
+      scope: 'CAMPUS',
+      candidates: [{ personId: personIds[0], displayName: 'Publish Candidate' }],
+    }],
+  );
+  const publishOpen = await call(admin.token, `/elections/${publishTarget.id}/open`, { method: 'POST' });
+  check('the dedicated publish fixture opens', publishOpen.status === 201 || publishOpen.status === 200,
+    `got ${publishOpen.status}: ${errText(publishOpen)}`);
+  const publishClose = await call(admin.token, `/elections/${publishTarget.id}/close`, { method: 'POST' });
+  check('the dedicated publish fixture closes', publishClose.status === 201 || publishClose.status === 200,
+    `got ${publishClose.status}: ${errText(publishClose)}`);
+
+  const publish = await call(admin.token, `/elections/${publishTarget.id}/publish`, { method: 'POST' });
   check('a closed election publishes', publish.status === 201 || publish.status === 200,
     `got ${publish.status}: ${errText(publish)}`);
 
-  const cancelPublished = await call(admin.token, `/elections/${target.id}/cancel`, {
+  const cancelPublished = await call(admin.token, `/elections/${publishTarget.id}/cancel`, {
     method: 'POST',
   });
   check('a published election cannot be cancelled',
     cancelPublished.status === 409,
     `got ${cancelPublished.status}: ${errText(cancelPublished)}`);
 
-  const publishedResults = await call(campus[first.email].token, `/elections/${target.id}/results`);
+  const publishedResults = await call(campus[first.email].token, `/elections/${publishTarget.id}/results`);
   check('results are visible to a voter once published',
     publishedResults.status === 200 || publishedResults.status === 201,
     `got ${publishedResults.status}: ${errText(publishedResults)}`);
@@ -490,6 +616,14 @@ async function main() {
   check('a campus administrator can appoint an officer', officer.status === 201,
     `got ${officer.status}: ${errText(officer)}`);
 
+  const parentOfficer = await call(admin.token, `/elections/${managed.id}/officers`, {
+    method: 'POST',
+    body: { userId: campus.parent.user.id, role: 'MEMBER' },
+  });
+  check('a parent account cannot be appointed as an election officer',
+    parentOfficer.status === 404,
+    `got ${parentOfficer.status}: ${errText(parentOfficer)}`);
+
   const officerCanManage = await call(campus.faculty.token, `/elections/${managed.id}/admin`);
   check('the officer can now administer that one election',
     officerCanManage.status === 200,
@@ -503,10 +637,33 @@ async function main() {
     facultyCreates.status === 403,
     `got ${facultyCreates.status}: ${errText(facultyCreates)}`);
 
-  const opened = await call(admin.token, `/elections/${managed.id}/open`, { method: 'POST' });
-  check('the election opens and seals its roll',
-    (opened.status === 201 || opened.status === 200) && !!opened.body?.lifecycle?.rollSealedAt,
-    `got ${opened.status}: ${errText(opened)}`);
+  const candidateOpenRace = await Promise.all([
+    call(admin.token, `/elections/${managed.id}/candidates`, {
+      method: 'POST',
+      body: {
+        positionId: managedPositions[0].id,
+        personId: personIds[1],
+        displayName: 'Concurrent Candidate',
+        party: 'Race',
+      },
+    }),
+    call(admin.token, `/elections/${managed.id}/open`, { method: 'POST' }),
+  ]);
+  const racedCandidate = candidateOpenRace[0];
+  const opened = candidateOpenRace[1];
+  check('candidate addition racing election opening is serialized without a partial transition',
+    (racedCandidate.status === 201 || racedCandidate.status === 409) &&
+      (opened.status === 201 || opened.status === 200) &&
+      !!opened.body?.lifecycle?.rollSealedAt,
+    `candidate=${racedCandidate.status}: ${errText(racedCandidate)}; open=${opened.status}: ${errText(opened)}`);
+  const sealedAdmin = await call(admin.token, `/elections/${managed.id}/admin`);
+  const sealedPosition = sealedAdmin.body?.positions?.find((position) => position.id === managedPositions[0].id);
+  check('sealed roll and candidate roster agree with whichever operation acquired the election lock first',
+    sealedAdmin.status === 200 && sealedAdmin.body?.status === 'OPEN' &&
+      (racedCandidate.status === 201
+        ? sealedPosition?.candidates?.length === 2
+        : racedCandidate.status === 409 && sealedPosition?.candidates?.length === 1),
+    `candidate status=${racedCandidate.status}; candidates=${sealedPosition?.candidates?.length}`);
 
   const rollAfterOpen = await call(admin.token, `/elections/${managed.id}/roll`);
   check('the roll is sealed with people on it',
@@ -529,6 +686,14 @@ async function main() {
     titleAfterSeal.status === 200,
     `got ${titleAfterSeal.status}: ${errText(titleAfterSeal)}`);
 
+  const visibilityAfterSeal = await call(admin.token, `/elections/${managed.id}`, {
+    method: 'PATCH',
+    body: { resultsVisibility: 'LIVE' },
+  });
+  check('results visibility cannot be switched to LIVE after the voter roll is sealed',
+    visibilityAfterSeal.status === 409,
+    `got ${visibilityAfterSeal.status}: ${errText(visibilityAfterSeal)}`);
+
   const reopen = await call(admin.token, `/elections/${managed.id}/open`, { method: 'POST' });
   check('an open election cannot be re-opened',
     reopen.status === 409,
@@ -541,6 +706,14 @@ async function main() {
   check('the ballot is fixed once voting is open',
     editBallotWhileOpen.status === 409,
     `got ${editBallotWhileOpen.status}: ${errText(editBallotWhileOpen)}`);
+
+  const withdrawCandidateWhileOpen = await call(admin.token, `/elections/${managed.id}/candidates/${candidate.body.id}`, {
+    method: 'PATCH',
+    body: { status: 'WITHDRAWN' },
+  });
+  check('candidate status cannot be changed after voting opens',
+    withdrawCandidateWhileOpen.status === 409,
+    `got ${withdrawCandidateWhileOpen.status}: ${errText(withdrawCandidateWhileOpen)}`);
 
   const removeOfficer = await call(
     admin.token,
@@ -644,6 +817,11 @@ async function main() {
     !liveJson.includes('receiptHash') && !liveJson.includes('prevHash') &&
       !/voterId|personId|studentId/i.test(liveJson),
     liveJson.slice(0, 300));
+
+  const hiddenLive = await call(campus.faculty.token, `/elections/${future.id}/live`);
+  check('an off-roll faculty account cannot inspect turnout for an unpublished student election',
+    hiddenLive.status === 404,
+    `got ${hiddenLive.status}: ${errText(hiddenLive)}`);
 
   const audit = await call(campus.registrar.token, `/elections/${target.id}/audit`);
   check('the audit reports the consistency figures and the residual risk',

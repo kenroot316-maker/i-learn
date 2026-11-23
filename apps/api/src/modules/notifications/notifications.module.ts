@@ -3,6 +3,7 @@ import { AuthModule } from '../auth/auth.module';
 import { AuditModule } from '../audit/audit.module';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
+import { FirebasePushService } from './firebase-push.service';
 
 /**
  * The in-app notification inbox — per-user rows the web bell polls, plus the
@@ -14,7 +15,7 @@ import { NotificationsService } from './notifications.service';
 @Module({
   imports: [AuthModule, AuditModule],
   controllers: [NotificationsController],
-  providers: [NotificationsService],
+  providers: [NotificationsService, FirebasePushService],
   exports: [NotificationsService],
 })
 export class NotificationsModule {}

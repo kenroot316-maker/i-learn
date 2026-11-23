@@ -79,6 +79,25 @@ export function AttendanceStatusBadge({ status }: { status: string | null }) {
   return <Badge tone={tone}>{ATTENDANCE_LABELS[status] ?? status}</Badge>;
 }
 
+/** A staff OUT scan without a matching IN is recorded, but needs review. */
+export function StaffAttendanceStatusBadge({
+  status,
+  timeIn,
+  timeOut,
+}: {
+  status: string | null;
+  timeIn: string | null;
+  timeOut: string | null;
+}) {
+  const outOnly = !timeIn && !!timeOut;
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <AttendanceStatusBadge status={status} />
+      {outOnly && <Badge tone="amber">OUT only · review</Badge>}
+    </span>
+  );
+}
+
 /* ---------------------------------- times ---------------------------------- */
 
 /**
@@ -130,10 +149,12 @@ export function RosterProgress({
   marked,
   total,
   rate,
+  coverageRate,
 }: {
   marked: number;
   total: number;
   rate?: number | null;
+  coverageRate?: number | null;
 }) {
   const percent = total > 0 ? Math.round((marked / total) * 100) : 0;
   return (
@@ -141,7 +162,8 @@ export function RosterProgress({
       <ProgressBar value={percent} className="w-28" />
       <span className="text-[12px] text-ink-2 tabular-nums">
         {marked}/{total}
-        {rate !== null && rate !== undefined ? ` · ${rate}% on time` : ''}
+        {coverageRate !== null && coverageRate !== undefined ? ` · ${coverageRate}% coverage` : ''}
+        {rate !== null && rate !== undefined ? ` · ${rate}% present or late` : ''}
       </span>
     </div>
   );

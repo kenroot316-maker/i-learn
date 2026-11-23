@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
@@ -9,6 +9,8 @@ import { AuthUser } from '../auth/jwt-auth.guard';
 export interface AuditEntry {
   /** Null = network-wide event; set = campus-scoped event (RLS-checked write). */
   campusId?: string | null;
+  /** Immutable organization scope captured when the event is written. */
+  organizationId?: string | null;
   userId: string;
   actorName: string;
   action: string;
@@ -30,12 +32,17 @@ const MAX_LIMIT = 500;
 /** Ceiling on a single CSV export — a spreadsheet, not a data-warehouse dump. */
 export const EXPORT_LIMIT = 5000;
 
+/** Stable newest-first ordering, including rows with identical timestamps. */
+export function compareAuditRows<T extends { createdAt: Date; id: string }>(a: T, b: T): number {
+  const byTime = b.createdAt.getTime() - a.createdAt.getTime();
+  return byTime || b.id.localeCompare(a.id);
+}
+
 /**
  * Governance audit trail (docs/04 M-governance). Writes are RLS-aware:
  * network rows (campusId null) are written outside tenant scope, campus rows
- * inside withTenant(). Reads union per-campus scopes for network-level roles —
- * AuditLog carries FORCE RLS with a "campusId IS NULL OR = tenant" policy, so
- * a plain (tenant-less) query only ever sees the network rows.
+ * inside withTenant(). Network-level reads use a transaction-local organization
+ * scope that the AuditLog RLS policy checks alongside the ordinary tenant scope.
  *
  * META CONVENTION (before/after) — mutations are encouraged to record what
  * changed as `meta: { before: {...}, after: {...}, ...otherContext }`. The
@@ -48,10 +55,22 @@ export const EXPORT_LIMIT = 5000;
 export class AuditService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Record a mutation. Never throws into the caller's response path on its own — call and await normally so failures surface. */
+  /** Record a mutation in its own transaction. */
   async write(entry: AuditEntry): Promise<void> {
+    await this.prisma.$transaction((tx) => this.writeInTransaction(tx, entry));
+  }
+
+  /**
+   * Append an audit entry inside the caller's transaction. Security-sensitive
+   * mutations use this so the state change and its evidence are all-or-nothing.
+   * The transaction must not be committed until this method resolves.
+   */
+  async writeInTransaction(
+    tx: Prisma.TransactionClient,
+    entry: AuditEntry,
+  ): Promise<void> {
     const campusId = entry.campusId ?? null;
-    const data = {
+    const baseData = {
       campusId,
       userId: entry.userId,
       actorName: entry.actorName,
@@ -60,11 +79,32 @@ export class AuditService {
       entityId: entry.entityId ?? null,
       meta: entry.meta ? (entry.meta as Prisma.InputJsonValue) : undefined,
     };
+
     if (campusId) {
-      await withTenant(this.prisma, campusId, (tx) => tx.auditLog.create({ data }));
-    } else {
-      await this.prisma.auditLog.create({ data });
+      await tx.$executeRaw`SELECT set_config('app.tenant_id', ${campusId}, true)`;
+      const rows = await tx.$queryRaw<Array<{ organizationId: string }>>`
+        SELECT "organizationId"
+          FROM "Campus"
+         WHERE "id" = ${campusId}
+         FOR SHARE
+      `;
+      if (!rows.length) throw new ForbiddenException('Audit campus no longer exists.');
+      await tx.auditLog.create({
+        data: { ...baseData, organizationId: entry.organizationId ?? rows[0].organizationId },
+      });
+      return;
     }
+
+    const rows = await tx.$queryRaw<Array<{ organizationId: string | null }>>`
+      SELECT "organizationId"
+        FROM "User"
+       WHERE "id" = ${entry.userId}
+       FOR SHARE
+    `;
+    if (!rows.length) throw new ForbiddenException('Audit actor no longer exists.');
+    await tx.auditLog.create({
+      data: { ...baseData, organizationId: entry.organizationId ?? rows[0].organizationId },
+    });
   }
 
   /**
@@ -73,8 +113,10 @@ export class AuditService {
    *   falling back to the JWT campus claim). PRINCIPAL joins here (C5): the
    *   principal signs off on what the campus actually did, so the trail they
    *   audit is their own campus's — never the network's.
-   * - SUPER_ADMIN / HR_OFFICER: every campus plus network rows (campusId null),
-   *   computed as a per-campus union because RLS hides campus rows without a tenant session.
+   * - SUPER_ADMIN / HR_OFFICER: campus and network rows belonging to the caller's
+   *   organization at event time. The transaction-local organization GUC allows
+   *   RLS to expose those historical rows without widening tenant-scoped reads.
+   *   Legacy network rows fall back to the actor's current organization.
    */
   async readVisible(
     caller: AuthUser,
@@ -109,43 +151,80 @@ export class AuditService {
         { entity: { contains: filters.q, mode: 'insensitive' } },
       ];
     }
-    const orderBy = [{ createdAt: 'desc' as const }];
+    const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
 
     if (caller.role === 'CAMPUS_ADMIN' || caller.role === 'PRINCIPAL') {
       const own = tenantStorage.getStore()?.campusId ?? caller.campusId ?? null;
       if (!own) return [];
-      // AuditLog carries FORCE RLS: a tenant-less plain query sees only the
-      // network rows (campusId null), so the campus-scoped read MUST run inside
-      // withTenant or the principal/admin would see an empty feed — the scope
-      // was right, the session var was missing.
+      // AuditLog carries FORCE RLS: campus rows are visible only when the
+      // transaction pins app.tenant_id to this campus. The tenant-less network
+      // policy is separately organization-scoped and cannot leak into this read.
       return withTenant(this.prisma, own, (tx) =>
         tx.auditLog.findMany({ where: { ...where, campusId: own }, orderBy, take }),
       );
     }
 
-    // Network-level roles (SUPER_ADMIN, HR_OFFICER).
-    if (filters.campusId) {
-      const campusId = filters.campusId;
-      return withTenant(this.prisma, campusId, (tx) =>
-        tx.auditLog.findMany({ where: { ...where, campusId }, orderBy, take }),
-      );
-    }
-    const campuses = await this.prisma.campus.findMany({ select: { id: true } });
-    const perCampus = await Promise.all(
-      campuses.map((campus) =>
-        withTenant(this.prisma, campus.id, (tx) =>
-          tx.auditLog.findMany({ where: { ...where, campusId: campus.id }, orderBy, take }),
-        ),
-      ),
-    );
-    const network = await this.prisma.auditLog.findMany({
-      where: { ...where, campusId: null },
-      orderBy,
-      take,
+    // Network-level roles (SUPER_ADMIN, HR_OFFICER) are still bounded by
+    // their organization. A missing organization assignment must fail closed;
+    // it must never turn a network feed into a cross-organization data export.
+    return this.prisma.$transaction(async (tx) => {
+      const actors = await tx.$queryRaw<Array<{
+        role: string;
+        campusId: string | null;
+        organizationId: string | null;
+        active: boolean;
+        sessionGeneration: number;
+      }>>`
+        SELECT "role", "campusId", "organizationId", "active", "sessionGeneration"
+          FROM "User"
+         WHERE "id" = ${caller.sub}
+         FOR SHARE
+      `;
+      const actor = actors[0];
+      if (
+        !actor ||
+        !actor.active ||
+        actor.role !== caller.role ||
+        actor.campusId !== (caller.campusId ?? null) ||
+        (caller.sessionGeneration !== undefined &&
+          actor.sessionGeneration !== caller.sessionGeneration)
+      ) {
+        throw new ForbiddenException('Your account permissions changed. Refresh and try again.');
+      }
+      const organizationId = actor.organizationId;
+      if (!organizationId) {
+        throw new ForbiddenException('Your network account is not assigned to an organization.');
+      }
+      await tx.$executeRaw`SELECT set_config('app.organization_id', ${organizationId}, true)`;
+      if (filters.campusId) {
+        return tx.auditLog.findMany({
+          where: {
+            AND: [
+              where,
+              { campusId: filters.campusId },
+              { organizationId },
+            ],
+          },
+          orderBy,
+          take,
+        });
+      }
+      return tx.auditLog.findMany({
+        where: {
+          AND: [
+            where,
+            {
+              OR: [
+                { organizationId },
+                { organizationId: null, campusId: null, actor: { is: { organizationId } } },
+              ],
+            },
+          ],
+        },
+        orderBy,
+        take,
+      });
     });
-    return [...network, ...perCampus.flat()]
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .slice(0, take);
   }
 }
 
@@ -172,7 +251,10 @@ export interface AuditCsvRow {
  * have. Applied per-field by `auditToCsv`, never to a whole line.
  */
 export function escapeCsvField(value: unknown): string {
-  const text = value === null || value === undefined ? '' : String(value);
+  let text = value === null || value === undefined ? '' : String(value);
+  // CSV quoting protects row structure; this prefix keeps user-controlled
+  // formula-like values inert when the export is opened in spreadsheet software.
+  if (/^[\t\r ]*[=+\-@]/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

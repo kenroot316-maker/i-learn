@@ -139,6 +139,8 @@ export function Gradebook() {
   const [loadId, setLoadId] = useState('');
   const [sheet, setSheet] = useState<GovernedSheetPayload | null>(null);
   const [cells, setCells] = useState<Record<string, string>>({});
+  const [rosterQuery, setRosterQuery] = useState('');
+  const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sheetLoading, setSheetLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -167,6 +169,11 @@ export function Gradebook() {
 
   /* Keyboard navigation across the score grid. */
   const gridRefs = useRef(new Map<string, HTMLInputElement>());
+  // Ignore responses from a previously selected class/subject load.
+  const sheetRequestRef = useRef(0);
+  const mutationInFlightRef = useRef(false);
+  const selectedLoadIdRef = useRef(loadId);
+  selectedLoadIdRef.current = loadId;
 
   /* --------------------------------- loading -------------------------------- */
 
@@ -226,19 +233,24 @@ export function Gradebook() {
   const loadSheet = useCallback(
     async (id: string) => {
       if (!id) return;
+      const requestId = ++sheetRequestRef.current;
       setSheetLoading(true);
       setError(null);
+      setSheet(null);
+      setCells({});
+      setPastedKeys(new Set());
       try {
         const payload = await api<GovernedSheetPayload>(`/grading/sheet?loadId=${id}`);
+        if (requestId !== sheetRequestRef.current) return;
         setSheet(payload);
         setCells(seed(payload));
-        setPastedKeys(new Set());
         setUnlockReqNonce((n) => n + 1);
       } catch (e) {
+        if (requestId !== sheetRequestRef.current) return;
         setError((e as Error).message);
         setSheet(null);
       } finally {
-        setSheetLoading(false);
+        if (requestId === sheetRequestRef.current) setSheetLoading(false);
       }
     },
     [seed],
@@ -303,19 +315,6 @@ export function Gradebook() {
     }
   }, [unlockReq?.status, sheet?.locked, loadId, loadSheet]);
 
-  /** Visual order of the score cells — the track arrow-key navigation runs on. */
-  const gridOrder = useMemo(() => {
-    if (!sheet) return [] as string[];
-    const order: string[] = [];
-    for (const row of sheet.rows) {
-      for (const component of components) {
-        order.push(cellKey(row.enrollmentId, component, 'raw'));
-        order.push(cellKey(row.enrollmentId, component, 'base'));
-      }
-    }
-    return order;
-  }, [sheet, components]);
-
   function onCellKeyDown(event: React.KeyboardEvent<HTMLInputElement>, key: string) {
     if (!sheet || sheet.locked) return;
     const stride = components.length * 2; // one row of cells
@@ -367,7 +366,8 @@ export function Gradebook() {
   }, [cells, components, sheet]);
 
   async function save() {
-    if (!sheet || !loadId) return;
+    if (!sheet || !loadId || mutationInFlightRef.current) return;
+    const targetLoadId = loadId;
     const invalid = dirty.find(
       (patch) =>
         (patch.rawScore !== null && !Number.isFinite(patch.rawScore)) ||
@@ -381,19 +381,23 @@ export function Gradebook() {
       setNote('Nothing has changed since the last save.');
       return;
     }
+    mutationInFlightRef.current = true;
     setBusy('save');
     setError(null);
     setNote(null);
     try {
       const result = await api<{ saved: number }>('/grading/scores', {
         method: 'POST',
-        body: JSON.stringify({ loadId, entries: dirty }),
+        body: JSON.stringify({ loadId: targetLoadId, entries: dirty }),
       });
-      await loadSheet(loadId);
-      setNote(`${result.saved} score${result.saved === 1 ? '' : 's'} saved.`);
+      if (selectedLoadIdRef.current === targetLoadId) {
+        await loadSheet(targetLoadId);
+        setNote(`${result.saved} score${result.saved === 1 ? '' : 's'} saved.`);
+      }
     } catch (e) {
-      setError((e as Error).message);
+      if (selectedLoadIdRef.current === targetLoadId) setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(null);
     }
   }
@@ -401,62 +405,74 @@ export function Gradebook() {
   /* ------------------------- finalize / lock / unlock ----------------------- */
 
   async function act(kind: 'finalize' | 'lock') {
-    if (!loadId) return;
+    if (!loadId || mutationInFlightRef.current) return;
+    const targetLoadId = loadId;
+    const targetSheet = sheet;
+    mutationInFlightRef.current = true;
     setBusy(kind);
     setError(null);
     setNote(null);
     try {
       if (kind === 'finalize') {
-        await api('/grading/finalize', { method: 'POST', body: JSON.stringify({ loadId }) });
-        setNote(
-          sheet?.scope.isBasicEd
+        await api('/grading/finalize', { method: 'POST', body: JSON.stringify({ loadId: targetLoadId }) });
+        if (selectedLoadIdRef.current === targetLoadId) setNote(
+          targetSheet?.scope.isBasicEd
             ? `Final grades computed from the weighted written work, performance task and quarterly assessment scores, then transmuted on the DepEd scale.${
-                sheet?.mapeh
-                  ? ` The ${sheet.mapeh.parentName} learning-area average was recomputed from the component grades where all four were present.`
+                targetSheet?.mapeh
+                  ? ` The ${targetSheet.mapeh.parentName} learning-area average was recomputed from the component grades where all four were present.`
                   : ''
               } The record now waits for a principal/registrar review before it can be locked.`
             : 'Final grades recomputed with the College equivalent. The record now waits for a principal/registrar review before it can be locked.',
         );
       } else {
-        await api('/grading/lock', { method: 'POST', body: JSON.stringify({ loadId }) });
-        setNote('Grades locked for this term. Corrections now go through an unlock request.');
+        await api('/grading/lock', { method: 'POST', body: JSON.stringify({ loadId: targetLoadId }) });
+        if (selectedLoadIdRef.current === targetLoadId) setNote('Grades locked for this term. Corrections now go through an unlock request.');
       }
-      await loadSheet(loadId);
-      setConfirming(null);
+      if (selectedLoadIdRef.current === targetLoadId) {
+        await loadSheet(targetLoadId);
+        setConfirming(null);
+      }
     } catch (e) {
-      setError((e as Error).message);
+      if (selectedLoadIdRef.current === targetLoadId) setError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(null);
     }
   }
 
   async function submitUnlockRequest() {
-    if (!sheet || !loadId) return;
+    if (!sheet || !loadId || mutationInFlightRef.current) return;
+    const targetLoadId = loadId;
+    const targetTermId = sheet.scope.termId;
     const reason = unlockReason.trim();
     if (!reason) {
       setUnlockError('A reason is required — the reviewer decides on this text alone.');
       return;
     }
+    mutationInFlightRef.current = true;
     setBusy('unlockRequest');
     setUnlockError(null);
     try {
       await api('/grading/unlock-requests', {
         method: 'POST',
         body: JSON.stringify({
-          sectionSubjectId: loadId,
-          termId: sheet.scope.termId,
+          sectionSubjectId: targetLoadId,
+          termId: targetTermId,
           reason,
         }),
       });
-      setUnlockOpen(false);
-      setUnlockReason('');
-      setUnlockReqNonce((n) => n + 1);
-      setNote(
+      if (selectedLoadIdRef.current === targetLoadId) {
+        setUnlockOpen(false);
+        setUnlockReason('');
+        setUnlockReqNonce((n) => n + 1);
+        setNote(
         'Unlock request sent — it now waits for a principal/registrar decision on the Approvals page.',
-      );
+        );
+      }
     } catch (e) {
-      setUnlockError((e as Error).message);
+      if (selectedLoadIdRef.current === targetLoadId) setUnlockError((e as Error).message);
     } finally {
+      mutationInFlightRef.current = false;
       setBusy(null);
     }
   }
@@ -474,6 +490,29 @@ export function Gradebook() {
         : [],
     [sheet],
   );
+
+  const visibleGradeRows = useMemo(() => {
+    if (!sheet) return [];
+    const q = rosterQuery.trim().toLocaleLowerCase();
+    return sheet.rows.filter((row) => {
+      const matchesQuery = !q || [row.name, row.firstName, row.lastName, row.lrn ?? '']
+        .some((value) => value.toLocaleLowerCase().includes(q));
+      const needsAttention = row.incomplete.length > 0;
+      return matchesQuery && (!needsAttentionOnly || needsAttention);
+    });
+  }, [sheet, rosterQuery, needsAttentionOnly]);
+
+  /** Keyboard movement follows the filtered visual roster, not hidden rows. */
+  const gridOrder = useMemo(() => {
+    const order: string[] = [];
+    for (const row of visibleGradeRows) {
+      for (const component of components) {
+        order.push(cellKey(row.enrollmentId, component, 'raw'));
+        order.push(cellKey(row.enrollmentId, component, 'base'));
+      }
+    }
+    return order;
+  }, [visibleGradeRows, components]);
 
   const pasteParsed: ParsePasteResult | null = useMemo(
     () => (pasteFor && pasteText.trim() ? parseGradebookPaste(pasteText, roster) : null),
@@ -580,7 +619,7 @@ export function Gradebook() {
               variant="secondary"
               loading={busy === 'save'}
               onClick={save}
-              disabled={sheet?.locked}
+              disabled={sheet?.locked || Boolean(busy)}
               className="max-sm:h-11"
             >
               <Icon name="check" className="h-4 w-4" />
@@ -601,6 +640,7 @@ export function Gradebook() {
                 <Button
                   variant="secondary"
                   onClick={() => setUnlockOpen(true)}
+                  disabled={Boolean(busy)}
                   className="max-sm:h-11"
                 >
                   <Icon name="key" className="h-4 w-4" />
@@ -612,6 +652,7 @@ export function Gradebook() {
                 <Button
                   variant="secondary"
                   loading={busy === 'finalize'}
+                  disabled={Boolean(busy)}
                   onClick={() => setConfirming('finalize')}
                   className="max-sm:h-11"
                 >
@@ -624,7 +665,7 @@ export function Gradebook() {
                 <span title={lockTooltip ?? undefined} className="inline-flex">
                   <Button
                     onClick={() => setConfirming('lock')}
-                    disabled={!canLock}
+                    disabled={!canLock || Boolean(busy)}
                     className="max-sm:h-11"
                   >
                     <Icon name="lock" className="h-4 w-4" />
@@ -880,6 +921,38 @@ export function Gradebook() {
             </Card>
           ) : (
             <div className="mt-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-[220px] flex-1 sm:max-w-sm">
+                  <input
+                    type="search"
+                    value={rosterQuery}
+                    onChange={(event) => setRosterQuery(event.target.value)}
+                    placeholder="Find learner by name or LRN"
+                    aria-label="Search gradebook learners"
+                    className="h-10 w-full rounded-apple border border-hairline bg-white px-3 text-[13px] text-ink placeholder:text-ink-3 focus:border-accent focus:ring-[3px] focus:ring-accent/15 focus:outline-none"
+                  />
+                </div>
+                <label className="inline-flex min-h-10 items-center gap-2 text-[13px] text-ink-2">
+                  <input
+                    type="checkbox"
+                    checked={needsAttentionOnly}
+                    onChange={(event) => setNeedsAttentionOnly(event.target.checked)}
+                    className="h-4 w-4 accent-current"
+                  />
+                  Needs attention only
+                </label>
+                <span className="text-[12px] text-ink-3" aria-live="polite">
+                  {visibleGradeRows.length} of {sheet.rows.length} learners
+                </span>
+                {(rosterQuery || needsAttentionOnly) && (
+                  <Button size="sm" variant="ghost" onClick={() => { setRosterQuery(''); setNeedsAttentionOnly(false); }}>
+                    Clear
+                  </Button>
+                )}
+              </div>
+              {visibleGradeRows.length === 0 ? (
+                <Card><EmptyState icon="search" title="No learners match this view" body="Clear the search or attention filter to see the full class roster." action={<Button variant="secondary" onClick={() => { setRosterQuery(''); setNeedsAttentionOnly(false); }}>Clear filters</Button>} /></Card>
+              ) : (
               <TableWrap>
                 <Table>
                   <THead>
@@ -923,7 +996,7 @@ export function Gradebook() {
                     </TR>
                   </THead>
                   <TBody>
-                    {sheet.rows.map((row) => (
+                    {visibleGradeRows.map((row) => (
                       <TR key={row.enrollmentId}>
                         <TD className="text-ink-3 tabular-nums">{row.no}</TD>
                         <TD>
@@ -1020,6 +1093,7 @@ export function Gradebook() {
                   </TBody>
                 </Table>
               </TableWrap>
+              )}
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="max-w-xl text-[12px] text-ink-3">

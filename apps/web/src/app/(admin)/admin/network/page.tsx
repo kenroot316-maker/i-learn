@@ -10,6 +10,7 @@ import {
   Card,
   EmptyState,
   ErrorNote,
+  Input,
   ProgressBar,
   Select,
   Skeleton,
@@ -85,6 +86,9 @@ export default function NetworkPage() {
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const [sortKey, setSortKey] = useState<SortKey>('fillPct');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,17 +111,28 @@ export default function NetworkPage() {
     };
   }, [nonce]);
 
-  const campuses = useMemo(() => {
-    const rows = summary?.campuses ?? [];
+  const filteredCampuses = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase();
+    const rows = (summary?.campuses ?? []).filter((campus) => {
+      if (!needle) return true;
+      return [
+        campus.name,
+        campus.slug,
+        campus.academicYear?.code ?? '',
+        ...campus.levelTypes.map((level) => LEVEL_LABELS[level as LevelType] ?? level),
+      ].some((value) => value.toLocaleLowerCase().includes(needle));
+    });
     return [...rows].sort((a, b) => {
       if (sortKey === 'name') return a.name.localeCompare(b.name);
-      // Metrics rank best-first (most full, most collected, worst attendance
-      // deserves attention first); ties fall back to the campus name.
+      // Metrics rank best-first; ties fall back to the campus name.
       const va = sortValue(a, sortKey) as number;
       const vb = sortValue(b, sortKey) as number;
       return vb - va || a.name.localeCompare(b.name);
     });
-  }, [summary, sortKey]);
+  }, [summary, sortKey, query]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredCampuses.length / pageSize));
+  const campuses = filteredCampuses.slice((page - 1) * pageSize, page * pageSize);
 
   const totals = summary?.totals ?? null;
   const hasNoCampuses = !loading && !error && (summary?.campuses.length ?? 0) === 0;
@@ -214,18 +229,34 @@ export default function NetworkPage() {
                 payments only — refunded and voided receipts never do.
               </p>
             </div>
-            <div className="w-56">
-              <Select
-                value={sortKey}
-                onChange={(e) => setSortKey(e.target.value as SortKey)}
-                aria-label="Sort campuses"
-              >
-                {SORT_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+              <div className="w-full sm:w-64">
+                <Input
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Search campus, level, year…"
+                  aria-label="Search campuses"
+                />
+              </div>
+              <div className="w-full sm:w-56">
+                <Select
+                  value={sortKey}
+                  onChange={(e) => {
+                    setSortKey(e.target.value as SortKey);
+                    setPage(1);
+                  }}
+                  aria-label="Sort campuses"
+                >
+                  {SORT_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
           </div>
 
@@ -362,6 +393,39 @@ export default function NetworkPage() {
               </TBody>
             </Table>
           </TableWrap>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[12px] text-ink-3" aria-live="polite">
+              {filteredCampuses.length === 0
+                ? 'No campuses match this search'
+                : `Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, filteredCampuses.length)} of ${filteredCampuses.length} campuses`}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-28">
+                <Select
+                  value={String(pageSize)}
+                  onChange={(event) => {
+                    setPageSize(Number(event.target.value));
+                    setPage(1);
+                  }}
+                  aria-label="Campuses per page"
+                >
+                  <option value="10">10 rows</option>
+                  <option value="25">25 rows</option>
+                  <option value="50">50 rows</option>
+                </Select>
+              </div>
+              <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>
+                Previous
+              </Button>
+              <span className="min-w-20 text-center text-[12px] tabular-nums text-ink-2">
+                Page {page} of {pageCount}
+              </span>
+              <Button variant="secondary" size="sm" disabled={page >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}>
+                Next
+              </Button>
+            </div>
+          </div>
 
           <p className="mt-3 text-[12px] text-ink-3">
             At-risk counts a learner with at least one FINAL grade below 75 this year, or a

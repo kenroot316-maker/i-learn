@@ -1,9 +1,10 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
-import { Badge, Card, CardHeader, EmptyState, ErrorNote, Skeleton } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorNote, Skeleton, Input, Select, Tabs } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
+import { RetryButton } from '@/components/portal/retry';
 import { Deadline, KindBadge, ScoreLine, TaskMeta, trim } from '@/components/tasks/bits';
 import type { LearnerTasksViewPayload, ToDoBucket } from '@/components/tasks/types';
 
@@ -39,6 +40,10 @@ const BUCKET_LABELS: Record<ToDoBucket, string> = {
 };
 
 export function ChildTasksPanel({ studentId }: { studentId: string }) {
+  const [query, setQuery] = useState('');
+  const [bucket, setBucket] = useState<ToDoBucket | 'all'>('all');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const payload = useApi<LearnerTasksViewPayload>(`/tasks/learner/${studentId}`);
 
   const tasks = useMemo(() => {
@@ -61,6 +66,30 @@ export function ChildTasksPanel({ studentId }: { studentId: string }) {
     return tally;
   }, [tasks]);
 
+  const visibleTasks = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    return tasks.filter((task) => {
+      if (bucket !== 'all' && task.bucket !== bucket) return false;
+      if (!q) return true;
+      return [task.title, task.subjectCode, task.sectionName, task.termCode]
+        .some((value) => value.toLocaleLowerCase().includes(q));
+    });
+  }, [tasks, query, bucket]);
+
+  const pageCount = Math.max(1, Math.ceil(visibleTasks.length / pageSize));
+  const pageTasks = useMemo(
+    () => visibleTasks.slice((page - 1) * pageSize, page * pageSize),
+    [visibleTasks, page, pageSize],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, bucket, pageSize, studentId]);
+
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
+
   if (payload.loading) {
     return (
       <section>
@@ -75,6 +104,9 @@ export function ChildTasksPanel({ studentId }: { studentId: string }) {
       <section>
         <h2 className="mb-4 text-[17px] font-semibold tracking-tight text-ink">Tasks</h2>
         <ErrorNote>{payload.error}</ErrorNote>
+        <div className="mt-3">
+          <RetryButton onClick={payload.reload} loading={payload.loading} />
+        </div>
       </section>
     );
   }
@@ -118,8 +150,33 @@ export function ChildTasksPanel({ studentId }: { studentId: string }) {
               ))}
             </div>
 
+            <div className="border-t border-hairline px-5 py-3">
+              <Tabs<ToDoBucket | 'all'>
+                value={bucket}
+                onChange={setBucket}
+                tabs={[
+                  { value: 'all', label: `All ${tasks.length}` },
+                  ...BUCKET_ORDER.filter((item) => counts[item] > 0).map((item) => ({
+                    value: item,
+                    label: `${BUCKET_LABELS[item]} ${counts[item]}`,
+                  })),
+                ]}
+              />
+              <div className="mt-3">
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search title, subject or term"
+                aria-label="Search child's tasks"
+              />
+              <p className="mt-2 text-[12px] text-ink-3">{visibleTasks.length} matching tasks</p>
+              </div>
+            </div>
+            {visibleTasks.length === 0 ? (
+              <EmptyState icon="search" title="No matching tasks" body="Try another task title, subject or term." />
+            ) : (
             <ul className="divide-y divide-hairline border-t border-hairline">
-              {tasks.map((task) => (
+              {pageTasks.map((task) => (
                 <li key={task.id} className="flex flex-wrap items-start gap-4 px-5 py-3.5">
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
@@ -172,6 +229,26 @@ export function ChildTasksPanel({ studentId }: { studentId: string }) {
                 </li>
               ))}
             </ul>
+            )}
+            {visibleTasks.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline px-5 py-3">
+                <p className="text-[12px] text-ink-3" aria-live="polite">
+                  Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, visibleTasks.length)} of {visibleTasks.length} tasks
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="w-28">
+                    <Select aria-label="Tasks per page" value={String(pageSize)} onChange={(event) => setPageSize(Number(event.target.value))}>
+                      <option value="10">10 rows</option>
+                      <option value="20">20 rows</option>
+                      <option value="50">50 rows</option>
+                    </Select>
+                  </div>
+                  <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</Button>
+                  <span className="min-w-20 text-center text-[12px] tabular-nums text-ink-2">Page {page} of {pageCount}</span>
+                  <Button variant="secondary" size="sm" disabled={page >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}>Next</Button>
+                </div>
+              </div>
+            )}
           </>
         )}
       </Card>

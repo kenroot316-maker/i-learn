@@ -6,6 +6,12 @@
  * It uses synthetic seed accounts and the real API with the non-owner runtime
  * role + RLS applied. The workflow reseeds this database after the suite.
  */
+import { execFileSync } from 'node:child_process';
+
+const PSQL = process.env.PSQL ?? 'psql';
+const DB = process.env.DB ?? 'ilearn_test';
+const DB_USER = process.env.DB_USER ?? 'postgres';
+const PGPASSWORD = process.env.PGPASSWORD ?? 'postgres';
 const API = process.env.API_BASE ?? 'http://127.0.0.1:4000/v1';
 const PASSWORD = 'ChangeMe_123';
 let passed = 0;
@@ -19,6 +25,26 @@ function check(name, condition, detail = '') {
     failures.push({ name, detail });
     console.error(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`);
   }
+}
+
+function checkEq(name, actual, expected) {
+  check(name, actual === expected, `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+// Read persisted evidence under the same tenant context used by the API.
+// CI supplies the disposable PostgreSQL connection and psql executable.
+function sql(campusId, statement) {
+  const tenant = String(campusId).replace(/'/g, "''");
+  const out = execFileSync(PSQL, [
+    '-U', DB_USER,
+    '-d', DB,
+    '-h', process.env.DB_HOST ?? 'localhost',
+    '-t', '-A', '-q',
+    '-v', 'ON_ERROR_STOP=1',
+    '-c', `SET app.tenant_id = '${tenant}'; ${statement}`,
+  ], { env: { ...process.env, PGPASSWORD }, encoding: 'utf8' });
+  const values = out.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return values.length ? values[values.length - 1] : '';
 }
 
 function explain(response) {
@@ -77,10 +103,35 @@ function query(params) {
 async function main() {
   console.log('\nI-LEARN academic, enrollment and gradebook integration verification');
 
-  const [registrar, faculty] = await Promise.all([
+  const [registrar, faculty, campusAdmin, maria, northAdmin] = await Promise.all([
     login('registrar'),
     login('faculty'),
+    login('campusadmin'),
+    login('maria'),
+    login('northadmin'),
   ]);
+
+  const campusId = faculty.user.campusId;
+
+  // A valid academic-year ID from another seeded tenant must not be accepted
+  // when the main-campus registrar creates a section.
+  const northYearsResponse = await call(northAdmin.token, '/academic/years');
+  const northYears = requireStatus('second campus academic years load for tenant-boundary verification',
+    northYearsResponse, [200]);
+  const foreignAcademicYearId = northYears.years?.[0]?.id;
+  if (!foreignAcademicYearId) throw new Error('Second-campus academic-year fixture is missing.');
+  const crossCampusSection = await call(registrar.token, '/academic/sections', {
+    method: 'POST',
+    body: {
+      name: 'CI-Cross-Campus-Year-Forbidden',
+      gradeLevel: 'G7',
+      levelType: 'JHS',
+      academicYearId: foreignAcademicYearId,
+    },
+  });
+  check('registrar cannot create a campus section linked to another campus academic year',
+    crossCampusSection.status === 404,
+    `expected 404 got ${crossCampusSection.status}: ${explain(crossCampusSection)}`);
 
   // Read model smoke: every major academic/registrar directory is served from
   // the same campus tenant and provides the current school-year context.
@@ -134,28 +185,28 @@ async function main() {
 
   const targetSection = sections.find((row) => row.name === 'Amethyst');
   const gradeLoad = teacherLoads.loads.find((row) => row.subject?.code === 'MAT-G7');
-  const maria = students.find((row) => row.firstName === 'Maria' && row.lastName === 'Santos');
+  const mariaStudent = students.find((row) => row.firstName === 'Maria' && row.lastName === 'Santos');
   check('seeded test academic fixtures include Amethyst, MAT-G7 and Maria',
-    Boolean(targetSection && gradeLoad && maria));
+    Boolean(targetSection && gradeLoad && mariaStudent));
 
-  if (!targetSection || !gradeLoad || !maria) {
+  if (!targetSection || !gradeLoad || !mariaStudent) {
     throw new Error('Required isolated academic fixture is missing; inspect the test seed.');
   }
 
   // Registrar enrollment views: roster/profile/SF1 and downloadable report.
   const [profileResponse, sf1Response, sf1CsvResponse] = await Promise.all([
-    call(registrar.token, `/enrollment/students/${maria.id}`),
+    call(registrar.token, `/enrollment/students/${mariaStudent.id}`),
     call(registrar.token, `/enrollment/sf1?${query({ sectionId: targetSection.id })}`),
     call(registrar.token, `/enrollment/sf1.csv?${query({ sectionId: targetSection.id })}`),
   ]);
   const profile = requireStatus('registrar can open the complete learner 360 profile', profileResponse, [200]);
   const sf1 = requireStatus('registrar can open the DepEd SF1 roster', sf1Response, [200]);
   check('SF1 includes the seeded learner and a correct non-empty summary',
-    sf1.rows?.some((row) => row.studentId === maria.id) && sf1.summary?.total > 0);
+    sf1.rows?.some((row) => row.studentId === mariaStudent.id) && sf1.summary?.total > 0);
   check('SF1 CSV is delivered as a spreadsheet download',
     sf1CsvResponse.status === 200 && /text\/csv/i.test(sf1CsvResponse.contentType));
   check('student 360 profile includes academic, attendance, grade and finance panels',
-    Boolean(profile.student?.id === maria.id && profile.current && profile.attendance &&
+    Boolean(profile.student?.id === mariaStudent.id && profile.current && profile.attendance &&
       profile.grades && profile.finance && Array.isArray(profile.guardians)));
 
   // Registrar batch endpoint should be idempotent for an already-enrolled
@@ -163,26 +214,28 @@ async function main() {
   const batchPath = '/enrollment/batch';
   const forbiddenBatch = await call(faculty.token, batchPath, {
     method: 'POST',
-    body: { studentIds: [maria.id], sectionId: targetSection.id },
+    body: { studentIds: [mariaStudent.id], sectionId: targetSection.id },
   });
   check('faculty cannot batch-enroll learners', forbiddenBatch.status === 403);
   const duplicateBatch = requireStatus('registrar duplicate batch enrollment is accepted as a safe no-op',
     await call(registrar.token, batchPath, {
       method: 'POST',
-      body: { studentIds: [maria.id], sectionId: targetSection.id },
+      body: { studentIds: [mariaStudent.id], sectionId: targetSection.id },
     }), [201]);
   check('duplicate learner is reported as skipped rather than enrolled twice',
     duplicateBatch.created?.length === 0 &&
-    duplicateBatch.skipped?.some((row) => row.studentId === maria.id));
+    duplicateBatch.skipped?.some((row) => row.studentId === mariaStudent.id));
 
   // Gradebook lifecycle: invalid score → saved components → transmuted final →
   // registrar review → lock → denied edit → faculty request → approved unlock.
   const gradeLoadId = gradeLoad.id;
   const termId = gradeLoad.term?.id;
+  const subjectId = gradeLoad.subject?.id;
+  if (!subjectId) throw new Error('MAT-G7 load did not include a subject id.');
   if (!termId) throw new Error('MAT-G7 load did not include a term id.');
   const sheetBefore = requireStatus('faculty can open the MAT-G7 gradebook sheet',
     await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
-  const mariaRow = sheetBefore.rows?.find((row) => row.studentId === maria.id);
+  const mariaRow = sheetBefore.rows?.find((row) => row.studentId === mariaStudent.id);
   if (!mariaRow?.enrollmentId) throw new Error('Maria is missing from the MAT-G7 active gradebook.');
   check('gradebook returns enrolled students and scoring components',
     sheetBefore.rows.length > 0 && sheetBefore.weights?.WW === 40 &&
@@ -197,6 +250,20 @@ async function main() {
   });
   check('gradebook rejects a score above its assessment maximum',
     invalidScore.status === 400);
+
+  const campusAdminScoreWrite = await call(campusAdmin.token, '/grading/scores', {
+    method: 'POST',
+    body: {
+      loadId: gradeLoadId,
+      entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 84, baseScore: 100 }],
+    },
+  });
+  check('Campus Admin oversight cannot directly edit faculty gradebook scores',
+    campusAdminScoreWrite.status === 403);
+  const campusAdminFinalize = await call(campusAdmin.token, '/grading/finalize', {
+    method: 'POST', body: { loadId: gradeLoadId },
+  });
+  check('Campus Admin oversight cannot finalize faculty grades', campusAdminFinalize.status === 403);
 
   const saveScores = requireStatus('faculty can save the three Basic Education components',
     await call(faculty.token, '/grading/scores', {
@@ -214,6 +281,18 @@ async function main() {
     saveScores.submitted === 3 && saveScores.cleared === 0 &&
     Number.isInteger(saveScores.saved) && saveScores.saved >= 0 && saveScores.saved <= 3);
 
+  const correction = await call(faculty.token, '/grading/scores', {
+    method: 'POST',
+    body: { loadId: gradeLoadId, entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 83, baseScore: 100 }] },
+  });
+  check('a teacher can correct an unlocked component score', correction.status === 201);
+  const correctionAudit = sql(campusId, `SELECT count(*)::text FROM "AuditLog" WHERE action = 'grade.scores_saved' AND "entityId" = '${gradeLoadId}' AND meta @> '{"changes":[{"component":"WW","before":{"rawScore":82},"after":{"rawScore":83}}]}'::jsonb`);
+  checkEq('grade correction audit records the exact previous and replacement score', correctionAudit, '1');
+  const restoreScore = await call(faculty.token, '/grading/scores', {
+    method: 'POST',
+    body: { loadId: gradeLoadId, entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 82, baseScore: 100 }] },
+  });
+  check('verification restores the original component value', restoreScore.status === 201);
   // The API counts only rows that actually changed in saved; unchanged
   // existing scores are intentionally skipped. Verify persisted values from
   // the read model instead of assuming all three writes were new.
@@ -244,6 +323,12 @@ async function main() {
     finalization.finalized?.some((row) => row.enrollmentId === mariaRow.enrollmentId) &&
     finalization.summary?.reviewStatus === 'FINALIZED');
 
+  const privateGradesBeforeReview = requireStatus('student grade portal remains available before approval',
+    await call(maria.token, '/portal/me/grades'), [200]);
+  const privateTargetTerm = privateGradesBeforeReview.terms?.find((term) => term.id === termId);
+  check('finalized but unreviewed grades are not published to the student portal',
+    !privateTargetTerm?.subjects?.some((subject) => subject.subjectId === subjectId));
+
   const sheetAfterFinalize = requireStatus('gradebook shows the computed final grade',
     await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
   const mariaFinal = sheetAfterFinalize.rows?.find((row) => row.enrollmentId === mariaRow.enrollmentId);
@@ -269,10 +354,36 @@ async function main() {
   check('review state transitions from FINALIZED to REVIEWED',
     review.status === 'REVIEWED');
 
+  const publishedGradesAfterReview = requireStatus('student grade portal reloads after leadership review',
+    await call(maria.token, '/portal/me/grades'), [200]);
+  const publishedTargetTerm = publishedGradesAfterReview.terms?.find((term) => term.id === termId);
+  check('leadership-reviewed class record becomes visible to the student portal',
+    Boolean(publishedTargetTerm?.subjects?.some((subject) => subject.subjectId === subjectId)));
+
   const reviewQueue = requireStatus('registrar approvals queue lists reviewed records',
     await call(registrar.token, '/grading/reviews?status=REVIEWED'), [200]);
   check('review queue includes the MAT-G7 class record',
     reviewQueue.items?.some((row) => row.sectionSubjectId === gradeLoadId));
+
+  const postReviewCorrection = await call(faculty.token, '/grading/scores', {
+    method: 'POST',
+    body: { loadId: gradeLoadId, entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 84, baseScore: 100 }] },
+  });
+  check('an unlocked post-review score correction is accepted', postReviewCorrection.status === 201);
+  const invalidatedReview = sql(campusId, `SELECT status FROM "ClassRecordReview" WHERE "sectionSubjectId" = '${gradeLoadId}' AND "termId" = '${termId}'`);
+  checkEq('score correction invalidates the previous leadership approval', invalidatedReview, 'DRAFT');
+  const lockBeforeReapproval = await call(faculty.token, '/grading/lock', {
+    method: 'POST', body: { loadId: gradeLoadId },
+  });
+  check('a corrected class record cannot be locked on its stale approval', lockBeforeReapproval.status === 409);
+  const refinalized = await call(faculty.token, '/grading/finalize', {
+    method: 'POST', body: { loadId: gradeLoadId },
+  });
+  check('teacher must finalize the corrected scores again', refinalized.status === 201);
+  const rereviewed = await call(registrar.token, '/grading/review/reviewed', {
+    method: 'POST', body: { sectionSubjectId: gradeLoadId, termId, note: 'Re-review after score correction.' },
+  });
+  check('leadership must explicitly re-review the corrected record', rereviewed.status === 201 && rereviewed.body.status === 'REVIEWED');
 
   const lockResult = requireStatus('faculty can lock the registrar-reviewed class record',
     await call(faculty.token, '/grading/lock', {
@@ -292,30 +403,47 @@ async function main() {
   check('locked grade rows reject subsequent score edits',
     deniedWhileLocked.status === 409);
 
-  const unlockRequest = requireStatus('faculty can request an audited unlock',
-    await call(faculty.token, '/grading/unlock-requests', {
+  const unlockRequestRace = await Promise.all([1, 2].map((attempt) =>
+    call(faculty.token, '/grading/unlock-requests', {
       method: 'POST',
       body: {
         sectionSubjectId: gradeLoadId,
         termId,
-        reason: 'CI test: verify the registrar approval workflow.',
+        reason: `CI test: concurrent unlock request ${attempt}.`,
       },
-    }), [201]);
-  check('new grade unlock request enters pending state',
-    unlockRequest.status === 'PENDING');
+    }),
+  ));
+  const unlockRequest = unlockRequestRace.find((response) => response.status === 201)?.body;
+  check('concurrent unlock requests create one pending request and return one conflict',
+    unlockRequestRace.filter((response) => response.status === 201).length === 1 &&
+      unlockRequestRace.filter((response) => response.status === 409).length === 1 &&
+      unlockRequest?.status === 'PENDING',
+    JSON.stringify(unlockRequestRace.map((response) => ({
+      status: response.status, body: response.body,
+    }))));
+  if (!unlockRequest?.id) throw new Error('Concurrent unlock request fixture did not produce a winning request.');
 
   const teacherQueue = requireStatus('faculty can see their own unlock request',
     await call(faculty.token, '/grading/unlock-requests?status=PENDING'), [200]);
   check('teacher unlock queue contains the new pending request',
     teacherQueue.items?.some((row) => row.id === unlockRequest.id));
 
-  const decision = requireStatus('registrar can approve a grade unlock request',
-    await call(registrar.token, `/grading/unlock-requests/${unlockRequest.id}/decide`, {
+  const decisionRace = await Promise.all([1, 2].map((attempt) =>
+    call(registrar.token, `/grading/unlock-requests/${unlockRequest.id}/decide`, {
       method: 'POST',
-      body: { decision: 'APPROVED', decisionNote: 'Approved by isolated CI reviewer.' },
-    }), [201]);
-  check('approval opens the class record and updates request state',
-    decision.status === 'APPROVED' && Number(decision.unlocked) > 0);
+      body: {
+        decision: 'APPROVED',
+        decisionNote: `Approved by isolated CI reviewer ${attempt}.`,
+      },
+    }),
+  ));
+  const decision = decisionRace.find((response) => response.status === 201)?.body;
+  check('concurrent decisions on one unlock request produce one approval and one conflict',
+    decisionRace.filter((response) => response.status === 201).length === 1 &&
+      decisionRace.filter((response) => response.status === 409).length === 1 &&
+      decision?.status === 'APPROVED' && Number(decision.unlocked) > 0,
+    JSON.stringify(decisionRace.map((response) => ({ status: response.status, body: response.body }))));
+  if (!decision) throw new Error('Unlock decision race did not produce an approved winner.');
 
   const editAfterApproval = requireStatus('faculty can edit the gradebook after approved unlock',
     await call(faculty.token, '/grading/scores', {
@@ -362,6 +490,57 @@ async function main() {
     }), [200]);
   check('section update persists the new capacity', updatedSection.capacity === 12);
 
+  // Different applicants contend for a one-seat section. Each request has a
+  // different application/student row, so only the shared Section lock can
+  // prevent both stale capacity checks from succeeding.
+  const capacityCandidates = (candidates.candidates ?? [])
+    .filter((student) => student.id !== mariaStudent.id)
+    .slice(0, 2);
+  if (capacityCandidates.length === 2) {
+    requireStatus('registrar can set the isolated capacity-race section to one seat',
+      await call(registrar.token, `/academic/sections/${newSection.id}`, {
+        method: 'PATCH', body: { capacity: 1 },
+      }), [200]);
+    const capacityRace = await Promise.all(capacityCandidates.map((student) =>
+      call(registrar.token, batchPath, {
+        method: 'POST',
+        body: { studentIds: [student.id], sectionId: newSection.id },
+      }),
+    ));
+    const raceCreated = capacityRace.reduce((sum, response) => sum + (response.body?.created?.length ?? 0), 0);
+    const raceFull = capacityRace.reduce((sum, response) =>
+      sum + (response.body?.skipped ?? []).filter((row) => /section is full/i.test(row.reason ?? '')).length, 0);
+    check('concurrent batch enrollments cannot overfill a one-seat section',
+      capacityRace.every((response) => response.status === 201 || response.status === 200) &&
+      raceCreated === 1 && raceFull === 1,
+      JSON.stringify(capacityRace.map((response) => ({
+        status: response.status, created: response.body?.created, skipped: response.body?.skipped,
+      }))));
+  } else {
+    check('capacity race fixture has two independent unenrolled learners', false,
+      `only ${capacityCandidates.length} candidate(s) were available`);
+  }
+
+  const crossYear = requireStatus('registrar can create an isolated second academic year',
+    await call(registrar.token, '/academic/years', {
+      method: 'POST',
+      body: {
+        code: 'CI-CROSS-TERM-YEAR',
+        startsAt: '2090-01-01',
+        endsAt: '2090-12-31',
+      },
+    }), [201]);
+  const crossYearTerm = requireStatus('registrar can create a term in the second academic year',
+    await call(registrar.token, `/academic/years/${crossYear.id}/terms`, {
+      method: 'POST',
+      body: {
+        type: 'SEMESTER',
+        code: 'CI-CROSS-TERM',
+        startsAt: '2090-01-01',
+        endsAt: '2090-05-31',
+      },
+    }), [201]);
+
   const newSubject = requireStatus('registrar can create a new subject',
     await call(registrar.token, '/academic/subjects', {
       method: 'POST',
@@ -372,6 +551,21 @@ async function main() {
         gradeLevel: 'G7',
       },
     }), [201]);
+
+  const crossAcademicYearLoad = await call(registrar.token, '/academic/loads', {
+    method: 'POST',
+    body: {
+      sectionId: newSection.id,
+      subjectId: newSubject.id,
+      termId: crossYearTerm.id,
+      facultyId: faculty.user.id,
+      schedule: [{ day: 'F', start: '17:00', end: '17:30', room: 'CI Cross-Year Room' }],
+    },
+  });
+  check('registrar cannot attach a section to a term from another academic year',
+    crossAcademicYearLoad.status === 400,
+    `expected 400 got ${crossAcademicYearLoad.status}: ${explain(crossAcademicYearLoad)}`);
+
   const newLoad = requireStatus('registrar can assign a faculty load with a valid timetable',
     await call(registrar.token, '/academic/loads', {
       method: 'POST',

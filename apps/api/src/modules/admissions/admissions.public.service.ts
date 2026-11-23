@@ -19,8 +19,10 @@ import {
   type ApplicantDocumentMime,
   type SniffedDocument,
   type UploadedDocument,
+  type WrittenDocument,
   validateDocumentUpload,
   writeDocumentBytes,
+  cleanupDocumentBytesOnFailure,
 } from './admissions.documents';
 import {
   assertLevelShape,
@@ -237,14 +239,16 @@ export class AdmissionsPublicService {
       // the next one still to open, then the most recent one that ran. The
       // state is evaluated SERVER-SIDE (§4.6) — a phone with a wrong clock
       // must not see a form the server will refuse.
+      const hasCapacity = (w: (typeof windows)[number]) =>
+        w.submissionCap === null || w.submissions < w.submissionCap;
       const openNow = windows.find(
-        (w) => w.status === 'OPEN' && w.opensAt <= now && w.closesAt >= now,
+        (w) => w.status === 'OPEN' && w.opensAt <= now && w.closesAt >= now && hasCapacity(w),
       );
       const opensLater = windows
-        .filter((w) => w.status === 'OPEN' && w.opensAt > now)
+        .filter((w) => w.status === 'OPEN' && w.opensAt > now && hasCapacity(w))
         .sort((a, b) => a.opensAt.getTime() - b.opensAt.getTime())[0];
       const ran = windows
-        .filter((w) => w.status !== 'OPEN' || w.closesAt < now)
+        .filter((w) => w.status !== 'OPEN' || w.closesAt < now || !hasCapacity(w))
         .sort((a, b) => b.closesAt.getTime() - a.closesAt.getTime())[0];
 
       const current = openNow ?? opensLater ?? ran ?? null;
@@ -253,7 +257,7 @@ export class AdmissionsPublicService {
       // "There is a later window to point a family at" — the next thing that
       // opens, whenever that is not the window already on screen.
       const next = windows
-        .filter((w) => w.opensAt > now && w.id !== current?.id)
+        .filter((w) => w.opensAt > now && w.id !== current?.id && hasCapacity(w))
         .sort((a, b) => a.opensAt.getTime() - b.opensAt.getTime())[0];
 
       const requirementRows = current
@@ -375,9 +379,14 @@ export class AdmissionsPublicService {
     incoming: ApplicationDataDto,
   ): Promise<{ reference: string; status: string }> {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const window = await this.openWindow(tx, campusId);
-      if (!window) this.notFound();
-
+      const located = await this.draftBy(reference, draftToken, campusId, tx);
+      if (!located) this.notFound();
+      await this.assertWindowActive(tx, campusId, located.windowId);
+      // Serialize draft edits with submission and registrar decisions.
+      const [locked] = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+        SELECT "id", "status" FROM "Application" WHERE "id" = ${located.id} AND "campusId" = ${campusId} FOR UPDATE`;
+      if (!locked) this.notFound();
+      if (locked.status !== 'DRAFT') throw new ConflictException('This application has already been submitted.');
       const application = await this.draftBy(reference, draftToken, campusId, tx);
       if (!application) this.notFound();
 
@@ -431,11 +440,9 @@ export class AdmissionsPublicService {
     const campus = await this.resolveCampus(dto.code);
 
     return withTenant(this.prisma, campus.id, async (tx) => {
-      const window = await this.openWindow(tx, campus.id);
-      if (!window) this.notFound();
-
       const application = await this.draftBy(reference, dto.draftToken, campus.id, tx);
       if (!application) this.notFound();
+      await this.assertWindowActive(tx, campus.id, application.windowId);
 
       const items = await this.checklist(tx, campus.id, application);
       return {
@@ -452,11 +459,9 @@ export class AdmissionsPublicService {
     const campus = await this.resolveCampus(dto.code);
 
     return withTenant(this.prisma, campus.id, async (tx) => {
-      const window = await this.openWindow(tx, campus.id);
-      if (!window) this.notFound();
-
       const located = await this.draftBy(reference, dto.draftToken, campus.id, tx);
       if (!located) this.notFound();
+      const window = await this.windowForApplication(tx, campus.id, located.windowId);
 
       return this.submitTx(tx, campus.id, located.id, located.applicationNo, window, dto, ip);
     });
@@ -563,7 +568,29 @@ export class AdmissionsPublicService {
     }
 
     /* --------------------------- the cap ------------------------------ */
-    if (window.submissionCap !== null && window.submissions >= window.submissionCap) {
+    // The per-application lock above does not serialize different applicants.
+    // Lock and re-read the shared window so concurrent submissions cannot
+    // both pass a stale remaining-capacity check.
+    const [windowLock] = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "AdmissionWindow"
+      WHERE "id" = ${window.id} AND "campusId" = ${campusId}
+      FOR UPDATE`;
+    if (!windowLock) this.notFound();
+    const currentWindow = await tx.admissionWindow.findUniqueOrThrow({
+      where: { id: window.id },
+    });
+    const now = new Date();
+    if (
+      currentWindow.status !== 'OPEN' ||
+      now < currentWindow.opensAt ||
+      now > currentWindow.closesAt
+    ) {
+      throw new ConflictException('This admission window is no longer accepting submissions.');
+    }
+    if (
+      currentWindow.submissionCap !== null &&
+      currentWindow.submissions >= currentWindow.submissionCap
+    ) {
       throw new HttpException(
         {
           statusCode: HttpStatus.CONFLICT,
@@ -581,7 +608,7 @@ export class AdmissionsPublicService {
       data: {
         status: 'SUBMITTED',
         submittedAt: consentAt,
-        consentVersion: window.privacyNoticeVersion,
+        consentVersion: currentWindow.privacyNoticeVersion,
         consentAt,
         consentName,
         duplicateKey,
@@ -722,17 +749,26 @@ export class AdmissionsPublicService {
     const located = await this.locatePublic(reference, dto.code, dto.draftToken);
     if (!located) this.notFound();
 
-    return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
+    return cleanupDocumentBytesOnFailure((registerWritten) =>
+      withTenant(this.prisma, located.campusId, async (tx) => {
+        const application = await tx.application.findFirst({
+          where: { id: located.applicationId, campusId: located.campusId },
+        });
+        if (!application) this.notFound();
+        await this.assertWindowActive(tx, located.campusId, application.windowId);
 
-      const application = await tx.application.findFirst({
-        where: { id: located.applicationId, campusId: located.campusId },
-      });
-      if (!application) this.notFound();
-
-      return this.uploadTx(tx, located.campusId, application.id, requirementCode, sniffed, file, ip);
-    });
+        return this.uploadTx(
+          tx,
+          located.campusId,
+          application.id,
+          requirementCode,
+          sniffed,
+          file,
+          ip,
+          registerWritten,
+        );
+      }),
+    );
   }
 
   /** Size + magic-byte gate, failing on the cheapest check first. */
@@ -762,7 +798,14 @@ export class AdmissionsPublicService {
     sniffed: SniffedDocument,
     file: UploadedDocument | undefined,
     ip: string | null,
+    registerWritten: (written: WrittenDocument) => void,
   ) {
+    // An upload must finish before submit or fail after it; never attach a
+    // late document to an already-submitted application.
+    const [locked] = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+      SELECT "id", "status" FROM "Application" WHERE "id" = ${applicationId} AND "campusId" = ${campusId} FOR UPDATE`;
+    if (!locked) this.notFound();
+    if (locked.status !== 'DRAFT') throw new ConflictException('This application has already been submitted.');
     const application = await tx.application.findFirst({
       where: { id: applicationId, campusId },
       select: { id: true, windowId: true },
@@ -782,34 +825,28 @@ export class AdmissionsPublicService {
     }
 
     const written = await writeDocumentBytes(campusId, file!.buffer, sniffed.extension);
-    let assetId: string;
-    try {
-      const asset = await tx.mediaAsset.create({
-        data: {
-          campusId,
-          kind: 'APPLICANT_DOCUMENT',
-          mimeType: sniffed.mimeType,
-          byteSize: written.byteSize,
-          width: sniffed.width,
-          height: sniffed.height,
-          checksum: written.checksum,
-          storageKey: written.storageKey,
-          bytes: written.bytes,
-          originalName: file!.originalname?.slice(0, 255) ?? null,
-        },
-        select: { id: true },
-      });
-      assetId = asset.id;
-    } catch (error) {
-      if (written.absolutePath) {
-        await rm(written.absolutePath, { force: true }).catch(() => undefined);
-      }
-      throw error;
-    }
+    registerWritten(written);
+
+    // The outer cleanup wrapper surrounds withTenant() itself, so it also
+    // compensates if Prisma rejects while committing after this callback returns.
+    const asset = await tx.mediaAsset.create({
+      data: {
+        campusId,
+        kind: 'APPLICANT_DOCUMENT',
+        mimeType: sniffed.mimeType,
+        byteSize: written.byteSize,
+        width: sniffed.width,
+        height: sniffed.height,
+        checksum: written.checksum,
+        storageKey: written.storageKey,
+        bytes: written.bytes,
+        originalName: file!.originalname?.slice(0, 255) ?? null,
+      },
+      select: { id: true },
+    });
 
     // Read first, then create or update — never upsert on a nullable-keyed
-    // unique. Here the key is (applicationId, requirementId), both non-null,
-    // but the discipline is kept uniform across the module.
+    // unique. Here the key is (applicationId, requirementId), both non-null.
     const existingRow = await tx.applicationDocument.findFirst({
       where: { applicationId: application.id, requirementId: requirement.id },
       select: { id: true },
@@ -819,7 +856,7 @@ export class AdmissionsPublicService {
           where: { id: existingRow.id },
           data: {
             status: 'UPLOADED',
-            assetId,
+            assetId: asset.id,
             receivedAt: new Date(),
             deferredUntil: null,
             reviewerNote: null,
@@ -831,7 +868,7 @@ export class AdmissionsPublicService {
             applicationId: application.id,
             requirementId: requirement.id,
             status: 'UPLOADED',
-            assetId,
+            assetId: asset.id,
             receivedAt: new Date(),
           },
         });
@@ -868,13 +905,11 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
-
       const application = await tx.application.findFirst({
         where: { id: located.applicationId, campusId: located.campusId },
       });
       if (!application) this.notFound();
+      await this.assertWindowActive(tx, located.campusId, application.windowId);
 
       return this.decideTx(
         tx,
@@ -902,6 +937,11 @@ export class AdmissionsPublicService {
     deferredUntil: string | null,
     ip: string | null,
   ) {
+    // Family deferrals are draft-only and must serialize with submission.
+    const [locked] = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+      SELECT "id", "status" FROM "Application" WHERE "id" = ${applicationId} AND "campusId" = ${campusId} FOR UPDATE`;
+    if (!locked) this.notFound();
+    if (locked.status !== 'DRAFT') throw new ConflictException('This application has already been submitted.');
     const application = await tx.application.findFirst({
       where: { id: applicationId, campusId },
       select: { id: true, windowId: true },
@@ -983,8 +1023,19 @@ export class AdmissionsPublicService {
     requirementCode: string,
     ip: string | null,
   ) {
+    // A tracking code remains valid for read-only status access after submit.
+    // Declaration is a draft mutation: lock and re-check the parent so it
+    // serializes with submit and cannot change checklist evidence afterward.
+    const [locked] = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+      SELECT "id", "status" FROM "Application"
+      WHERE "id" = ${applicationId} AND "campusId" = ${campusId}
+      FOR UPDATE`;
+    if (!locked) this.notFound();
+    if (locked.status !== 'DRAFT') {
+      throw new ConflictException('This application has already been submitted.');
+    }
     const application = await tx.application.findFirst({
-      where: { id: applicationId, campusId },
+      where: { id: applicationId, campusId, status: 'DRAFT' },
       select: { id: true, windowId: true },
     });
     if (!application) this.notFound();
@@ -1050,8 +1101,16 @@ export class AdmissionsPublicService {
     // the bytes sit on the MediaAsset row, and RLS hides that row from any
     // read outside withTenant() (see MediaService.readBytes).
     const found = await withTenant(this.prisma, payload.campusId, async (tx) => {
+      // A valid signed media token is not, by itself, proof that this is an
+      // applicant document. Bind this route to a live ApplicationDocument row
+      // and the dedicated APPLICANT_DOCUMENT media kind.
+      const document = await tx.applicationDocument.findFirst({
+        where: { campusId: payload.campusId, assetId },
+        select: { id: true },
+      });
+      if (!document) return null;
       const asset = await this.media.findInTenant(tx, assetId);
-      if (!asset) return null;
+      if (!asset || asset.kind !== 'APPLICANT_DOCUMENT') return null;
       return { asset, bytes: await this.media.readBytes(asset, tx) };
     });
     if (!found) this.notFound();
@@ -1245,47 +1304,50 @@ export class AdmissionsPublicService {
     const located = await this.probeByCredential(reference, credential);
     if (!located) this.notFound();
 
-    return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
+    return cleanupDocumentBytesOnFailure((registerWritten) =>
+      withTenant(this.prisma, located.campusId, async (tx) => {
+        await this.assertWindowActive(tx, located.campusId, located.row.windowId);
 
-      const result = await this.uploadTx(
-        tx,
-        located.campusId,
-        located.row.id,
-        requirementCode,
-        sniffed,
-        file,
-        ip,
-      );
-      const application = await tx.application.findFirst({
-        where: { id: located.row.id, campusId: located.campusId },
-        select: { id: true, windowId: true, levelType: true, applicantType: true },
-      });
-      if (!application) this.notFound();
-      const items = await this.checklist(tx, located.campusId, application);
-      const item = items.find((entry) => entry.code === requirementCode);
-      return toDocumentView(
-        item ?? {
-          code: requirementCode,
-          label: requirementCode,
-          description: null,
-          mode: 'UPLOAD',
-          required: true,
-          guidance: null,
-          order: 0,
-          status: result.status,
-          deferredUntil: null,
-          reviewerNote: null,
-          filename: result.filename,
-          byteSize: result.byteSize,
-          documentUrl: null,
-          id: null,
-          requirementId: '',
-          receivedAt: null,
-        },
-      );
-    });
+        const result = await this.uploadTx(
+          tx,
+          located.campusId,
+          located.row.id,
+          requirementCode,
+          sniffed,
+          file,
+          ip,
+          registerWritten,
+        );
+        const application = await tx.application.findFirst({
+          where: { id: located.row.id, campusId: located.campusId },
+          select: { id: true, windowId: true, levelType: true, applicantType: true },
+        });
+        if (!application) this.notFound();
+        const items = await this.checklist(tx, located.campusId, application);
+        const item = items.find((entry) => entry.code === requirementCode);
+
+        return toDocumentView(
+          item ?? {
+            code: requirementCode,
+            label: requirementCode,
+            description: null,
+            mode: 'UPLOAD',
+            required: true,
+            guidance: null,
+            order: 0,
+            status: result.status,
+            deferredUntil: null,
+            reviewerNote: null,
+            filename: result.filename,
+            byteSize: result.byteSize,
+            documentUrl: null,
+            id: null,
+            requirementId: '',
+            receivedAt: null,
+          },
+        );
+      }),
+    );
   }
 
   /** Defer with a header credential. No date → the window's close, as always. */
@@ -1299,8 +1361,7 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
+      await this.assertWindowActive(tx, located.campusId, located.row.windowId);
 
       const result = await this.decideTx(
         tx,
@@ -1352,8 +1413,7 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
+      await this.assertWindowActive(tx, located.campusId, located.row.windowId);
 
       const result = await this.declareTx(
         tx,
@@ -1405,8 +1465,7 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
-      const window = await this.openWindow(tx, located.campusId);
-      if (!window) this.notFound();
+      const window = await this.windowForApplication(tx, located.campusId, located.row.windowId);
 
       const result = await this.submitTx(
         tx,
@@ -1469,10 +1528,32 @@ export class AdmissionsPublicService {
     return campus;
   }
 
+  /** Load the exact intake window attached to an existing application. */
+  private async windowForApplication(tx: Tx, campusId: string, windowId: string) {
+    const window = await tx.admissionWindow.findFirst({
+      where: { id: windowId, campusId },
+    });
+    if (!window) this.notFound();
+    return window;
+  }
+
+  /**
+   * Existing drafts may still be edited and have checklist items completed
+   * while their window is active, even if the aggregate submission cap is full.
+   * The cap is enforced only at final submit under the window row lock.
+   */
+  private async assertWindowActive(tx: Tx, campusId: string, windowId: string): Promise<void> {
+    const window = await this.windowForApplication(tx, campusId, windowId);
+    const now = new Date();
+    if (window.status !== 'OPEN' || now < window.opensAt || now > window.closesAt) {
+      this.notFound();
+    }
+  }
+
   /** The one window that is open right now. Effective openness is status AND dates. */
   private async openWindow(tx: Tx, campusId: string) {
     const now = new Date();
-    return tx.admissionWindow.findFirst({
+    const windows = await tx.admissionWindow.findMany({
       where: {
         campusId,
         status: 'OPEN',
@@ -1481,6 +1562,12 @@ export class AdmissionsPublicService {
       },
       orderBy: { opensAt: 'desc' },
     });
+    // A date-valid window is not accepting applications once its cap is full.
+    // Submission rechecks under the window row lock; this prevents new drafts
+    // from being created against a window that cannot accept a submission.
+    return windows.find((window) =>
+      window.submissionCap === null || window.submissions < window.submissionCap,
+    ) ?? null;
   }
 
   /** A DRAFT addressed by (applicationNo, draftToken). Both must match. */

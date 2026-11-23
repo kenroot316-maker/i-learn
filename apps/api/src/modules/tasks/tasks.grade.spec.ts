@@ -11,6 +11,7 @@ import {
   orderOptions,
   questionAnalytics,
   submissionTiming,
+  taskStudentOverrideKey,
   type AggregateInput,
   type AggregateRow,
   type GradableQuestion,
@@ -375,10 +376,20 @@ const row = (
 ): AggregateRow => ({
   taskId,
   enrollmentId,
+  attempt: 1,
   score,
   status: score === null ? SubmissionStatus.NOT_STARTED : SubmissionStatus.GRADED,
   excused: false,
   ...over,
+});
+
+describe('taskStudentOverrideKey', () => {
+  it('keeps an excuse scoped to the exact task and learner pair', () => {
+    const excused = new Set([taskStudentOverrideKey('task-a', 'student-1')]);
+    expect(excused.has(taskStudentOverrideKey('task-a', 'student-1'))).toBe(true);
+    expect(excused.has(taskStudentOverrideKey('task-b', 'student-1'))).toBe(false);
+    expect(excused.has(taskStudentOverrideKey('task-a', 'student-2'))).toBe(false);
+  });
 });
 
 describe('aggregateForEnrollment', () => {
@@ -401,6 +412,28 @@ describe('aggregateForEnrollment', () => {
     expect(result.baseScore).toBe(50);
     expect(result.percent).toBe(80);
     expect(result.excluded.map((entry) => entry.reason)).toEqual(['not-graded', 'not-graded']);
+  });
+
+  it('uses the latest graded attempt regardless of row order', () => {
+    const older = row('t1', 'e1', 45, { attempt: 1 });
+    const latest = row('t1', 'e1', 12, { attempt: 2 });
+    const firstOrder = aggregateForEnrollment(TASKS, [older, latest], 'e1');
+    const reverseOrder = aggregateForEnrollment(TASKS, [latest, older], 'e1');
+    expect(firstOrder.rawScore).toBe(12);
+    expect(reverseOrder.rawScore).toBe(12);
+    expect(firstOrder.baseScore).toBe(50);
+    expect(reverseOrder.baseScore).toBe(50);
+  });
+
+  it('does not let a newer ungraded resubmission erase the latest graded score', () => {
+    const graded = row('t1', 'e1', 45, { attempt: 1 });
+    const inProgress = row('t1', 'e1', null, {
+      attempt: 2,
+      status: SubmissionStatus.IN_PROGRESS,
+    });
+    const result = aggregateForEnrollment(TASKS, [inProgress, graded], 'e1');
+    expect(result.rawScore).toBe(45);
+    expect(result.baseScore).toBe(50);
   });
 
   it('counts a graded zero as a real zero', () => {

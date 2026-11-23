@@ -107,7 +107,11 @@ const caller = { sub: 'faculty-user-1', email: 'faculty@aass.local', role: 'FACU
 function mockPrisma(tx: Record<string, unknown>) {
   return {
     $transaction: (fn: (mock: unknown) => unknown) =>
-      Promise.resolve(fn({ $executeRaw: async () => 0, ...tx })),
+      Promise.resolve(fn({
+        $executeRaw: async () => 0,
+        $queryRaw: async () => [{ id: 'ex-1' }],
+        ...tx,
+      })),
   };
 }
 
@@ -115,11 +119,12 @@ const auditWrite = jest.fn().mockResolvedValue(undefined);
 /** Notifications are best-effort in the service — a stub that never throws. */
 const notificationsStub = {
   emit: jest.fn().mockResolvedValue(0),
+  emitForFamily: jest.fn().mockResolvedValue(0),
   familyUserIds: jest.fn().mockResolvedValue([]),
 };
 
 function service(tx: Record<string, unknown>) {
-  return new ExcusesService(mockPrisma(tx) as never, { write: auditWrite } as never, notificationsStub as never);
+  return new ExcusesService(mockPrisma(tx) as never, { writeInTransaction: auditWrite } as never, notificationsStub as never);
 }
 
 describe('ExcusesService.decide — approval flips attendance (mocked prisma)', () => {
@@ -139,6 +144,7 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
       decisionNote: null,
     });
     const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'ex-1' }]),
       excuseLetter: {
         findFirst: jest.fn().mockResolvedValue(pendingLetter),
         update,
@@ -160,6 +166,15 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
 
     const result = await service(tx).decide(CAMPUS, 'ex-1', { status: 'APPROVED' }, caller as never);
 
+    // The decision transaction locks the campus-owned letter before reading
+    // its status, so competing reviewers cannot both decide a PENDING row.
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const lockSql = (tx.$queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(lockSql).toContain('FOR UPDATE');
+    expect(tx.excuseLetter.findFirst).toHaveBeenCalledWith({
+      where: { id: 'ex-1', campusId: CAMPUS },
+    });
+
     expect(updateMany).toHaveBeenCalledWith({
       where: {
         campusId: CAMPUS,
@@ -174,13 +189,47 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
     expect(result.studentName).toBe('Maria Santos');
     expect(result.sectionName).toBe('St. Luke');
     expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object), attendanceRecord: expect.any(Object) }),
       expect.objectContaining({ action: 'excuse.decided', entity: 'ExcuseLetter' }),
     );
     expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object), attendanceRecord: expect.any(Object) }),
       expect.objectContaining({
         action: 'attendance.excused',
         meta: expect.objectContaining({ excuseLetterId: 'ex-1', count: 2 }),
       }),
+    );
+  });
+
+  it('keeps the excuse decision and attendance correction in one transaction when audit fails', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const update = jest.fn().mockResolvedValue({
+      ...pendingLetter,
+      status: ExcuseStatus.APPROVED,
+      decidedById: caller.sub,
+      decidedByName: caller.name,
+      decidedAt: new Date('2026-10-14T02:00:00.000Z'),
+      decisionNote: null,
+    });
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'ex-1' }]),
+      excuseLetter: { findFirst: jest.fn().mockResolvedValue(pendingLetter), update },
+      enrollment: { findMany: jest.fn().mockResolvedValue([{ id: 'enrollment-1' }]) },
+      attendanceRecord: { updateMany },
+      student: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    auditWrite.mockRejectedValueOnce(new Error('audit store unavailable'));
+
+    await expect(
+      service(tx).decide(CAMPUS, 'ex-1', { status: 'APPROVED' }, caller as never),
+    ).rejects.toThrow('audit store unavailable');
+
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(notificationsStub.emitForFamily).not.toHaveBeenCalled();
+    expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object), attendanceRecord: expect.any(Object) }),
+      expect.objectContaining({ action: 'excuse.decided', entityId: 'ex-1' }),
     );
   });
 
@@ -205,6 +254,7 @@ describe('ExcusesService.decide — approval flips attendance (mocked prisma)', 
     expect(result.attendanceUpdated).toBe(0);
     expect(result.decisionNote).toBe(NO_ATTENDANCE_HINT);
     expect(auditWrite).not.toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({ action: 'attendance.excused' }),
     );
   });
@@ -282,6 +332,7 @@ function submitTx(overrides: {
   return {
     create,
     tx: {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 's-1' }]),
       student: {
         findFirst: jest.fn().mockResolvedValue({
           id: 's-1',
@@ -290,9 +341,11 @@ function submitTx(overrides: {
       },
       guardian: { findFirst: jest.fn().mockResolvedValue({ id: 'g-1' }) },
       guardianStudent: {
-        // `in` not ?? : an explicit null (the 403 case) is a meaningful override.
-        findFirst: jest.fn().mockResolvedValue(
-          'guardianLink' in overrides ? overrides.guardianLink : { studentId: 's-1' },
+        // The service takes a row lock so unlink cannot race submission.
+        $queryRaw: jest.fn().mockResolvedValue(
+          'guardianLink' in overrides
+            ? overrides.guardianLink ? [{ studentId: 's-1' }] : []
+            : [{ studentId: 's-1' }],
         ),
       },
       excuseLetter: {
@@ -330,15 +383,40 @@ describe('ExcusesService.submit — guardian ownership and the duplicate rule', 
         status: ExcuseStatus.PENDING,
       }),
     });
+    expect(tx.guardianStudent.$queryRaw).toHaveBeenCalled();
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const studentLockSql = (tx.$queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(studentLockSql).toContain('FOR UPDATE');
     expect(view.status).toBe(ExcuseStatus.PENDING);
     expect(view.studentName).toBe('Maria Santos');
     expect(view.date).toBe('2026-10-13');
     expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object) }),
       expect.objectContaining({
         action: 'excuse.submitted',
         entity: 'ExcuseLetter',
         entityId: 'ex-new',
       }),
+    );
+  });
+
+
+  it('does not return a submitted letter when its audit append fails', async () => {
+    const { tx, create } = submitTx({});
+    auditWrite.mockRejectedValueOnce(new Error('audit store unavailable'));
+
+    await expect(
+      service(tx).submit(
+        CAMPUS,
+        { studentId: 's-1', date: '2026-10-13', reason: 'Fever' } as CreateExcuseDto,
+        parentCaller as never,
+      ),
+    ).rejects.toThrow('audit store unavailable');
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(auditWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ excuseLetter: expect.any(Object) }),
+      expect.objectContaining({ action: 'excuse.submitted', entityId: 'ex-new' }),
     );
   });
 
@@ -380,5 +458,63 @@ describe('ExcusesService.submit — guardian ownership and the duplicate rule', 
       ),
     ).rejects.toThrow('Please tell the school why your child was absent.');
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('ExcusesService parent reads — guardian link isolation', () => {
+  function parentReadTx() {
+    const queryRaw = jest.fn().mockResolvedValue([{ studentId: 's-1' }]);
+    return {
+      queryRaw,
+      tx: {
+        guardian: { findFirst: jest.fn().mockResolvedValue({ id: 'g-1' }) },
+        $queryRaw: queryRaw,
+        excuseLetter: {
+          count: jest.fn().mockResolvedValue(0),
+          findMany: jest.fn().mockResolvedValue([]),
+          groupBy: jest.fn().mockResolvedValue([]),
+        },
+        student: { findMany: jest.fn().mockResolvedValue([]) },
+      },
+    };
+  }
+
+  it('locks and campus-scopes child links before listing parent excuse letters', async () => {
+    const { tx, queryRaw } = parentReadTx();
+
+    await service(tx).list(CAMPUS, {} as never, parentCaller as never);
+
+    // Queue priority must be applied by PostgreSQL before pagination, not
+    // after the newest-N window has already excluded older pending letters.
+    expect(tx.excuseLetter.findMany).toHaveBeenCalledWith({
+      where: { campusId: CAMPUS, studentId: { in: ['s-1'] } },
+      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+      take: 100,
+    });
+
+    expect(tx.guardian.findFirst).toHaveBeenCalledWith({
+      where: { userId: parentCaller.sub, campusId: CAMPUS },
+      select: { id: true },
+    });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(sql).toContain('INNER JOIN "Student"');
+    expect(sql).toContain('s."campusId"');
+    expect(sql).toContain('FOR KEY SHARE OF gs');
+  });
+
+  it('locks and campus-scopes child links before calculating parent summary', async () => {
+    const { tx, queryRaw } = parentReadTx();
+
+    await service(tx).summary(CAMPUS, parentCaller as never);
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const sql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(sql).toContain('s."campusId"');
+    expect(sql).toContain('FOR KEY SHARE OF gs');
+    expect(tx.excuseLetter.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ campusId: CAMPUS, studentId: { in: ['s-1'] } }) }),
+    );
   });
 });

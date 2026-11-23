@@ -161,6 +161,18 @@ async function main() {
   check('faculty cannot open accounting overview',
     (await call(faculty, '/finance/overview')).status === 403);
 
+  check('payment reference rejects oversized input before persistence',
+    (await call(accounting, '/finance/payments', {
+      method: 'POST',
+      body: {
+        studentId: mariaId,
+        assessmentId: mariaAssessment.id,
+        amount: 1,
+        method: 'CASH',
+        reference: 'R'.repeat(121),
+      },
+    })).status === 400);
+
   // Fee item CRUD and validation.
   const feeItem = requireStatus('accounting can create a fee item',
     await call(accounting, '/finance/fee-items', {
@@ -193,23 +205,47 @@ async function main() {
   const targetSection = sections.find((row) => row.name === 'Amethyst');
   check('academic year and Grade 7 section are available for bulk preview',
     Boolean(activeYearId && targetSection));
+  // Unknown/foreign academic-year IDs must be rejected before either
+  // previewing candidates or starting a bulk assessment write.
+  const invalidYearQuery = '?scope=SECTION&sectionId=unknown-section&academicYearId=foreign-or-unknown-year';
+  check('bulk assessment preview rejects an unknown academic year',
+    (await call(accounting, `/finance/assessments/bulk-preview${invalidYearQuery}`)).status === 404);
+  check('bulk assessment creation rejects an unknown academic year',
+    (await call(accounting, '/finance/assessments/bulk', {
+      method: 'POST',
+      body: {
+        scope: 'SECTION',
+        sectionId: 'unknown-section',
+        academicYearId: 'foreign-or-unknown-year',
+        feeItemIds: [feeItem.id],
+      },
+    })).status === 404);
+
   if (activeYearId && targetSection) {
     const query = `?scope=SECTION&sectionId=${encodeURIComponent(targetSection.id)}&academicYearId=${encodeURIComponent(activeYearId)}`;
     const preview = requireStatus('bulk assessment preview returns target/skip counts',
       await call(accounting, `/finance/assessments/bulk-preview${query}`), [200]);
-    const firstBulk = requireStatus('bulk assessment posts atomically',
-      await call(accounting, '/finance/assessments/bulk', {
-        method: 'POST',
-        body: {
-          scope: 'SECTION',
-          sectionId: targetSection.id,
-          academicYearId: activeYearId,
-          feeItemIds: [feeItem.id],
-        },
-      }), [201]);
-    check('bulk run matches its dry-run preview',
-      firstBulk.created === preview.targets && firstBulk.skipped === preview.skipped,
-      JSON.stringify({ preview, firstBulk }));
+    const bulkPayload = {
+      scope: 'SECTION',
+      sectionId: targetSection.id,
+      academicYearId: activeYearId,
+      feeItemIds: [feeItem.id],
+    };
+    const concurrentBulk = await Promise.all([
+      call(accounting, '/finance/assessments/bulk', { method: 'POST', body: bulkPayload }),
+      call(accounting, '/finance/assessments/bulk', { method: 'POST', body: bulkPayload }),
+    ]);
+    check('overlapping bulk assessment runs both finish without unique-key errors',
+      concurrentBulk.every((response) => response.status === 201),
+      concurrentBulk.map((response) => `${response.status}: ${message(response)}`).join(' | '));
+    if (!concurrentBulk.every((response) => response.status === 201)) {
+      throw new Error('Concurrent bulk assessment requests did not both complete.');
+    }
+    const [firstBulk, secondBulk] = concurrentBulk.map((response) => response.body);
+    check('overlapping bulk runs create each assessment exactly once',
+      firstBulk.created + secondBulk.created === preview.targets &&
+      firstBulk.skipped + secondBulk.skipped === preview.skipped + preview.targets,
+      JSON.stringify({ preview, firstBulk, secondBulk }));
     const retryBulk = requireStatus('bulk assessment can be retried safely',
       await call(accounting, '/finance/assessments/bulk', {
         method: 'POST',
@@ -230,14 +266,24 @@ async function main() {
     row.status === 'PENDING' && personFirstName(row) === 'Angel');
   check('seed includes a pending Angel payment for confirmation', Boolean(pendingAngel));
   if (pendingAngel) {
-    const confirmed = requireStatus('accounting can confirm a pending payment',
-      await call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' }), [201]);
-    check('confirmation changes status and allocates the received amount',
-      confirmed.status === 'CONFIRMED' &&
+    const confirmations = await Promise.all([
+      call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' }),
+      call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' }),
+    ]);
+    const winners = confirmations.filter((response) => response.status === 201);
+    const losers = confirmations.filter((response) => response.status === 404);
+    check('two simultaneous confirmations produce exactly one winner',
+      winners.length === 1 && losers.length === 1,
+      confirmations.map((response) => `${response.status}: ${message(response)}`).join(' | '));
+    const confirmed = winners[0]?.body;
+    check('the winning confirmation changes status and allocates the received amount once',
+      confirmed?.status === 'CONFIRMED' &&
       Math.abs(paymentAllocationTotal(confirmed) - Number(confirmed.amount)) < 0.01,
-      JSON.stringify({ status: confirmed.status, amount: confirmed.amount, allocated: paymentAllocationTotal(confirmed) }));
-    check('a confirmed payment cannot be confirmed a second time',
-      (await call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' })).status === 404);
+      JSON.stringify({ status: confirmed?.status, amount: confirmed?.amount, allocated: paymentAllocationTotal(confirmed ?? {}) }));
+    const afterRace = await call(accounting, `/finance/payments/${pendingAngel.id}/confirm`, { method: 'POST' });
+    check('a payment remains non-confirmable after the concurrent race',
+      afterRace.status === 404,
+      `${afterRace.status}: ${message(afterRace)}`);
   }
 
   // Real recorded payments are immediately confirmed, carry an OR number and
@@ -341,6 +387,21 @@ async function main() {
     (await call(accounting, `/finance/payments?status=VOIDED`)).body
       .some((row) => row.id === voidCandidate.id));
 
+  const duplicateReissue = await call(accounting, '/finance/payments', {
+    method: 'POST',
+    body: {
+      studentId: juanId,
+      assessmentId: juanAssessment.id,
+      amount: 500,
+      method: 'CASH',
+      reissueOfId: voidCandidate.id,
+      note: 'CI duplicate replacement must be rejected',
+    },
+  });
+  check('a voided receipt cannot be reissued more than once',
+    duplicateReissue.status === 409,
+    `status ${duplicateReissue.status}: ${message(duplicateReissue)}`);
+
   // Refund is a separate reversal path: allocations stay for audit, but the
   // statement must immediately stop counting them as paid/covered.
   const juanBeforeRefund = requireStatus('read Juan statement before refund',
@@ -370,6 +431,68 @@ async function main() {
       Number(juanAfterRefund.totals.totalPaidConfirmed)) < 0.01);
   check('refunded receipt remains visible in the statement history',
     juanAfterRefund.payments.some((row) => row.id === refundable.id && row.status === 'REFUNDED'));
+  check('refund response includes an immutable dated refund event',
+    Boolean(refund.refund?.id) &&
+    refund.refund?.paymentId === refundable.id &&
+    Number(refund.refund?.amount) === Number(refundable.amount) &&
+    Number(refund.refund?.amount) === 750 &&
+    Boolean(refund.refund?.refundedAt) &&
+    Boolean(refund.refund?.actorId) &&
+    Boolean(refund.refund?.reason));
+  const duplicateRefund = await call(accounting, `/finance/payments/${refundable.id}/refund`, {
+    method: 'POST',
+    body: { note: 'CI duplicate refund must be rejected.' },
+  });
+  check('a second refund attempt cannot create a duplicate refund event',
+    duplicateRefund.status === 404,
+    `status ${duplicateRefund.status}: ${message(duplicateRefund)}`);
+
+  // Reconcile the actual refund business day. This exercises the persisted
+  // PaymentRefund row through the tenant-scoped collections endpoint, not
+  // merely the pure cash-summary helper.
+  const refundBusinessDay = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(refund.refund.refundedAt));
+  const refundDayReport = requireStatus('collections report loads the refund business day',
+    await call(accounting,
+      `/finance/reports/collections?day=${refundBusinessDay}&orFrom=${encodeURIComponent(refundable.orNumber)}&orTo=${encodeURIComponent(refundable.orNumber)}`),
+    [200]);
+  check('refund business day shows the refund as a separate cash outflow',
+    refundDayReport.refundRows?.some((row) =>
+      row.id === refund.refund.id &&
+      row.paymentId === refundable.id &&
+      row.orNumber === refundable.orNumber &&
+      Number(row.amount) === 750 &&
+      row.refundedAt === refund.refund.refundedAt),
+    JSON.stringify({ day: refundBusinessDay, refundRows: refundDayReport.refundRows }));
+  check('refund business day totals expose gross, refund and net amounts',
+    Number(refundDayReport.totals?.refundedAmount) === 750 &&
+    Number(refundDayReport.totals?.refundCount) === 1 &&
+    Number(refundDayReport.totals?.netAmount) ===
+      Number(refundDayReport.totals?.amount) - 750,
+    JSON.stringify(refundDayReport.totals));
+
+  // The receipt remains gross on its original paidAt business day even after
+  // its status becomes REFUNDED; the refund event is never substituted for it.
+  const receiptBusinessDay = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(refundable.paidAt));
+  const receiptDayReport = requireStatus('collections report loads the original receipt business day',
+    await call(accounting,
+      `/finance/reports/collections?day=${receiptBusinessDay}&orFrom=${encodeURIComponent(refundable.orNumber)}&orTo=${encodeURIComponent(refundable.orNumber)}`),
+    [200]);
+  check('original receipt remains in gross collections after refund',
+    receiptDayReport.rows?.some((row) =>
+      row.id === refundable.id &&
+      row.status === 'REFUNDED' &&
+      Number(row.amount) === 750),
+    JSON.stringify({ day: receiptBusinessDay, rows: receiptDayReport.rows }));
 
   // A dated, OR-filtered collections report is a reconciliation cross-check
   // against the fixture's known August 15 cash receipt.

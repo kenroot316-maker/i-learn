@@ -99,6 +99,96 @@ async function main() {
     throw new Error('The seeded Main Campus admission window/code is missing.');
   }
   const campusCode = mainWindow.campusCode;
+
+  // Registrar window CRUD is exercised only in this disposable seeded CI
+  // database. The synthetic window is intentionally retained until workflow
+  // reseed cleanup; no production or persistent QA data is touched.
+  const windowStart = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const windowEnd = new Date(Date.now() + 37 * 24 * 60 * 60 * 1000);
+  const createdWindowResult = await call(registrar.accessToken, '/admissions/windows', {
+    method: 'POST',
+    body: {
+      name: `CI Window ${Date.now()}`,
+      opensAt: windowStart.toISOString(),
+      closesAt: windowEnd.toISOString(),
+      levelTypes: ['JHS'],
+      academicYearId: mainWindow.academicYearId ?? undefined,
+      submissionCap: 25,
+      status: 'DRAFT',
+      privacyNoticeVersion: 'ci-v1',
+    },
+  });
+  const createdWindow = expectStatus('registrar can create a campus-scoped draft intake window', createdWindowResult, [201]);
+  check('created window preserves its schedule, level, cap and draft state',
+    createdWindow.status === 'DRAFT' &&
+    createdWindow.levelTypes?.includes('JHS') &&
+    createdWindow.submissionCap === 25 &&
+    new Date(createdWindow.closesAt) > new Date(createdWindow.opensAt));
+  const windowUpdate = expectStatus('registrar can update window lifecycle, dates and intake settings',
+    await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+      method: 'PATCH',
+      body: {
+        name: 'CI Window Updated',
+        status: 'OPEN',
+        submissionCap: 30,
+        privacyNoticeVersion: 'ci-v2',
+      },
+    }), [200]);
+  check('window update returns the persisted OPEN state and updated cap',
+    windowUpdate.name === 'CI Window Updated' &&
+    windowUpdate.status === 'OPEN' &&
+    windowUpdate.submissionCap === 30 &&
+    windowUpdate.privacyNoticeVersion === 'ci-v2');
+  const invalidWindowDates = await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+    method: 'PATCH',
+    body: { opensAt: windowEnd.toISOString(), closesAt: windowStart.toISOString() },
+  });
+  check('window updates reject a closing date before the opening date',
+    invalidWindowDates.status === 400,
+    `received ${invalidWindowDates.status}: ${message(invalidWindowDates)}`);
+
+  if (northWindow?.id) {
+    const foreignWindowUpdate = await call(northAdmin.accessToken,
+      `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+        method: 'PATCH',
+        body: { name: 'Cross-campus mutation must fail' },
+      });
+    check('a different campus cannot update a foreign admission window',
+      foreignWindowUpdate.status === 404,
+      `received ${foreignWindowUpdate.status}: ${message(foreignWindowUpdate)}`);
+  } else {
+    check('cross-campus admission-window update test has a seeded North Campus window',
+      false, 'North Campus fixture did not provide an admission window id');
+  }
+
+  const clearedWindow = expectStatus('registrar can clear optional window links and capacity',
+    await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+      method: 'PATCH',
+      body: { academicYearId: null, submissionCap: null, bannerAssetId: null },
+    }), [200]);
+  check('clearing optional window fields persists null values',
+    clearedWindow.academicYearId === null &&
+    clearedWindow.submissionCap === null &&
+    clearedWindow.bannerAssetId === null);
+  expectStatus('registrar can return the synthetic future window to draft after its CRUD checks',
+    await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(createdWindow.id)}`, {
+      method: 'PATCH',
+      body: { status: 'DRAFT' },
+    }), [200]);
+
+  const facultyWindowCreate = await call(faculty.accessToken, '/admissions/windows', {
+    method: 'POST',
+    body: {
+      name: 'Forbidden CI Window',
+      opensAt: windowStart.toISOString(),
+      closesAt: windowEnd.toISOString(),
+      levelTypes: ['JHS'],
+      status: 'DRAFT',
+    },
+  });
+  check('faculty cannot create or mutate registrar intake windows',
+    facultyWindowCreate.status === 403,
+    `received ${facultyWindowCreate.status}: ${message(facultyWindowCreate)}`);
   const wrongCampusCode = 'CI-NOT-A-REAL-CAMPUS-CODE';
   const publicBase = '/admissions/public';
 
@@ -250,17 +340,133 @@ async function main() {
       JSON.stringify(declared));
   }
 
-  const submitted = expectStatus('family can submit after required documents are deferred',
-    await call(null, `${publicBase}/applications/${encodeURIComponent(reference)}/submit`, {
-      method: 'POST',
-      draftToken,
-      body: { consentName: values.guardianName, consentVersion: 'v1' },
-    }), [201]);
+  const submitBody = { consentName: values.guardianName, consentVersion: 'v1' };
+  const submitRace = await Promise.all([
+    call(null, `${publicBase}/applications/${encodeURIComponent(reference)}/submit`, {
+      method: 'POST', draftToken, body: submitBody,
+    }),
+    call(null, `${publicBase}/applications/${encodeURIComponent(reference)}/submit`, {
+      method: 'POST', draftToken, body: submitBody,
+    }),
+  ]);
+  const submitWinners = submitRace.filter((response) => response.status === 201);
+  const submitLosers = submitRace.filter((response) => response.status === 409);
+  check('two simultaneous submissions of one draft create exactly one application submission',
+    submitWinners.length === 1 && submitLosers.length === 1,
+    submitRace.map((response) => `${response.status}: ${message(response)}`).join(' | '));
+  if (submitWinners.length !== 1) {
+    throw new Error('Concurrent application-submit race did not produce exactly one winner.');
+  }
+  const submitted = submitWinners[0].body;
   check('submit returns its reference, tracking secret and SUBMITTED state',
     submitted.reference === reference &&
     typeof submitted.trackingCode === 'string' &&
     submitted.trackingCode.length >= 32 &&
     submitted.status === 'SUBMITTED');
+
+  // Prepare two separate applicants before the final slot is available.
+  // This exercises the shared-window lock, not merely the per-application lock.
+  const capacityApplicants = [];
+  for (const suffix of ['capacity-a', 'capacity-b']) {
+    const created = expectStatus(`family ${suffix} can start a draft before the intake cap is reached`,
+      await call(null, `${publicBase}/applications`, {
+        method: 'POST',
+        body: { campusCode },
+      }), [201]);
+    const applicantValues = {
+      ...values,
+      firstName: `CI ${suffix}`,
+      lastName: `Applicant-${applicantSuffix}-${suffix}`,
+      guardianEmail: `ci-${suffix}-${applicantSuffix}@example.test`,
+    };
+    expectStatus(`family ${suffix} can save its applicant details`,
+      await call(null, `${publicBase}/applications/${encodeURIComponent(created.reference)}`, {
+        method: 'PATCH', draftToken: created.draftToken, body: { values: applicantValues },
+      }), [200]);
+    const view = expectStatus(`family ${suffix} can load its document checklist`,
+      await call(null, `${publicBase}/applications/${encodeURIComponent(created.reference)}`, {
+        draftToken: created.draftToken,
+      }), [200]);
+    for (const item of (view.documents ?? []).filter((doc) => doc.required && doc.mode === 'UPLOAD')) {
+      expectStatus(`family ${suffix} can defer required document ${item.code}`,
+        await call(null,
+          `${publicBase}/applications/${encodeURIComponent(created.reference)}/documents/${encodeURIComponent(item.code)}/defer`,
+          { method: 'POST', draftToken: created.draftToken }), [200]);
+    }
+    const declarationItem = (view.documents ?? []).find((doc) => doc.mode === 'DECLARE');
+    if (declarationItem) {
+      expectStatus(`family ${suffix} can complete declaration ${declarationItem.code}`,
+        await call(null,
+          `${publicBase}/applications/${encodeURIComponent(created.reference)}/documents/${encodeURIComponent(declarationItem.code)}/declare`,
+          { method: 'POST', draftToken: created.draftToken }), [200]);
+    }
+    capacityApplicants.push(created);
+  }
+
+  // Keep a third, untouched draft to prove existing drafts remain usable at
+  // capacity regardless of which competing applicant wins.
+  const inProgressCapacityDraft = expectStatus('a separate family can start a draft before the intake cap is reached',
+    await call(null, `${publicBase}/applications`, {
+      method: 'POST',
+      body: { campusCode },
+    }), [201]);
+
+  // The same-draft race above consumed one slot. Leave exactly one slot for
+  // these two independent applications to compete for.
+  const capacityAfterSubmit = mainWindow.submissions + 2;
+  expectStatus('registrar can set the CI window cap to its submitted count',
+    await call(registrar.accessToken, `/admissions/windows/${encodeURIComponent(mainWindow.id)}`, {
+      method: 'PATCH',
+      body: { submissionCap: capacityAfterSubmit },
+    }), [200]);
+
+  const crossApplicantSubmitRace = await Promise.all(capacityApplicants.map((applicant) =>
+    call(null, `${publicBase}/applications/${encodeURIComponent(applicant.reference)}/submit`, {
+      method: 'POST',
+      draftToken: applicant.draftToken,
+      body: { consentName: 'CI Guardian' },
+    }),
+  ));
+  const crossApplicantWinners = crossApplicantSubmitRace.filter((response) => response.status === 201);
+  const crossApplicantLosers = crossApplicantSubmitRace.filter((response) => response.status === 409);
+  check('two different applicants competing for the final slot produce exactly one submission',
+    crossApplicantWinners.length === 1 && crossApplicantLosers.length === 1,
+    crossApplicantSubmitRace.map((response) => `${response.status}: ${message(response)}`).join(' | '));
+  if (crossApplicantWinners.length !== 1) {
+    throw new Error('Cross-applicant admission-capacity race did not produce exactly one winner.');
+  }
+  const fullWindowLanding = expectStatus('public campus landing remains available when intake is full',
+    await call(null, `${publicBase}/campuses/${encodeURIComponent(campusCode)}`), [200]);
+  check('public landing marks a capacity-exhausted OPEN window as CLOSED',
+    fullWindowLanding.window?.id === mainWindow.id &&
+    fullWindowLanding.window?.state === 'CLOSED',
+    JSON.stringify(fullWindowLanding.window));
+
+  const editableAtCapacity = await call(null,
+    `${publicBase}/applications/${encodeURIComponent(inProgressCapacityDraft.reference)}`, {
+      method: 'PATCH',
+      draftToken: inProgressCapacityDraft.draftToken,
+      body: { values: { firstName: 'Capacity-safe draft edit' } },
+    });
+  check('an existing draft remains editable after the window reaches its submission cap',
+    editableAtCapacity.status === 200 &&
+    editableAtCapacity.body?.values?.firstName === 'Capacity-safe draft edit',
+    `received ${editableAtCapacity.status}: ${message(editableAtCapacity)}`);
+
+  const resumedAtCapacity = await call(null,
+    `${publicBase}/applications/${encodeURIComponent(inProgressCapacityDraft.reference)}`,
+    { draftToken: inProgressCapacityDraft.draftToken });
+  check('an existing draft can still resume with its checklist when the window is full',
+    resumedAtCapacity.status === 200 && Array.isArray(resumedAtCapacity.body?.documents),
+    `received ${resumedAtCapacity.status}: ${message(resumedAtCapacity)}`);
+
+  const fullWindowDraft = await call(null, `${publicBase}/applications`, {
+    method: 'POST',
+    body: { campusCode },
+  });
+  check('full admission window refuses creation of new public drafts',
+    fullWindowDraft.status === 404,
+    `received ${fullWindowDraft.status}: ${message(fullWindowDraft)}`);
 
   const trackingCode = submitted.trackingCode;
   const noTracking = await call(null, `${publicBase}/applications/${encodeURIComponent(reference)}/status`);
@@ -283,6 +489,15 @@ async function main() {
     }), [200]);
   check('successful claim returns only the matching application reference',
     claim.reference === reference);
+
+  if (declaration) {
+    const postSubmitDeclaration = await call(null,
+      `${publicBase}/applications/${encodeURIComponent(reference)}/documents/${encodeURIComponent(declaration.code)}/declare`,
+      { method: 'POST', trackingCode });
+    check('a submitted application cannot be changed using its read-only tracking code',
+      postSubmitDeclaration.status === 409,
+      `received ${postSubmitDeclaration.status}: ${message(postSubmitDeclaration)}`);
+  }
 
   const invalidClaim = await call(null, `${publicBase}/lookup`, {
     method: 'POST',

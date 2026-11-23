@@ -129,23 +129,23 @@ export default function FaithServicePage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Pending review"
-          value={logs.loading ? '—' : totals.pending}
+          value={logs.loading || logs.error ? '—' : totals.pending}
           icon="clock"
           hint="Awaiting a decision"
         />
         <StatCard
           label="Pending hours"
-          value={logs.loading ? '—' : totals.pendingHours}
+          value={logs.loading || logs.error ? '—' : totals.pendingHours}
           icon="clipboard"
         />
         <StatCard
           label="Approved hours"
-          value={logs.loading ? '—' : totals.approvedHours}
+          value={logs.loading || logs.error ? '—' : totals.approvedHours}
           icon="checkCircle"
         />
         <StatCard
           label="Rejected logs"
-          value={logs.loading ? '—' : totals.rejected}
+          value={logs.loading || logs.error ? '—' : totals.rejected}
           icon="x"
         />
       </div>
@@ -167,7 +167,7 @@ export default function FaithServicePage() {
 
       {logs.loading ? (
         <Skeleton className="h-64 rounded-2xl" />
-      ) : rows.length ? (
+      ) : logs.error ? null : rows.length ? (
         <TableWrap>
           <Table>
             <THead>

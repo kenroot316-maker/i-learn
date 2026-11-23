@@ -349,6 +349,8 @@ export interface AggregateInput {
 export interface AggregateRow {
   taskId: string;
   enrollmentId: string;
+  /** Attempt number used to select the newest graded result for this task. */
+  attempt: number;
   /** The graded score, or null when nothing has been graded for this student yet. */
   score: number | null;
   status: SubmissionStatus;
@@ -400,7 +402,23 @@ export function aggregateForEnrollment(
   enrollmentId: string,
   options: { dropLowest?: boolean } = {},
 ): AggregateResult {
-  const byTask = new Map(rows.filter((row) => row.enrollmentId === enrollmentId).map((row) => [row.taskId, row]));
+  const byTask = new Map<string, AggregateRow>();
+  for (const row of rows) {
+    if (row.enrollmentId !== enrollmentId) continue;
+    const current = byTask.get(row.taskId);
+    const rowIsGraded = row.score !== null;
+    const currentIsGraded = current?.score !== null && current !== undefined;
+    // A fresh in-progress resubmission must not erase the last graded mark.
+    // Prefer the newest scored attempt; only use the newest unscored attempt
+    // when the learner has never had a graded attempt for this task.
+    if (
+      !current ||
+      (rowIsGraded && !currentIsGraded) ||
+      (rowIsGraded === currentIsGraded && row.attempt > current.attempt)
+    ) {
+      byTask.set(row.taskId, row);
+    }
+  }
 
   const counted: AggregateTaskLine[] = [];
   const excluded: AggregateResult['excluded'] = [];
@@ -470,6 +488,14 @@ export function aggregateAll(
   return enrollmentIds.map((enrollmentId) =>
     aggregateForEnrollment(tasks, rows, enrollmentId, options),
   );
+}
+
+/**
+ * Stable composite key for a learner accommodation. Excuses are task-specific:
+ * the same learner may be excused from one task but still owe other tasks.
+ */
+export function taskStudentOverrideKey(taskId: string, studentId: string): string {
+  return `${taskId}:${studentId}`;
 }
 
 /* ------------------------------- board counts ------------------------------ */

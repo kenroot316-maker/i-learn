@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -17,8 +18,9 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Role } from '@prisma/client';
-import type { Response } from 'express';
+import { Prisma, Role } from '@prisma/client';
+import type { Request, Response } from 'express';
+import { RateLimiter } from '../../common/rate-limiter';
 import { requireTenantCampusId } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
 import { PrismaService } from '../../common/prisma.service';
@@ -52,9 +54,6 @@ const ADMIN_ROLES: readonly Role[] = [
   Role.DEAN,
 ];
 
-/** Roles that may view coursework files before the Phase 3 ownership rules exist. */
-const STAFF_ROLES: readonly Role[] = [...ADMIN_ROLES, Role.FACULTY];
-
 /** Multer gets a ceiling above our own so the friendly message usually wins. */
 const MULTER_LIMIT = MAX_IMAGE_BYTES + 1024 * 1024;
 
@@ -87,8 +86,12 @@ export class MediaController {
     const resolvedKind = this.resolveKind(kind, req.user);
 
     try {
-      return await withTenant(this.prisma, campusId, (tx) =>
-        this.media.createAsset(tx, campusId, file, resolvedKind, req.user.sub),
+      return await this.media.withAssetCleanup((registerAsset) =>
+        withTenant(this.prisma, campusId, async (tx) => {
+          const asset = await this.media.createAsset(tx, campusId, file, resolvedKind, req.user.sub);
+          registerAsset({ campusId, storageKey: asset.storageKey });
+          return asset;
+        }),
       );
     } catch (error) {
       if (error instanceof BadImageError) throw new BadRequestException(error.message);
@@ -116,10 +119,10 @@ export class MediaController {
     }
     if (requested === 'AVATAR') return requested;
     if (requested === 'TASK_SUBMISSION') {
-      if (caller.role === Role.STUDENT || STAFF_ROLES.includes(caller.role as Role)) {
+      if (caller.role === Role.STUDENT) {
         return requested;
       }
-      throw new BadRequestException('Only a learner may upload a task submission.');
+      throw new BadRequestException('Only the submitting learner may upload a task submission.');
     }
     if (!ADMIN_ROLES.includes(caller.role as Role)) {
       throw new BadRequestException(
@@ -144,21 +147,62 @@ export class MediaController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param('id') id: string, @Req() req: { user: AuthUser }): Promise<void> {
     const campusId = requireTenantCampusId();
-    const asset = await withTenant(this.prisma, campusId, (tx) =>
-      this.media.findInTenant(tx, id),
-    );
-    if (!asset) throw new NotFoundException('Media not found');
+    const asset = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize deletion against task submission attachment checks. The
+      // submission service takes the same row locks before linking an asset.
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${id} FOR UPDATE`;
+      const found = await this.media.findInTenant(tx, id);
+      if (!found || found.kind === 'APPLICANT_DOCUMENT') {
+        throw new NotFoundException('Media not found');
+      }
 
-    const isOwner = asset.uploadedById !== null && asset.uploadedById === req.user.sub;
-    if (!isOwner && !ADMIN_ROLES.includes(req.user.role as Role)) {
-      // Phrase a refusal as absence — existence of someone else's upload is
-      // not information a non-owner non-admin needs.
-      throw new NotFoundException('Media not found');
-    }
+      const isOwner = found.uploadedById !== null && found.uploadedById === req.user.sub;
+      if (!isOwner && !ADMIN_ROLES.includes(req.user.role as Role)) {
+        // Phrase a refusal as absence — existence of someone else's upload is
+        // not information a non-owner non-admin needs.
+        throw new NotFoundException('Media not found');
+      }
 
-    await withTenant(this.prisma, campusId, (tx) =>
-      tx.mediaAsset.delete({ where: { id: asset.id } }),
-    );
+      if (found.kind === 'TASK_SUBMISSION') {
+        const [submissionAttachment, answerAttachment] = await Promise.all([
+          tx.taskSubmission.findFirst({
+            where: { attachments: { array_contains: [found.id] } },
+            select: { id: true },
+          }),
+          tx.taskAnswer.findFirst({
+            where: { fileAssetIds: { has: found.id } },
+            select: { id: true },
+          }),
+        ]);
+        if (submissionAttachment || answerAttachment) {
+          throw new ConflictException('This coursework file is attached to a submission and cannot be deleted.');
+        }
+      }
+
+      // A media row may be referenced by profile, election, or admissions
+      // configuration records as well as coursework. Never leave those
+      // records pointing at deleted bytes. Applicant documents are already
+      // denied above because their lifecycle is managed by admissions.
+      const [
+        personAvatar,
+        userAvatar,
+        electionBanner,
+        candidatePhoto,
+        admissionWindowBanner,
+      ] = await Promise.all([
+        tx.person.findFirst({ where: { photoAssetId: found.id }, select: { id: true } }),
+        tx.user.findFirst({ where: { photoAssetId: found.id }, select: { id: true } }),
+        tx.election.findFirst({ where: { bannerAssetId: found.id }, select: { id: true } }),
+        tx.electionCandidate.findFirst({ where: { photoAssetId: found.id }, select: { id: true } }),
+        tx.admissionWindow.findFirst({ where: { bannerAssetId: found.id }, select: { id: true } }),
+      ]);
+      if (personAvatar || userAvatar || electionBanner || candidatePhoto || admissionWindowBanner) {
+        throw new ConflictException('This media file is in use and cannot be deleted.');
+      }
+
+      await tx.mediaAsset.delete({ where: { id: found.id } });
+      return found;
+    });
     await this.media.removeBytes([asset]);
   }
 
@@ -173,11 +217,13 @@ export class MediaController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   async signedUrl(@Param('id') id: string, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
-    const asset = await withTenant(this.prisma, campusId, (tx) =>
-      this.media.findInTenant(tx, id),
-    );
+    const asset = await withTenant(this.prisma, campusId, async (tx) => {
+      const found = await this.media.findInTenant(tx, id);
+      if (!found) return null;
+      await this.assertVisible(found, req.user, tx);
+      return found;
+    });
     if (!asset) throw new NotFoundException('Media not found');
-    this.assertVisible(asset, req.user);
 
     const token = signMediaToken({ assetId: asset.id, campusId: asset.campusId });
     return {
@@ -198,8 +244,14 @@ export class MediaController {
   async serve(
     @Param('id') id: string,
     @Query('token') token: string | undefined,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
+    // Signed URLs are bearer credentials, but the serving route is still
+    // internet-reachable. Apply a generous per-source ceiling before HMAC,
+    // database, or byte-read work; edge/distributed enforcement is separate.
+    const sourceIp = req.ip || req.socket?.remoteAddress || 'unknown';
+    RateLimiter.check(`media:serve:${sourceIp}`, 300, 60_000);
     const payload = verifyMediaToken(token);
     if (!payload || payload.assetId !== id) {
       throw new NotFoundException('Media not found');
@@ -210,7 +262,7 @@ export class MediaController {
     // without app.tenant_id set (see MediaService.readBytes).
     const found = await withTenant(this.prisma, payload.campusId, async (tx) => {
       const asset = await this.media.findInTenant(tx, id);
-      if (!asset) return null;
+      if (!asset || asset.kind === 'APPLICANT_DOCUMENT') return null;
       return { asset, bytes: await this.media.readBytes(asset, tx) };
     });
     if (!found) throw new NotFoundException('Media not found');
@@ -230,18 +282,43 @@ export class MediaController {
 
   /* ------------------------------- visibility ------------------------------ */
 
-  private assertVisible(
-    asset: { kind: string; uploadedById: string | null },
+  private async assertVisible(
+    asset: { id: string; kind: string; uploadedById: string | null },
     caller: AuthUser,
-  ): void {
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    // Applicant records have a separate, record-bound download route.
+    if (asset.kind === 'APPLICANT_DOCUMENT') throw new NotFoundException('Media not found');
     if (asset.kind === 'AVATAR' || asset.kind === 'CANDIDATE_PHOTO' || asset.kind === 'ELECTION_BANNER') {
       // Campus members may see these. RLS has already confined us to the campus.
       return;
     }
-    // Coursework files: the uploader, or staff. Phase 3 narrows student access
-    // to their own submissions once tasks own these assets.
+    // The uploader may always retrieve their own file.
     if (asset.uploadedById && asset.uploadedById === caller.sub) return;
-    if (STAFF_ROLES.includes(caller.role as Role)) return;
+
+    // Task APIs admit only the assigned faculty member and campus/network
+    // oversight. Media retrieval must enforce the same boundary rather than
+    // treating every staff role as a reader of every learner submission.
+    if (caller.role === Role.SUPER_ADMIN || caller.role === Role.CAMPUS_ADMIN) return;
+    if (asset.kind === 'TASK_SUBMISSION' && caller.role === Role.FACULTY) {
+      const [submissionAttachment, answerAttachment] = await Promise.all([
+        tx.taskSubmission.findFirst({
+          where: {
+            task: { load: { facultyId: caller.sub } },
+            attachments: { array_contains: [asset.id] },
+          },
+          select: { id: true },
+        }),
+        tx.taskAnswer.findFirst({
+          where: {
+            fileAssetIds: { has: asset.id },
+            submission: { task: { load: { facultyId: caller.sub } } },
+          },
+          select: { id: true },
+        }),
+      ]);
+      if (submissionAttachment || answerAttachment) return;
+    }
     throw new NotFoundException('Media not found');
   }
 }

@@ -253,6 +253,34 @@ async function main() {
   }
   ctx.sectionId = ctx.open.sectionId;
   ctx.loadId = ctx.open.loadId;
+
+  const northSessions = await call(north.token, '/attendance/sessions');
+  const foreignClass = (northSessions.body.sessions ?? []).find((row) => row.loadId && row.sectionId);
+  check('the second campus has a class fixture for tenant-boundary testing', Boolean(foreignClass));
+  if (foreignClass) {
+    const foreignLoadOpen = await call(faculty.token, '/attendance/sessions', {
+      method: 'POST',
+      body: { loadId: foreignClass.loadId, date: manilaDay(3), ...BELL },
+    });
+    checkEq('a faculty member cannot resolve a teaching load from another campus', foreignLoadOpen.status, 404);
+    const foreignSectionOpen = await call(faculty.token, '/attendance/sessions', {
+      method: 'POST',
+      body: { sectionId: foreignClass.sectionId, date: manilaDay(3), ...BELL },
+    });
+    checkEq('a faculty member cannot resolve a homeroom section from another campus', foreignSectionOpen.status, 404);
+  }
+  const campusAdminManualMark = await call(campusAdmin.token, '/attendance/mark', {
+    method: 'POST',
+    body: { loadId: ctx.loadId, date: manilaDay(), records: [] },
+  });
+  checkEq('Campus Admin can oversee but cannot manually alter learner attendance',
+    campusAdminManualMark.status, 403);
+  const campusAdminOpenSession = await call(campusAdmin.token, '/attendance/sessions', {
+    method: 'POST',
+    body: { loadId: ctx.loadId, date: manilaDay() },
+  });
+  checkEq('Campus Admin cannot open a faculty roll-call session',
+    campusAdminOpenSession.status, 403);
   checkEq('the seeded session carries a timetable window', ctx.open.startsAt !== null, true);
 
   const students = await call(faculty.token, '/students');
@@ -390,6 +418,24 @@ async function main() {
 
   section('4. Staff badges: one row per day, and the same dedup');
 
+  // User rows have no RLS policy. A globally unique employee number from a
+  // different campus must not resolve inside this campus's scanner tenant.
+  const foreignStaffId = 'verify-foreign-campus-staff';
+  const foreignEmployeeNo = 'VERIFY-NORTH-STAFF-1';
+  sql(hrMain, `DELETE FROM "AttendanceScan" WHERE "idValue" = '${foreignEmployeeNo}' OR "staffUserId" = '${foreignStaffId}'`);
+  sql(hrMain, `DELETE FROM "StaffAttendance" WHERE "userId" = '${foreignStaffId}'`);
+  sql(hrMain, `DELETE FROM "User" WHERE id = '${foreignStaffId}'`);
+  sql(hrNorth, `INSERT INTO "User" (id, email, "passwordHash", name, role, "campusId", "employeeNo")
+    VALUES ('${foreignStaffId}', 'verify-foreign-staff@north.invalid', 'not-a-login-hash', 'Foreign Campus Staff', 'FACULTY', '${hrNorth}', '${foreignEmployeeNo}')`);
+  const foreignStaffScan = await scan(ctx.open.id, foreignEmployeeNo);
+  checkEq('a badge belonging to another campus is UNKNOWN in this campus', foreignStaffScan.body.result, 'UNKNOWN');
+  checkEq('and cannot create a foreign staff attendance row',
+    sql(hrMain, `SELECT count(*)::text FROM "StaffAttendance" WHERE "userId" = '${foreignStaffId}'`), '0');
+  sql(hrMain, `DELETE FROM "AttendanceScan" WHERE "idValue" = '${foreignEmployeeNo}' OR "staffUserId" = '${foreignStaffId}'`);
+  sql(hrMain, `DELETE FROM "StaffAttendance" WHERE "userId" = '${foreignStaffId}'`);
+  sql(hrMain, `DELETE FROM "User" WHERE id = '${foreignStaffId}'`);
+
+
   // The seed already recorded faculty's gate IN this morning, so the identical
   // read now must come back DUPLICATE rather than writing a second row.
   const staffRepeat = await call(faculty.token, '/attendance/staff/scan', {
@@ -438,20 +484,27 @@ async function main() {
 
   // A homeroom session: no loadId. The schema's `@@unique([sectionId, loadId,
   // date])` does NOT constrain this case, because Postgres treats NULLs as
-  // distinct — so if the partial index were missing, this second open would
-  // silently succeed and two boards would run against one roster.
-  const homeroom = await open(
-    { sectionId: ctx.sectionId },
-    { graceMinutes: 15, startsAt: manilaHm(-30), endsAt: manilaHm(30) },
-  );
-  checkEq('a homeroom session opens for the advising teacher', homeroom.loadId, null);
-
-  const homeroomAgain = await call(faculty.token, '/attendance/sessions', {
-    method: 'POST',
-    body: { sectionId: ctx.sectionId, date: manilaDay(), graceMinutes: 15 },
-  });
-  checkEq('opening the same homeroom twice is refused, not silently duplicated',
-    homeroomAgain.status, 409);
+  // distinct. Race two first-time opens to prove the advisory lock protects
+  // the nullable homeroom scope before either transaction can create a row.
+  const homeroomBody = {
+    sectionId: ctx.sectionId,
+    date: manilaDay(),
+    graceMinutes: 15,
+    startsAt: manilaHm(-30),
+    endsAt: manilaHm(30),
+  };
+  const homeroomOpens = await Promise.all([
+    call(faculty.token, '/attendance/sessions', { method: 'POST', body: homeroomBody }),
+    call(faculty.token, '/attendance/sessions', { method: 'POST', body: homeroomBody }),
+  ]);
+  const homeroomWinners = homeroomOpens.filter((response) => response.status === 201);
+  const homeroomLosers = homeroomOpens.filter((response) => response.status === 409);
+  check('two simultaneous homeroom opens produce exactly one session',
+    homeroomWinners.length === 1 && homeroomLosers.length === 1,
+    homeroomOpens.map((response) => `${response.status}: ${errText(response)}`).join(' | '));
+  const homeroom = homeroomWinners[0]?.body;
+  if (!homeroom?.id) throw new Error('Concurrent homeroom-open race did not return the winning session.');
+  checkEq('the winning homeroom session has no subject load', homeroom.loadId, null);
   checkEq('and only one homeroom session exists for it',
     sql(hrMain, `SELECT count(*)::text FROM "AttendanceSession" WHERE "sectionId" = '${ctx.sectionId}' AND "loadId" IS NULL AND "date" = '${manilaDay()}'`),
     '1');

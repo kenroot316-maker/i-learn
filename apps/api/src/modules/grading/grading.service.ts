@@ -102,6 +102,7 @@ interface MapehFamily {
 /** The grading period of a load: one subject, one section, one term. */
 interface GradeScope {
   loadId: string;
+  campusId: string;
   sectionId: string;
   sectionName: string;
   gradeLevel: string;
@@ -145,15 +146,24 @@ export class GradingService {
 
   async sheet(campusId: string, loadId: string, caller: AuthUser) {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, loadId);
+      const scope = await this.resolveScope(tx, campusId, caller, loadId);
+      await this.lockGradebookScope(tx, scope);
       const enrollments = await tx.enrollment.findMany({
-        where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
+        where: { campusId, sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId } },
         include: { student: { include: { person: true } } },
       });
       const ids = enrollments.map((row) => row.id);
       const grades = ids.length
         ? await tx.grade.findMany({
-            where: { subjectId: scope.subjectId, termId: scope.termId, enrollmentId: { in: ids } },
+            where: {
+              campusId,
+              subjectId: scope.subjectId,
+              termId: scope.termId,
+              enrollmentId: { in: ids },
+              enrollment: { campusId, student: { campusId }, section: { campusId } },
+              subject: { campusId },
+              term: { campusId },
+            },
             include: { lockedBy: { select: { name: true } } },
           })
         : [];
@@ -273,9 +283,11 @@ export class GradingService {
 
       // The approval state (C3) rides along with the sheet so the gradebook
       // can badge DRAFT/FINALIZED/REVIEWED/LOCKED from one read.
-      const review = await tx.classRecordReview.findUnique({
+      const review = await tx.classRecordReview.findFirst({
         where: {
-          sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          campusId: scope.campusId,
+          sectionSubjectId: scope.loadId,
+          termId: scope.termId,
         },
       });
       const isLocked = lockStamps.length > 0;
@@ -341,6 +353,10 @@ export class GradingService {
     const componentIds = family.components.map((component) => component.subjectId);
     const finals = await tx.grade.findMany({
       where: {
+        campusId: scope.campusId,
+        enrollment: { campusId: scope.campusId, student: { campusId: scope.campusId }, section: { campusId: scope.campusId } },
+        subject: { campusId: scope.campusId },
+        term: { campusId: scope.campusId },
         subjectId: { in: componentIds },
         termId: scope.termId,
         enrollmentId: { in: enrollmentIds },
@@ -394,7 +410,7 @@ export class GradingService {
         .filter(Boolean)
         .slice(0, 200);
       const subjects = await tx.subject.findMany({
-        where: wanted.length ? { id: { in: wanted } } : {},
+        where: { campusId, ...(wanted.length ? { id: { in: wanted } } : {}) },
         select: {
           id: true,
           code: true,
@@ -432,9 +448,10 @@ export class GradingService {
     for (const entry of dto.entries) wanted.set(`${entry.enrollmentId}:${entry.component}`, entry);
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, dto.loadId);
+      const scope = await this.resolveScope(tx, campusId, caller, dto.loadId);
+      await this.lockGradebookScope(tx, scope);
       const enrollments = await tx.enrollment.findMany({
-        where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
+        where: { campusId, sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId } },
         select: { id: true, studentId: true },
       });
       if (!enrollments.length) {
@@ -445,7 +462,7 @@ export class GradingService {
       await this.assertUnlocked(tx, scope, ids);
 
       const existing = await tx.grade.findMany({
-        where: { subjectId: scope.subjectId, termId: scope.termId, enrollmentId: { in: ids } },
+        where: { campusId: scope.campusId, subjectId: scope.subjectId, termId: scope.termId, enrollmentId: { in: ids } },
       });
       const byKey = new Map(
         existing.map((row) => [`${row.enrollmentId}:${row.component}`, row]),
@@ -458,6 +475,7 @@ export class GradingService {
 
       let saved = 0;
       let cleared = 0;
+      const changes: Array<Record<string, unknown>> = [];
       for (const [key, entry] of wanted) {
         if (!studentByEnrollment.has(entry.enrollmentId)) {
           throw new BadRequestException(
@@ -485,7 +503,7 @@ export class GradingService {
         }
         if (current && rawScore === current.rawScore && baseScore === current.baseScore) continue;
 
-        await tx.grade.upsert({
+        const written = await tx.grade.upsert({
           where: {
             enrollmentId_subjectId_termId_component: {
               enrollmentId: entry.enrollmentId,
@@ -506,27 +524,41 @@ export class GradingService {
             rawScore,
             baseScore,
           },
+          select: { id: true },
+        });
+        changes.push({
+          gradeId: written.id,
+          enrollmentId: entry.enrollmentId,
+          component: entry.component,
+          before: current ? { rawScore: current.rawScore, baseScore: current.baseScore } : null,
+          after: { rawScore, baseScore },
         });
         if (rawScore === null) cleared += 1;
         else saved += 1;
       }
-      return { scope, saved, cleared, submitted: wanted.size, filledBefore };
-    });
-
-    await this.record(campusId, caller, 'grade.scores_saved', 'Grade', result.scope.loadId, {
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      before: {
-        cells: result.submitted,
-        filled: result.filledBefore,
-        empty: result.submitted - result.filledBefore,
-      },
-      after: {
-        saved: result.saved,
-        cleared: result.cleared,
-        untouched: result.submitted - result.saved - result.cleared,
-      },
+      if (changes.length) {
+        // Any score mutation makes the prior approval stale. Keep the gradebook
+        // in DRAFT until the teacher finalizes the revised values and leadership
+        // reviews them again; audit events retain the earlier approval history.
+        await this.invalidateReviewFamily(tx, scope);
+      }
+      await this.recordInTransaction(tx, campusId, caller, 'grade.scores_saved', 'Grade', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        before: {
+          cells: wanted.size,
+          filled: filledBefore,
+          empty: wanted.size - filledBefore,
+        },
+        after: {
+          saved,
+          cleared,
+          untouched: wanted.size - saved - cleared,
+        },
+        changes,
+      });
+      return { scope, saved, cleared, submitted: wanted.size, filledBefore, changes };
     });
     return result;
   }
@@ -539,9 +571,10 @@ export class GradingService {
    */
   async finalize(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, loadId);
+      const scope = await this.resolveScope(tx, campusId, caller, loadId);
+      await this.lockGradebookScope(tx, scope);
       const enrollments = await tx.enrollment.findMany({
-        where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
+        where: { campusId, sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId } },
         include: { student: { include: { person: true } } },
       });
       if (!enrollments.length) {
@@ -551,13 +584,15 @@ export class GradingService {
       await this.assertUnlocked(tx, scope, ids);
 
       const grades = await tx.grade.findMany({
-        where: { subjectId: scope.subjectId, termId: scope.termId, enrollmentId: { in: ids } },
+        where: { campusId: scope.campusId, subjectId: scope.subjectId, termId: scope.termId, enrollmentId: { in: ids } },
       });
 
       // C3 audit context — what the record looked like before the transmute.
-      const reviewBefore = await tx.classRecordReview.findUnique({
+      const reviewBefore = await tx.classRecordReview.findFirst({
         where: {
-          sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          campusId: scope.campusId,
+          sectionSubjectId: scope.loadId,
+          termId: scope.termId,
         },
         select: { status: true },
       });
@@ -690,6 +725,10 @@ export class GradingService {
         const componentIds = family.components.map((component) => component.subjectId);
         const componentFinals = await tx.grade.findMany({
           where: {
+            campusId: scope.campusId,
+            enrollment: { campusId: scope.campusId, student: { campusId: scope.campusId }, section: { campusId: scope.campusId } },
+            subject: { campusId: scope.campusId },
+            term: { campusId: scope.campusId },
             subjectId: { in: componentIds },
             termId: scope.termId,
             enrollmentId: { in: ids },
@@ -793,6 +832,20 @@ export class GradingService {
         },
       });
 
+      await this.recordInTransaction(tx, campusId, caller, 'grade.finalized', 'Grade', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        before: { reviewStatus: reviewBefore?.status ?? ClassRecordReviewStatus.DRAFT, finalGrades: finalGradesBefore },
+        after: {
+          reviewStatus: ClassRecordReviewStatus.FINALIZED,
+          finalGrades: finalized.length,
+          skipped: skipped.length,
+          ...(mapehRollup
+            ? { mapehRolledUp: mapehRollup.rolledUp, mapehSkipped: mapehRollup.skipped.length }
+            : {}),
+        },
+      });
       return {
         scope,
         finalized,
@@ -803,20 +856,6 @@ export class GradingService {
       };
     });
 
-    await this.record(campusId, caller, 'grade.finalized', 'Grade', result.scope.loadId, {
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      before: { reviewStatus: result.reviewBefore, finalGrades: result.finalGradesBefore },
-      after: {
-        reviewStatus: ClassRecordReviewStatus.FINALIZED,
-        finalGrades: result.finalized.length,
-        skipped: result.skipped.length,
-        ...(result.mapeh
-          ? { mapehRolledUp: result.mapeh.rolledUp, mapehSkipped: result.mapeh.skipped.length }
-          : {}),
-      },
-    });
     // In-app notification (PO wave 2.1): leadership sees the submission in
     // their approvals queue without polling. Best-effort — never fails the
     // finalize that already committed.
@@ -849,20 +888,26 @@ export class GradingService {
   /** Freeze the term's grades for this load — no further score edits. */
   async lock(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, loadId);
+      const scope = await this.resolveScope(tx, campusId, caller, loadId);
+      await this.lockGradebookScope(tx, scope);
+      // MAPEH is one learning area: do not freeze a component while a sibling
+      // class record remains unreviewed.
+      await this.assertMapehFamilyReviewed(tx, scope);
       // C3: the freeze is authorized by a REVIEWED record — finalize alone only
       // submits the record for the principal/registrar review.
-      const review = await tx.classRecordReview.findUnique({
+      const review = await tx.classRecordReview.findFirst({
         where: {
-          sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          campusId: scope.campusId,
+          sectionSubjectId: scope.loadId,
+          termId: scope.termId,
         },
         select: { status: true, reviewedByName: true },
       });
       const blocked = lockBlocker(review?.status ?? null);
       if (blocked) throw new ConflictException(blocked);
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
-      const where = this.gradeWhere(scope, ids);
+      const ids = await this.enrollmentIds(tx, campusId, scope.sectionId);
+      const where = this.gradeFamilyWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
         throw new BadRequestException('There are no grades to lock for this term yet.');
@@ -871,6 +916,14 @@ export class GradingService {
       const updated = await tx.grade.updateMany({
         where: { ...where, lockedAt: null },
         data: { lockedAt: new Date(), lockedById: caller.sub },
+      });
+      await this.recordInTransaction(tx, campusId, caller, 'grade.locked', 'Grade', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        before: { reviewStatus: review?.status ?? ClassRecordReviewStatus.DRAFT, lockedRows: lockedBefore },
+        after: { status: 'LOCKED', lockedRows: total },
+        reviewedBy: review?.reviewedByName ?? null,
       });
       return {
         scope,
@@ -882,14 +935,6 @@ export class GradingService {
       };
     });
 
-    await this.record(campusId, caller, 'grade.locked', 'Grade', result.scope.loadId, {
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      before: { reviewStatus: result.reviewStatus, lockedRows: result.lockedBefore },
-      after: { status: 'LOCKED', lockedRows: result.total },
-      reviewedBy: result.reviewedByName,
-    });
     return {
       loadId: result.scope.loadId,
       locked: result.locked,
@@ -907,9 +952,10 @@ export class GradingService {
    */
   async unlock(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, loadId);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
-      const where = this.gradeWhere(scope, ids);
+      const scope = await this.resolveScope(tx, campusId, caller, loadId);
+      await this.lockGradebookScope(tx, scope);
+      const ids = await this.enrollmentIds(tx, campusId, scope.sectionId);
+      const where = this.gradeFamilyWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
         throw new BadRequestException('There are no grades recorded for this term yet.');
@@ -918,17 +964,17 @@ export class GradingService {
         where: { ...where, lockedAt: { not: null } },
         data: { lockedAt: null, lockedById: null },
       });
+      await this.recordInTransaction(tx, campusId, caller, 'grade.unlocked', 'Grade', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        breakGlass: true,
+        before: { lockedRows: updated.count },
+        after: { lockedRows: 0 },
+      });
       return { scope, unlocked: updated.count, total };
     });
 
-    await this.record(campusId, caller, 'grade.unlocked', 'Grade', result.scope.loadId, {
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      breakGlass: true,
-      before: { lockedRows: result.unlocked },
-      after: { lockedRows: 0 },
-    });
     return {
       loadId: result.scope.loadId,
       unlocked: result.unlocked,
@@ -946,13 +992,16 @@ export class GradingService {
    */
   async markReviewed(campusId: string, dto: MarkReviewedDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, dto.sectionSubjectId);
+      const scope = await this.resolveScope(tx, campusId, caller, dto.sectionSubjectId);
+      await this.lockGradebookScope(tx, scope);
       if (dto.termId !== scope.termId) {
         throw new BadRequestException('That teaching load does not belong to this term.');
       }
-      const existing = await tx.classRecordReview.findUnique({
+      const existing = await tx.classRecordReview.findFirst({
         where: {
-          sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
+          campusId: scope.campusId,
+          sectionSubjectId: scope.loadId,
+          termId: scope.termId,
         },
         select: { status: true },
       });
@@ -982,24 +1031,18 @@ export class GradingService {
           reviewedByName: caller.name ?? caller.email,
         },
       });
-      return { review, scope, previous: existing?.status ?? ClassRecordReviewStatus.DRAFT };
-    });
-
-    await this.record(
-      campusId,
-      caller,
-      'grade.review_reviewed',
-      'ClassRecordReview',
-      result.scope.loadId,
-      {
-        subjectCode: result.scope.subjectCode,
-        sectionName: result.scope.sectionName,
-        termCode: result.scope.termCode,
-        before: { status: result.previous },
+      const previous = existing?.status ?? ClassRecordReviewStatus.DRAFT;
+      await this.recordInTransaction(tx, campusId, caller, 'grade.review_reviewed', 'ClassRecordReview', scope.loadId, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        before: { status: previous },
         after: { status: ClassRecordReviewStatus.REVIEWED },
         ...(dto.note ? { note: dto.note.slice(0, 240) } : {}),
-      },
-    );
+      });
+      return { review, scope, previous };
+    });
+
     return {
       sectionSubjectId: result.scope.loadId,
       termId: result.scope.termId,
@@ -1015,8 +1058,8 @@ export class GradingService {
       const pageSize = Math.min(query.pageSize ?? 50, 50);
       const page = Math.max(query.page ?? 1, 1);
       const where: Prisma.ClassRecordReviewWhereInput = query.status
-        ? { status: query.status }
-        : {};
+        ? { campusId, status: query.status }
+        : { campusId };
       const [rows, total] = await Promise.all([
         tx.classRecordReview.findMany({
           where,
@@ -1030,7 +1073,7 @@ export class GradingService {
       const loadIds = [...new Set(rows.map((row) => row.sectionSubjectId))];
       const loads = loadIds.length
         ? await tx.sectionSubject.findMany({
-            where: { id: { in: loadIds } },
+            where: { campusId, id: { in: loadIds } },
             include: {
               subject: { select: { code: true, name: true } },
               section: { select: { name: true } },
@@ -1075,12 +1118,14 @@ export class GradingService {
    */
   async createUnlockRequest(campusId: string, dto: CreateUnlockRequestDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, dto.sectionSubjectId);
+      const scope = await this.resolveScope(tx, campusId, caller, dto.sectionSubjectId);
+      await this.lockGradebookScope(tx, scope);
       if (dto.termId !== scope.termId) {
         throw new BadRequestException('That teaching load does not belong to this term.');
       }
       const duplicate = await tx.gradeUnlockRequest.findFirst({
         where: {
+          campusId: scope.campusId,
           sectionSubjectId: scope.loadId,
           termId: scope.termId,
           status: GradeUnlockStatus.PENDING,
@@ -1093,9 +1138,9 @@ export class GradingService {
         );
       }
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      const ids = await this.enrollmentIds(tx, campusId, scope.sectionId);
       const lockedRows = await tx.grade.count({
-        where: { ...this.gradeWhere(scope, ids), lockedAt: { not: null } },
+        where: { campusId: scope.campusId, ...this.gradeFamilyWhere(scope, ids), lockedAt: { not: null } },
       });
       if (!lockedRows) {
         throw new BadRequestException(
@@ -1113,22 +1158,15 @@ export class GradingService {
           reason: dto.reason.trim(),
         },
       });
+      await this.recordInTransaction(tx, campusId, caller, 'grade.unlock_requested', 'GradeUnlockRequest', request.id, {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        reason: request.reason.slice(0, 160),
+      });
       return { request, scope };
     });
 
-    await this.record(
-      campusId,
-      caller,
-      'grade.unlock_requested',
-      'GradeUnlockRequest',
-      result.request.id,
-      {
-        subjectCode: result.scope.subjectCode,
-        sectionName: result.scope.sectionName,
-        termCode: result.scope.termCode,
-        reason: result.request.reason.slice(0, 160),
-      },
-    );
     // In-app notification (PO wave 2.1): the approvals desk learns there is a
     // new unlock request the moment a teacher files it. Best-effort.
     try {
@@ -1163,7 +1201,7 @@ export class GradingService {
     return withTenant(this.prisma, campusId, async (tx) => {
       const pageSize = Math.min(query.pageSize ?? 50, 50);
       const page = Math.max(query.page ?? 1, 1);
-      const where: Prisma.GradeUnlockRequestWhereInput = {};
+      const where: Prisma.GradeUnlockRequestWhereInput = { campusId };
       if (query.status) where.status = query.status;
       if (query.sectionSubjectId) where.sectionSubjectId = query.sectionSubjectId;
       if (query.termId) where.termId = query.termId;
@@ -1182,7 +1220,7 @@ export class GradingService {
       const loadIds = [...new Set(rows.map((row) => row.sectionSubjectId))];
       const loads = loadIds.length
         ? await tx.sectionSubject.findMany({
-            where: { id: { in: loadIds } },
+            where: { campusId, id: { in: loadIds } },
             include: {
               subject: { select: { code: true, name: true } },
               section: { select: { name: true } },
@@ -1232,19 +1270,22 @@ export class GradingService {
     caller: AuthUser,
   ) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      const requestRows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "GradeUnlockRequest" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', requestId, campusId);
+      if (!requestRows.length) throw new NotFoundException('Unlock request not found');
       const request = await tx.gradeUnlockRequest.findUnique({ where: { id: requestId } });
       if (!request) throw new NotFoundException('Unlock request not found');
       if (request.status !== GradeUnlockStatus.PENDING) {
         throw new ConflictException('This unlock request has already been decided.');
       }
 
-      const scope = await this.resolveScope(tx, caller, request.sectionSubjectId);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      const scope = await this.resolveScope(tx, campusId, caller, request.sectionSubjectId);
+      await this.lockGradebookScope(tx, scope);
+      const ids = await this.enrollmentIds(tx, campusId, scope.sectionId);
 
       let unlocked = 0;
       if (dto.decision === 'APPROVED') {
         const updated = await tx.grade.updateMany({
-          where: { ...this.gradeWhere(scope, ids), lockedAt: { not: null } },
+          where: { campusId: scope.campusId, ...this.gradeFamilyWhere(scope, ids), lockedAt: { not: null } },
           data: { lockedAt: null, lockedById: null },
         });
         unlocked = updated.count;
@@ -1260,6 +1301,27 @@ export class GradingService {
           ...(dto.decisionNote ? { decisionNote: dto.decisionNote } : {}),
         },
       });
+      const auditNames = {
+        subjectCode: scope.subjectCode,
+        sectionName: scope.sectionName,
+        termCode: scope.termCode,
+        requester: decided.requestedByName,
+      };
+      if (dto.decision === 'APPROVED') {
+        await this.recordInTransaction(tx, campusId, caller, 'grade.unlocked_via_request', 'GradeUnlockRequest', requestId, {
+          ...auditNames,
+          unlocked,
+          before: { status: GradeUnlockStatus.PENDING, locked: true },
+          after: { status: GradeUnlockStatus.APPROVED, locked: false },
+        });
+      } else {
+        await this.recordInTransaction(tx, campusId, caller, 'grade.unlock_request_decided', 'GradeUnlockRequest', requestId, {
+          ...auditNames,
+          decision: GradeUnlockStatus.DISMISSED,
+          before: { status: GradeUnlockStatus.PENDING, locked: true },
+          after: { status: GradeUnlockStatus.DISMISSED, locked: true },
+        });
+      }
       return { request: decided, scope, unlocked };
     });
 
@@ -1269,35 +1331,6 @@ export class GradingService {
       termCode: result.scope.termCode,
       requester: result.request.requestedByName,
     };
-    if (dto.decision === 'APPROVED') {
-      await this.record(
-        campusId,
-        caller,
-        'grade.unlocked_via_request',
-        'GradeUnlockRequest',
-        requestId,
-        {
-          ...names,
-          unlocked: result.unlocked,
-          before: { status: GradeUnlockStatus.PENDING, locked: true },
-          after: { status: GradeUnlockStatus.APPROVED, locked: false },
-        },
-      );
-    } else {
-      await this.record(
-        campusId,
-        caller,
-        'grade.unlock_request_decided',
-        'GradeUnlockRequest',
-        requestId,
-        {
-          ...names,
-          decision: GradeUnlockStatus.DISMISSED,
-          before: { status: GradeUnlockStatus.PENDING, locked: true },
-          after: { status: GradeUnlockStatus.DISMISSED, locked: true },
-        },
-      );
-    }
     // In-app notification (PO wave 2.1): the requesting teacher learns the
     // verdict without refreshing the gradebook. Best-effort.
     try {
@@ -1350,17 +1383,28 @@ export class GradingService {
    * `transmuted` belongs to `finalize()` for Basic Ed (it is computed from all
    * three components at once) and is derived on read for College.
    */
-  async pushComponentAggregate(
-    campusId: string,
-    input: PushComponentAggregateInput,
-    caller: AuthUser,
-  ): Promise<PushComponentAggregateResult> {
-    const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const scope = await this.resolveScope(tx, caller, input.loadId);
+  async pushComponentAggregate(campusId: string, input: PushComponentAggregateInput, caller: AuthUser): Promise<PushComponentAggregateResult> {
+    const result = await withTenant(this.prisma, campusId, (tx) => this.pushComponentAggregateInTransaction(tx, campusId, input, caller));
+    return result.value;
+  }
+
+  /** Acquire the complete gradebook/MAPEH load lock set before task locks. */
+  async lockComponentAggregateScope(tx: Tx, campusId: string, loadId: string, caller: AuthUser): Promise<void> {
+    const scope = await this.resolveScope(tx, campusId, caller, loadId);
+    await this.lockGradebookScope(tx, scope);
+  }
+
+  /** Execute the gradebook write inside a caller-owned tenant transaction. */
+  async pushComponentAggregateInTransaction(tx: Tx, campusId: string, input: PushComponentAggregateInput, caller: AuthUser): Promise<{
+    value: PushComponentAggregateResult;
+  }> {
+    const result = await (async () => {
+      const scope = await this.resolveScope(tx, campusId, caller, input.loadId);
+      await this.lockGradebookScope(tx, scope);
       this.assertComponentAllowed(scope, input.component);
 
       const enrollments = await tx.enrollment.findMany({
-        where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
+        where: { campusId, sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId } },
         select: { id: true, studentId: true },
       });
       if (!enrollments.length) {
@@ -1394,21 +1438,22 @@ export class GradingService {
 
       const existing = await tx.grade.findMany({
         where: this.gradeWhere(scope, ids),
-        select: { id: true, enrollmentId: true, component: true },
+        select: { id: true, enrollmentId: true, component: true, rawScore: true, baseScore: true },
       });
-      const byKey = new Map(existing.map((row) => [`${row.enrollmentId}:${row.component}`, row.id]));
+      const byKey = new Map(existing.map((row) => [`${row.enrollmentId}:${row.component}`, row]));
 
       let updated = 0;
       let created = 0;
       const pushed: Array<{ enrollmentId: string; rawScore: number; baseScore: number; percent: number }> = [];
+      const changes: Array<Record<string, unknown>> = [];
 
       for (const entry of input.entries) {
         const key = `${entry.enrollmentId}:${input.component}`;
-        const gradeId = byKey.get(key);
+        const previous = byKey.get(key);
         // `upsert` is safe here and only here: this unique key is entirely
         // non-nullable, so it constrains exactly as written. The nullable-key
         // rule that governs the rest of this codebase does not bite.
-        await tx.grade.upsert({
+        const written = await tx.grade.upsert({
           where: {
             enrollmentId_subjectId_termId_component: {
               enrollmentId: entry.enrollmentId,
@@ -1429,9 +1474,17 @@ export class GradingService {
             rawScore: entry.rawScore,
             baseScore: entry.baseScore,
           },
+          select: { id: true },
         });
-        if (gradeId) updated += 1;
+        if (previous) updated += 1;
         else created += 1;
+        changes.push({
+          gradeId: written.id,
+          enrollmentId: entry.enrollmentId,
+          component: input.component,
+          before: previous ? { rawScore: previous.rawScore, baseScore: previous.baseScore } : null,
+          after: { rawScore: entry.rawScore, baseScore: entry.baseScore },
+        });
         pushed.push({
           enrollmentId: entry.enrollmentId,
           rawScore: entry.rawScore,
@@ -1440,10 +1493,15 @@ export class GradingService {
         });
       }
 
-      return { scope, updated, created, pushed };
-    });
-
-    await this.record(campusId, caller, 'grade.component_pushed', 'Grade', result.scope.loadId, {
+      if (changes.length) {
+        // Any score mutation makes the prior approval stale. Keep the gradebook
+        // in DRAFT until the teacher finalizes the revised values and leadership
+        // reviews them again; audit events retain the earlier approval history.
+        await this.invalidateReviewFamily(tx, scope);
+      }
+      return { scope, updated, created, pushed, changes };
+    })();
+    await this.recordInTransaction(tx, campusId, caller, 'grade.component_pushed', 'Grade', result.scope.loadId, {
       subjectCode: result.scope.subjectCode,
       sectionName: result.scope.sectionName,
       termCode: result.scope.termCode,
@@ -1451,22 +1509,14 @@ export class GradingService {
       sourceTaskId: input.sourceTaskId ?? null,
       updated: result.updated,
       created: result.created,
+      changes: result.changes,
     });
-
-    return {
-      loadId: result.scope.loadId,
-      subjectCode: result.scope.subjectCode,
-      sectionName: result.scope.sectionName,
-      termCode: result.scope.termCode,
-      termId: result.scope.termId,
-      component: input.component,
-      pushed: result.pushed,
-      updated: result.updated,
-      // Rows created rather than updated. Non-zero only when this component had
-      // no entry yet for a learner, which is legitimate — it is the same single
-      // row `saveScores` would have created by hand.
-      created: result.created,
+    const value: PushComponentAggregateResult = {
+      loadId: result.scope.loadId, subjectCode: result.scope.subjectCode, sectionName: result.scope.sectionName,
+      termCode: result.scope.termCode, termId: result.scope.termId, component: input.component,
+      pushed: result.pushed, updated: result.updated, created: result.created,
     };
+    return { value };
   }
 
   /**
@@ -1493,9 +1543,44 @@ export class GradingService {
 
   /* -------------------------------- helpers -------------------------------- */
 
-  private async resolveScope(tx: Tx, caller: AuthUser, loadId: string): Promise<GradeScope> {
-    const load = await tx.sectionSubject.findUnique({
-      where: { id: loadId },
+  /**
+   * A MAPEH parent grade is derived from every component FINAL. Any change to
+   * one component therefore invalidates the approval of the whole family for
+   * that section and term; otherwise a previously reviewed sibling load could
+   * accidentally authorize a stale parent average in reports and portals.
+   */
+  private async invalidateReviewFamily(tx: Tx, scope: GradeScope): Promise<void> {
+    const loadIds = scope.mapehFamily
+      ? (
+          await tx.sectionSubject.findMany({
+            where: {
+              campusId: scope.campusId,
+              sectionId: scope.sectionId,
+              termId: scope.termId,
+              subjectId: { in: scope.mapehFamily.components.map((component) => component.subjectId) },
+            },
+            select: { id: true },
+          })
+        ).map((load) => load.id)
+      : [scope.loadId];
+
+    await tx.classRecordReview.updateMany({
+      where: { campusId: scope.campusId, sectionSubjectId: { in: loadIds }, termId: scope.termId },
+      data: {
+        status: ClassRecordReviewStatus.DRAFT,
+        finalizedById: null,
+        finalizedAt: null,
+        finalizedByName: null,
+        reviewedById: null,
+        reviewedAt: null,
+        reviewedByName: null,
+      },
+    });
+  }
+
+  private async resolveScope(tx: Tx, campusId: string, caller: AuthUser, loadId: string): Promise<GradeScope> {
+    const load = await tx.sectionSubject.findFirst({
+      where: { id: loadId, campusId, section: { campusId }, subject: { campusId }, term: { campusId } },
       include: {
         subject: {
           include: {
@@ -1547,6 +1632,7 @@ export class GradingService {
       : null;
     return {
       loadId: load.id,
+      campusId: load.campusId,
       sectionId: load.sectionId,
       sectionName: load.section.name,
       gradeLevel: load.section.gradeLevel,
@@ -1569,27 +1655,102 @@ export class GradingService {
     };
   }
 
-  private async enrollmentIds(tx: Tx, sectionId: string): Promise<string[]> {
+  private async enrollmentIds(tx: Tx, campusId: string, sectionId: string): Promise<string[]> {
     const rows = await tx.enrollment.findMany({
-      where: { sectionId, status: EnrollmentStatus.ENROLLED },
+      where: { campusId, sectionId, status: EnrollmentStatus.ENROLLED, student: { campusId }, section: { campusId } },
       select: { id: true },
     });
     return rows.map((row) => row.id);
   }
 
   /** Grades of one load in one term — matched by subject + term + enrollment. */
+  /** Serialize grade writes and governance transitions for one load. */
+  private async lockGradebookLoad(tx: Tx, campusId: string, loadId: string): Promise<void> {
+    const rows = await tx.$queryRawUnsafe<Array<{ id: string }>>('SELECT "id" FROM "SectionSubject" WHERE "id" = $1 AND "campusId" = $2 FOR UPDATE', loadId, campusId);
+    if (!rows.length) throw new NotFoundException('Teaching load not found');
+  }
+
+  /**
+   * MAPEH's parent FINAL and family-wide review state span four component
+   * loads. Lock every component load in stable ID order so edits, finalization,
+   * review, and unlock transitions cannot interleave across siblings.
+   */
+  private async lockGradebookScope(tx: Tx, scope: GradeScope): Promise<void> {
+    if (!scope.mapehFamily) {
+      await this.lockGradebookLoad(tx, scope.campusId, scope.loadId);
+      return;
+    }
+    const familyLoads = await tx.sectionSubject.findMany({
+      where: {
+        campusId: scope.campusId,
+        sectionId: scope.sectionId,
+        termId: scope.termId,
+        subjectId: { in: scope.mapehFamily.components.map((component) => component.subjectId) },
+      },
+      select: { id: true },
+    });
+    const loadIds = [...new Set([scope.loadId, ...familyLoads.map((load) => load.id)])].sort();
+    for (const loadId of loadIds) await this.lockGradebookLoad(tx, scope.campusId, loadId);
+  }
+
+  private async assertMapehFamilyReviewed(tx: Tx, scope: GradeScope): Promise<void> {
+    if (!scope.mapehFamily) return;
+    const familyLoads = await tx.sectionSubject.findMany({
+      where: {
+        campusId: scope.campusId,
+        sectionId: scope.sectionId,
+        termId: scope.termId,
+        subjectId: { in: scope.mapehFamily.components.map((component) => component.subjectId) },
+      },
+      select: { id: true, subjectId: true },
+    });
+    const loadBySubject = new Map(familyLoads.map((load) => [load.subjectId, load.id]));
+    const requiredLoadIds = scope.mapehFamily.components.map((component) => loadBySubject.get(component.subjectId));
+    if (requiredLoadIds.some((id) => !id)) {
+      throw new ConflictException('The MAPEH record cannot be locked until every component has a teaching load.');
+    }
+    const reviews = await tx.classRecordReview.findMany({
+      where: { campusId: scope.campusId, sectionSubjectId: { in: requiredLoadIds as string[] }, termId: scope.termId },
+      select: { sectionSubjectId: true, status: true },
+    });
+    const reviewedIds = new Set(
+      reviews.filter((review) => review.status === ClassRecordReviewStatus.REVIEWED)
+        .map((review) => review.sectionSubjectId),
+    );
+    if (requiredLoadIds.some((id) => !id || !reviewedIds.has(id))) {
+      throw new ConflictException('All MAPEH component class records must be reviewed before the learning area can be locked.');
+    }
+  }
+
   private gradeWhere(scope: GradeScope, enrollmentIds: string[]): Prisma.GradeWhereInput {
     return {
+      campusId: scope.campusId,
       subjectId: scope.subjectId,
       termId: scope.termId,
       enrollmentId: { in: enrollmentIds },
+      enrollment: { campusId: scope.campusId, student: { campusId: scope.campusId }, section: { campusId: scope.campusId } },
+      subject: { campusId: scope.campusId },
+      term: { campusId: scope.campusId },
+    };
+  }
+
+  private gradeFamilyWhere(scope: GradeScope, enrollmentIds: string[]): Prisma.GradeWhereInput {
+    if (!scope.mapehFamily) return this.gradeWhere(scope, enrollmentIds);
+    return {
+      campusId: scope.campusId,
+      subjectId: { in: [...scope.mapehFamily.components.map((component) => component.subjectId), scope.mapehFamily.parentSubjectId] },
+      termId: scope.termId,
+      enrollmentId: { in: enrollmentIds },
+      enrollment: { campusId: scope.campusId, student: { campusId: scope.campusId }, section: { campusId: scope.campusId } },
+      subject: { campusId: scope.campusId },
+      term: { campusId: scope.campusId },
     };
   }
 
   private async assertUnlocked(tx: Tx, scope: GradeScope, enrollmentIds: string[]): Promise<void> {
     if (!enrollmentIds.length) return;
     const locked = await tx.grade.findFirst({
-      where: { ...this.gradeWhere(scope, enrollmentIds), lockedAt: { not: null } },
+      where: { campusId: scope.campusId, ...this.gradeFamilyWhere(scope, enrollmentIds), lockedAt: { not: null } },
       select: { id: true },
     });
     if (locked) {
@@ -1616,7 +1777,8 @@ export class GradingService {
     return users.map((user) => user.id);
   }
 
-  private async record(
+  private async recordInTransaction(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
@@ -1624,7 +1786,7 @@ export class GradingService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,
@@ -1634,4 +1796,5 @@ export class GradingService {
       meta,
     });
   }
+
 }

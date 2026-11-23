@@ -32,9 +32,9 @@ export default function StudentGradesPage() {
 
       {grades.loading ? (
         <Skeleton className="h-80 rounded-2xl" />
-      ) : (
-        <GradesView payload={grades.data ?? { terms: [] }} groups={groups} />
-      )}
+      ) : grades.error ? null : grades.data ? (
+        <GradesView payload={grades.data} groups={groups} />
+      ) : null}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import {
   Badge,
@@ -16,6 +16,7 @@ import {
   Textarea,
 } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
+import { RetryButton } from '@/components/portal/retry';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 
@@ -82,6 +83,7 @@ export function ExcuseLetterPanel({ studentId }: { studentId: string }) {
   const [date, setDate] = useState(manilaToday());
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submitInFlightRef = useRef(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -107,12 +109,17 @@ export function ExcuseLetterPanel({ studentId }: { studentId: string }) {
   }
 
   async function submit() {
+    if (submitInFlightRef.current || !date || !reason.trim()) return;
+    submitInFlightRef.current = true;
+    const submittedStudentId = studentId;
+    const submittedDate = date;
+    const submittedReason = reason.trim();
     setSubmitting(true);
     setFormError(null);
     try {
       await api<ExcuseLetterView>('/excuses', {
         method: 'POST',
-        body: JSON.stringify({ studentId, date, reason: reason.trim() }),
+        body: JSON.stringify({ studentId: submittedStudentId, date: submittedDate, reason: submittedReason }),
       });
       setOpen(false);
       setNotice('Excuse submitted — the school will review it shortly.');
@@ -120,6 +127,7 @@ export function ExcuseLetterPanel({ studentId }: { studentId: string }) {
     } catch (e) {
       setFormError(friendlySubmitError(e));
     } finally {
+      submitInFlightRef.current = false;
       setSubmitting(false);
     }
   }
@@ -152,8 +160,9 @@ export function ExcuseLetterPanel({ studentId }: { studentId: string }) {
             <Skeleton className="h-16 rounded-xl" />
           </div>
         ) : resource.error ? (
-          <div className="px-5 pb-5">
+          <div className="space-y-3 px-5 pb-5">
             <ErrorNote>{resource.error}</ErrorNote>
+            <RetryButton onClick={resource.reload} loading={resource.loading} />
           </div>
         ) : letters.length === 0 ? (
           <EmptyState
@@ -209,7 +218,9 @@ export function ExcuseLetterPanel({ studentId }: { studentId: string }) {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          if (!submitInFlightRef.current) setOpen(false);
+        }}
         title="Submit excuse letter"
         sub="The adviser or registrar reviews every excuse before attendance is changed."
         footer={
@@ -217,7 +228,7 @@ export function ExcuseLetterPanel({ studentId }: { studentId: string }) {
             <Button variant="ghost" onClick={() => setOpen(false)} disabled={submitting}>
               Cancel
             </Button>
-            <Button loading={submitting} disabled={!date || !reason.trim()} onClick={() => void submit()}>
+            <Button loading={submitting} disabled={submitting || !date || !reason.trim()} onClick={() => void submit()}>
               Submit
             </Button>
           </>

@@ -97,9 +97,19 @@ npm run db:push -w apps/api
 # 3. optional: demo data (also pushes; skip for a clean production tenant set)
 npm run db:seed -w apps/api
 
-# 4. RLS policies (001) + partial unique indexes (002) — idempotent, both files
+# 4. reviewed additive media-reference migration (safe to retry)
+psql -h "$PGHOST" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 \
+  -f scripts/db/migrations/20261121-media-asset-delete-restrict.sql
+
+# 5. RLS policies (001) + partial unique indexes (002)
 npm run db:rls
 ```
+
+`20261121-media-asset-delete-restrict.sql` makes PostgreSQL reject deletion
+of any media row still referenced by a profile, election, admissions window,
+or applicant document. It changes only those foreign keys; it does not alter
+RLS. Apply it with the direct Neon connection before deploying the matching
+API revision. CI applies the same migration after its disposable schema push.
 
 `scripts/db/apply-rls.mjs` (root `db:rls`) applies `scripts/db/001-rls.sql`
 then `scripts/db/002-indexes.sql` via psql with `ON_ERROR_STOP`; CI runs the

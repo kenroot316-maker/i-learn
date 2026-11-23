@@ -12,17 +12,32 @@ const ME = 'user-me';
 const caller = { sub: 'registrar-user-1', email: 'registrar@aass.local', role: 'REGISTRAR', name: 'Rina Reyes' };
 
 /** A prisma double where withTenant() runs its fn against the same mock tx. */
+let lastTenantTx: Record<string, unknown> | null = null;
+
 function mockPrisma(tx: Record<string, unknown>) {
   return {
-    $transaction: (fn: (mock: unknown) => unknown) =>
-      Promise.resolve(fn({ $executeRaw: async () => 0, ...tx })),
+    $transaction: (fn: (mock: unknown) => unknown) => {
+      const client = { $executeRaw: async () => 0, ...tx };
+      lastTenantTx = client;
+      return Promise.resolve(fn(client));
+    },
   };
 }
 
 const auditWrite = jest.fn().mockResolvedValue(undefined);
+const auditWriteInTransaction = jest.fn().mockResolvedValue(undefined);
+
+beforeEach(() => {
+  auditWrite.mockReset().mockResolvedValue(undefined);
+  auditWriteInTransaction.mockReset().mockResolvedValue(undefined);
+  lastTenantTx = null;
+});
 
 function service(tx: Record<string, unknown>) {
-  return new NotificationsService(mockPrisma(tx) as never, { write: auditWrite } as never);
+  return new NotificationsService(
+    mockPrisma(tx) as never,
+    { write: auditWrite, writeInTransaction: auditWriteInTransaction } as never,
+  );
 }
 
 /* ---------------------------------- emit ----------------------------------- */
@@ -30,7 +45,8 @@ function service(tx: Record<string, unknown>) {
 describe('NotificationsService.emit — the fan-out', () => {
   it('writes one row per recipient (N rows for N users)', async () => {
     const createMany = jest.fn().mockResolvedValue({ count: 3 });
-    const tx = { notification: { createMany } };
+    const findMany = jest.fn().mockResolvedValue([{ id: 'u-1' }, { id: 'u-2' }, { id: 'u-3' }]);
+    const tx = { user: { findMany }, notification: { createMany } };
 
     const written = await service(tx).emit(CAMPUS, ['u-1', 'u-2', 'u-3'], {
       type: 'GRADE_FINALIZED',
@@ -40,6 +56,10 @@ describe('NotificationsService.emit — the fan-out', () => {
 
     expect(written).toBe(3);
     expect(createMany).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['u-1', 'u-2', 'u-3'] }, campusId: CAMPUS, active: true },
+      select: { id: true },
+    });
     const { data } = createMany.mock.calls[0][0];
     expect(data).toHaveLength(3);
     expect(data.map((row: { userId: string }) => row.userId)).toEqual(['u-1', 'u-2', 'u-3']);
@@ -57,7 +77,8 @@ describe('NotificationsService.emit — the fan-out', () => {
 
   it('tolerates an empty recipient list as a no-op', async () => {
     const createMany = jest.fn();
-    const tx = { notification: { createMany } };
+    const findMany = jest.fn();
+    const tx = { user: { findMany }, notification: { createMany } };
 
     const written = await service(tx).emit(CAMPUS, [], {
       type: 'GRADE_FINALIZED',
@@ -68,9 +89,34 @@ describe('NotificationsService.emit — the fan-out', () => {
     expect(createMany).not.toHaveBeenCalled();
   });
 
+  it('excludes inactive and off-campus recipient ids before inserting inbox rows', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ id: 'active-campus-user' }]);
+    const createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = { user: { findMany }, notification: { createMany } };
+
+    const written = await service(tx).emit(
+      CAMPUS,
+      ['active-campus-user', 'inactive-user', 'other-campus-user'],
+      { type: 'ANNOUNCEMENT', title: 'Campus update' },
+    );
+
+    expect(written).toBe(1);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['active-campus-user', 'inactive-user', 'other-campus-user'] },
+        campusId: CAMPUS,
+        active: true,
+      },
+      select: { id: true },
+    });
+    expect(createMany.mock.calls[0][0].data.map((row: { userId: string }) => row.userId))
+      .toEqual(['active-campus-user']);
+  });
+
   it('deduplicates repeated user ids instead of double-notifying', async () => {
     const createMany = jest.fn().mockResolvedValue({ count: 1 });
-    const tx = { notification: { createMany } };
+    const findMany = jest.fn().mockResolvedValue([{ id: 'u-1' }]);
+    const tx = { user: { findMany }, notification: { createMany } };
 
     const written = await service(tx).emit(CAMPUS, ['u-1', 'u-1', 'u-1'], {
       type: 'ANNOUNCEMENT',
@@ -232,7 +278,10 @@ describe('NotificationsService.announce — the campus broadcast', () => {
 
     expect(result).toEqual({ delivered: 3 });
     // Organization-level accounts (no campusId) can never match this query.
-    expect(findMany).toHaveBeenCalledWith({ where: { campusId: CAMPUS }, select: { id: true } });
+    expect(findMany).toHaveBeenCalledWith({
+      where: { campusId: CAMPUS, active: true },
+      select: { id: true },
+    });
     const { data } = createMany.mock.calls[0][0];
     expect(data).toHaveLength(3);
     for (const row of data) {
@@ -240,9 +289,30 @@ describe('NotificationsService.announce — the campus broadcast', () => {
       expect(row.title).toBe('Enrollment for SY 2027 opens Monday');
       expect(row.campusId).toBe(CAMPUS);
     }
-    expect(auditWrite).toHaveBeenCalledWith(
+    expect(auditWriteInTransaction).toHaveBeenCalledWith(
+      lastTenantTx,
       expect.objectContaining({ action: 'notification.announced', entity: 'Notification' }),
     );
+    expect(auditWrite).not.toHaveBeenCalled();
+  });
+
+  it('does not report a notification broadcast when its in-transaction audit append fails', async () => {
+    const auditFailure = new Error('audit append unavailable');
+    auditWriteInTransaction.mockRejectedValueOnce(auditFailure);
+    const findMany = jest.fn().mockResolvedValue([{ id: 'u-1' }]);
+    const createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = { user: { findMany }, notification: { createMany } };
+
+    await expect(
+      service(tx).announce(CAMPUS, { title: 'Campus update' }, caller as never),
+    ).rejects.toBe(auditFailure);
+
+    expect(createMany).toHaveBeenCalledTimes(1);
+    expect(auditWriteInTransaction).toHaveBeenCalledWith(
+      lastTenantTx,
+      expect.objectContaining({ action: 'notification.announced', meta: expect.objectContaining({ delivered: 1 }) }),
+    );
+    expect(auditWrite).not.toHaveBeenCalled();
   });
 
   it('a campus with no users delivers nothing and still audits', async () => {
@@ -254,8 +324,87 @@ describe('NotificationsService.announce — the campus broadcast', () => {
 
     expect(result).toEqual({ delivered: 0 });
     expect(createMany).not.toHaveBeenCalled();
-    expect(auditWrite).toHaveBeenCalledWith(
+    expect(auditWriteInTransaction).toHaveBeenCalledWith(
+      lastTenantTx,
       expect.objectContaining({ action: 'notification.announced', meta: expect.objectContaining({ delivered: 0 }) }),
     );
+    expect(auditWrite).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('NotificationsService.familyUserIds — relationship isolation', () => {
+  it('campus-scopes student and guardian recipients and locks links during lookup', async () => {
+    const queryRaw = jest.fn()
+      .mockResolvedValueOnce([{ userId: 'student-user' }])
+      .mockResolvedValueOnce([
+        { userId: 'parent-user-1' },
+        { userId: 'parent-user-2' },
+      ]);
+    const tx = { $queryRaw: queryRaw };
+
+    const recipients = await service(tx).familyUserIds(CAMPUS, 'student-1');
+
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    const studentSql = (queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?');
+    expect(studentSql).toContain('FROM "Student" s');
+    expect(studentSql).toContain('s."campusId"');
+    expect(studentSql).toContain('FOR SHARE OF s');
+    const guardianSql = (queryRaw.mock.calls[1][0] as TemplateStringsArray).join('?');
+    expect(guardianSql).toContain('INNER JOIN "Guardian"');
+    expect(guardianSql).toContain('INNER JOIN "Student"');
+    expect(guardianSql).toContain('g."campusId"');
+    expect(guardianSql).toContain('s."campusId"');
+    expect(guardianSql).toContain('FOR SHARE OF gs');
+    expect(recipients).toEqual(['student-user', 'parent-user-1', 'parent-user-2']);
+  });
+});
+
+describe('NotificationsService.emitForFamily — atomic relationship delivery', () => {
+  it('holds student and guardian relationship locks through active-user validation and inbox insertion', async () => {
+    const queryRaw = jest.fn()
+      .mockResolvedValueOnce([{ userId: 'student-user' }])
+      .mockResolvedValueOnce([{ userId: 'parent-user' }]);
+    const findMany = jest.fn().mockResolvedValue([
+      { id: 'student-user' },
+      { id: 'parent-user' },
+    ]);
+    const createMany = jest.fn().mockResolvedValue({ count: 2 });
+    const tx = { $queryRaw: queryRaw, user: { findMany }, notification: { createMany } };
+
+    const written = await service(tx).emitForFamily(CAMPUS, 'student-1', {
+      type: 'PAYMENT_RECORDED',
+      title: 'Payment received',
+    });
+
+    expect(written).toBe(2);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    expect((queryRaw.mock.calls[0][0] as TemplateStringsArray).join('?'))
+      .toContain('FOR SHARE OF s');
+    const relationshipSql = (queryRaw.mock.calls[1][0] as TemplateStringsArray).join('?');
+    expect(relationshipSql).toContain('FOR SHARE OF gs, g, s');
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['student-user', 'parent-user'] }, campusId: CAMPUS, active: true },
+      select: { id: true },
+    });
+    expect(createMany).toHaveBeenCalledTimes(1);
+    expect(createMany.mock.calls[0][0].data.map((row: { userId: string }) => row.userId))
+      .toEqual(['student-user', 'parent-user']);
+  });
+
+  it('does not create inbox rows when the student has no linked family accounts', async () => {
+    const queryRaw = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    const findMany = jest.fn();
+    const createMany = jest.fn();
+    const tx = { $queryRaw: queryRaw, user: { findMany }, notification: { createMany } };
+
+    const written = await service(tx).emitForFamily(CAMPUS, 'student-1', {
+      type: 'EXCUSE_DECISION',
+      title: 'Excuse reviewed',
+    });
+
+    expect(written).toBe(0);
+    expect(findMany).not.toHaveBeenCalled();
+    expect(createMany).not.toHaveBeenCalled();
   });
 });

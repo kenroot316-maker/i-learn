@@ -1,6 +1,7 @@
 import { PaymentStatus, Prisma } from '@prisma/client';
-import { ServiceUnavailableException } from '@nestjs/common';
+import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { manilaDayOf } from '../academic/academic.util';
+import { computeOutstandingBalance, remainingPaymentCredit } from '../finance/finance.allocations';
 
 /**
  * Shared tenant-scoped helpers for the community modules (portal, finance,
@@ -13,7 +14,7 @@ export interface AuditActor {
   name?: string;
 }
 
-/** Writes an audit entry inside the current (tenant) transaction. */
+/** Writes an audit entry inside the current transaction with event-time organization scope. */
 export async function audit(
   tx: Prisma.TransactionClient,
   campusId: string | null,
@@ -23,9 +24,25 @@ export async function audit(
   entityId?: string,
   meta?: Record<string, unknown>,
 ): Promise<void> {
+  // Snapshot the organization while the campus/actor row is locked. A later
+  // campus transfer or HR reassignment must not rewrite the event's owner.
+  const organizationRows = campusId
+    ? await tx.$queryRaw<Array<{ organizationId: string }>>`
+        SELECT "organizationId" FROM "Campus" WHERE "id" = ${campusId} FOR SHARE
+      `
+    : await tx.$queryRaw<Array<{ organizationId: string | null }>>`
+        SELECT "organizationId" FROM "User" WHERE "id" = ${actor.sub} FOR SHARE
+      `;
+  if (!organizationRows.length) {
+    throw new ForbiddenException(
+      campusId ? 'Audit campus no longer exists.' : 'Audit actor no longer exists.',
+    );
+  }
+
   await tx.auditLog.create({
     data: {
       campusId,
+      organizationId: organizationRows[0].organizationId,
       userId: actor.sub,
       actorName: actor.name ?? actor.sub,
       action,
@@ -142,33 +159,66 @@ export function round2(value: number): number {
 export const MONEY_EPSILON = 0.005;
 
 /**
- * What the student still owes: assessed total minus the payments that have
- * actually settled. Only CONFIRMED counts — PENDING is not money yet and
- * REFUNDED hands it back — which is the same arithmetic behind the portal's
- * balance figure, so anything the API accepts is something the UI showed room
- * for. Scoped to one assessment when named, otherwise to the whole account.
+ * What the student still owes, reconciled fee-line by fee-line exactly like
+ * the student statement. Only CONFIRMED payments count; legacy receipts are
+ * attributed FIFO, and unlinked account credits apply only account-wide.
+ * Scoped to one assessment when named, otherwise to the whole student account.
  */
 export async function outstandingBalance(
   tx: Prisma.TransactionClient,
   studentId: string,
   assessmentId?: string | null,
 ): Promise<number> {
-  const [assessments, settled] = await Promise.all([
-    tx.assessment.findMany({
-      where: assessmentId ? { id: assessmentId, studentId } : { studentId },
-      select: { total: true },
+  const assessments = await tx.assessment.findMany({
+    where: assessmentId ? { id: assessmentId, studentId } : { studentId },
+    // Keep account-wide FIFO identical to statements and payment allocation.
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: {
+      id: true,
+      items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
+    },
+  });
+  const assessmentIds = assessments.map((assessment) => assessment.id);
+  const assessmentItemIds = assessments.flatMap((assessment) =>
+    assessment.items.map((item) => item.id),
+  );
+
+  const [allocations, legacyPayments] = await Promise.all([
+    tx.paymentAllocation.findMany({
+      where: {
+        assessmentItemId: { in: assessmentItemIds },
+        payment: { studentId, status: PaymentStatus.CONFIRMED },
+      },
+      select: { assessmentItemId: true, amount: true },
     }),
-    tx.payment.aggregate({
-      _sum: { amount: true },
+    tx.payment.findMany({
       where: {
         studentId,
-        ...(assessmentId ? { assessmentId } : {}),
         status: PaymentStatus.CONFIRMED,
+        ...(assessmentId
+          ? { assessmentId }
+          : { OR: [{ assessmentId: { in: assessmentIds } }, { assessmentId: null }] }),
       },
+      orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, assessmentId: true, amount: true, paidAt: true, allocations: { select: { amount: true } } },
     }),
   ]);
-  const assessed = assessments.reduce((sum, row) => sum + row.total, 0);
-  return round2(assessed - (settled._sum.amount ?? 0));
+
+  return computeOutstandingBalance(
+    assessments,
+    allocations.map((allocation) => ({
+      assessmentItemId: allocation.assessmentItemId,
+      amount: allocation.amount,
+      paymentStatus: PaymentStatus.CONFIRMED,
+    })),
+    legacyPayments.map((payment) => ({
+      id: payment.id,
+      assessmentId: payment.assessmentId,
+      amount: remainingPaymentCredit(payment.amount, payment.allocations.map((row) => row.amount)),
+      paidAt: payment.paidAt,
+    })),
+    assessmentId,
+  );
 }
 
 /** Parse a YYYY-MM-DD string as a local-timezone Date, or throw. */

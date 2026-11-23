@@ -127,6 +127,45 @@ async function main() {
   check('Nenita cannot open Luz’s child by guessing the student id',
     (await call(parent2.token, `/portal/children/${encodeURIComponent(mariaId)}`)).status === 404);
 
+  // Payment privacy and settlement race: use only the disposable seeded CI
+  // assessment. A foreign parent must not even create a pending receipt, and
+  // two confirmations of one owned receipt must settle it exactly once.
+  const mariaAssessment = mariaDetail.finance?.assessments?.find((item) => item.balance >= 0.01);
+  if (mariaAssessment?.id) {
+    const foreignPayment = await call(parent2.token, '/portal/me/payments', {
+      method: 'POST',
+      body: { assessmentId: mariaAssessment.id, amount: 0.01, method: 'GCASH' },
+    });
+    check('a different family cannot create a portal payment against Maria’s assessment',
+      foreignPayment.status === 404,
+      `status=${foreignPayment.status} ${message(foreignPayment)}`);
+
+    const pendingPortalPayment = requireStatus(
+      'Luz can create a small pending portal payment for her own child',
+      await call(parent.token, '/portal/me/payments', {
+        method: 'POST',
+        body: { assessmentId: mariaAssessment.id, amount: 0.01, method: 'GCASH' },
+      }),
+      [201],
+    );
+    check('portal payment is pending and has a receipt identifier',
+      pendingPortalPayment.status === 'PENDING' &&
+      typeof pendingPortalPayment.id === 'string' &&
+      pendingPortalPayment.id.length > 0);
+
+    const confirmations = await Promise.all([
+      call(parent.token, `/portal/me/payments/${encodeURIComponent(pendingPortalPayment.id)}/confirm`, { method: 'POST' }),
+      call(parent.token, `/portal/me/payments/${encodeURIComponent(pendingPortalPayment.id)}/confirm`, { method: 'POST' }),
+    ]);
+    const successCount = confirmations.filter((response) => response.status === 201).length;
+    const rejectedCount = confirmations.filter((response) => [404, 409].includes(response.status)).length;
+    check('concurrent portal confirmation settles one receipt exactly once',
+      successCount === 1 && rejectedCount === 1,
+      JSON.stringify(confirmations.map((response) => ({ status: response.status, message: message(response) }))));
+  } else {
+    console.log('  SKIP  portal payment race — seeded Maria assessment has no outstanding balance');
+  }
+
   const mariaProfile = requireStatus(
     'Maria can load her own student portal profile',
     await call(maria.token, '/portal/me'),
@@ -135,6 +174,21 @@ async function main() {
   check('student self-service resolves only Maria’s own profile',
     mariaProfile.student?.id === mariaId &&
     mariaProfile.student?.firstName === 'Maria');
+
+  const mariaSchedule = requireStatus(
+    'Maria can load her own student portal schedule',
+    await call(maria.token, '/portal/me/schedule'),
+    [200],
+  );
+  check('student schedule is returned as a structured term/section payload',
+    Object.prototype.hasOwnProperty.call(mariaSchedule, 'term') &&
+    Object.prototype.hasOwnProperty.call(mariaSchedule, 'section') &&
+    Array.isArray(mariaSchedule.rows));
+
+  check('a student cannot use the parent child-list endpoint',
+    (await call(maria.token, '/portal/children')).status === 403);
+  check('a student cannot open a parent child-detail route',
+    (await call(maria.token, `/portal/children/${encodeURIComponent(mariaId)}`)).status === 403);
 
   /* ------------------------------- Excuse filing ----------------------------- */
 

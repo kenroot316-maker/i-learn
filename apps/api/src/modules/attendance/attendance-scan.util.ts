@@ -118,10 +118,22 @@ export function judgeScan(
  * NULL keys are distinct, so a keyless ledger row is deliberately free-form,
  * and every row we DO deduplicate carries a key.
  */
+export function dedupKeyFor(sessionId: string, personId: string, kind: ScanKind): string;
+export function dedupKeyFor(
+  sessionId: null,
+  personId: string,
+  kind: ScanKind,
+  dateKey: string,
+): string;
 export function dedupKeyFor(
   sessionId: string | null,
   personId: string,
   kind: ScanKind,
+  dateKey?: string,
 ): string {
-  return `${sessionId ?? 'gate'}:${personId}:${kind}`;
+  // A class scan is unique within its session. A gate scan has no session,
+  // so its event identity must include the Manila calendar day; otherwise one
+  // accepted scan would block that staff member's future attendance forever.
+  const scope = sessionId ?? `gate:${dateKey}`;
+  return `${scope}:${personId}:${kind}`;
 }

@@ -51,9 +51,13 @@ export default function AuditLogPage() {
 
   const [selected, setSelected] = useState<AuditRow | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setError(null);
     (async () => {
       try {
         const data = await api<AuditRow[]>('/audit?limit=500');
@@ -103,6 +107,20 @@ export default function AuditLogPage() {
       return true;
     });
   }, [rows, query, entityFilter, actionFilter, campusFilter]);
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const visibleRows = useMemo(
+    () => filtered.slice((page - 1) * pageSize, page * pageSize),
+    [filtered, page, pageSize],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, entityFilter, actionFilter, campusFilter, pageSize]);
+
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
 
   const hasFilters = !!query.trim() || !!entityFilter || !!actionFilter || !!campusFilter;
 
@@ -205,7 +223,7 @@ export default function AuditLogPage() {
 
       {loading ? (
         <Skeleton className="h-72 rounded-2xl" />
-      ) : filtered.length === 0 ? (
+      ) : error && rows.length === 0 ? null : filtered.length === 0 ? (
         <Card>
           <EmptyState
             icon="shield"
@@ -238,7 +256,7 @@ export default function AuditLogPage() {
               </TR>
             </THead>
             <TBody>
-              {filtered.map((row) => (
+              {visibleRows.map((row) => (
                 <TR
                   key={row.id}
                   // The row is the affordance: every recorded entry can be
@@ -274,6 +292,47 @@ export default function AuditLogPage() {
           </Table>
         </TableWrap>
       )}
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[12px] text-ink-3" aria-live="polite">
+          {filtered.length === 0
+            ? 'No entries to display'
+            : `Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, filtered.length)} of ${filtered.length} entries`}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-28">
+            <Select
+              aria-label="Rows per page"
+              value={String(pageSize)}
+              onChange={(event) => setPageSize(Number(event.target.value))}
+            >
+              <option value="10">10 rows</option>
+              <option value="25">25 rows</option>
+              <option value="50">50 rows</option>
+              <option value="100">100 rows</option>
+            </Select>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={page <= 1}
+            onClick={() => setPage((current) => Math.max(1, current - 1))}
+          >
+            Previous
+          </Button>
+          <span className="min-w-20 text-center text-[12px] tabular-nums text-ink-2">
+            Page {page} of {pageCount}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={page >= pageCount}
+            onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+          >
+            Next
+          </Button>
+        </div>
+      </div>
 
       <AuditDetailDrawer row={selected} campusName={selected?.campusId ? campusName.get(selected.campusId) : undefined} onClose={() => setSelected(null)} />
     </>

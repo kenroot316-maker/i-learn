@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { RateLimiter } from '../../common/rate-limiter';
 import { AuthController } from './auth.controller';
@@ -19,13 +19,15 @@ describe('AuthController self-service password change', () => {
   };
 
   const prisma = {
+    $transaction: jest.fn(),
     user: {
       findUnique: jest.fn(),
-      update: jest.fn(),
+      updateMany: jest.fn(),
     },
   };
   const jwt = { signAsync: jest.fn() };
-  const audit = { write: jest.fn() };
+  const transactionClient = { user: { updateMany: jest.fn() } };
+  const audit = { write: jest.fn(), writeInTransaction: jest.fn() };
   let controller: AuthController;
 
   const request = {
@@ -43,8 +45,11 @@ describe('AuthController self-service password change', () => {
     jest.clearAllMocks();
     user.passwordHash = await bcrypt.hash(currentPassword, 10);
     prisma.user.findUnique.mockResolvedValue({ ...user });
-    prisma.user.update.mockResolvedValue({ id: user.id });
+    prisma.user.updateMany.mockResolvedValue({ count: 1 });
+    transactionClient.user.updateMany = prisma.user.updateMany;
+    prisma.$transaction = jest.fn(async (operation: (tx: typeof transactionClient) => unknown) => operation(transactionClient));
     audit.write.mockResolvedValue(undefined);
+    audit.writeInTransaction.mockResolvedValue(undefined);
     controller = new AuthController(prisma as never, jwt as never, audit as never);
   });
 
@@ -116,13 +121,20 @@ describe('AuthController self-service password change', () => {
         campusId: true,
         active: true,
         passwordHash: true,
+        sessionGeneration: true,
       },
     });
-    const update = prisma.user.update.mock.calls[0][0];
-    expect(update.where).toEqual({ id: request.user.sub });
+    const update = prisma.user.updateMany.mock.calls[0][0];
+    expect(update.where).toEqual({
+      id: request.user.sub,
+      active: true,
+      passwordHash: user.passwordHash,
+      sessionGeneration: user.sessionGeneration,
+    });
     expect(await bcrypt.compare(newPassword, update.data.passwordHash)).toBe(true);
     expect(update.data.passwordHash).not.toBe(newPassword);
-    expect(audit.write).toHaveBeenCalledWith({
+    expect(update.data.sessionGeneration).toEqual({ increment: 1 });
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(transactionClient, {
       campusId: null,
       userId: request.user.sub,
       actorName: user.name,
@@ -131,8 +143,44 @@ describe('AuthController self-service password change', () => {
       entityId: request.user.sub,
       meta: { method: 'self-service' },
     });
-    expect(JSON.stringify(audit.write.mock.calls)).not.toContain(currentPassword);
-    expect(JSON.stringify(audit.write.mock.calls)).not.toContain(newPassword);
+    expect(JSON.stringify(audit.writeInTransaction.mock.calls)).not.toContain(currentPassword);
+    expect(JSON.stringify(audit.writeInTransaction.mock.calls)).not.toContain(newPassword);
+  });
+
+  it('rejects a stale password change if a reset, deactivation, or competing change wins first', async () => {
+    prisma.user.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(
+      controller.changePassword({ currentPassword, newPassword }, request),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(prisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        id: user.id,
+        active: true,
+        passwordHash: user.passwordHash,
+        sessionGeneration: user.sessionGeneration,
+      },
+    }));
+    expect(audit.writeInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rolls back the password change when the audit append fails', async () => {
+    audit.writeInTransaction.mockRejectedValueOnce(new Error('audit store unavailable'));
+
+    await expect(
+      controller.changePassword({ currentPassword, newPassword }, request),
+    ).rejects.toThrow('audit store unavailable');
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.user.updateMany).toHaveBeenCalledTimes(1);
+    expect(audit.writeInTransaction).toHaveBeenCalledWith(
+      transactionClient,
+      expect.objectContaining({
+        action: 'user.password_changed',
+        entityId: user.id,
+      }),
+    );
   });
 
   it('rejects an incorrect current password without writing a new hash', async () => {
@@ -143,7 +191,7 @@ describe('AuthController self-service password change', () => {
       ),
     ).rejects.toBeInstanceOf(UnauthorizedException);
 
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
   });
 
@@ -159,7 +207,7 @@ describe('AuthController self-service password change', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
 
   it('rejects reusing the current password', async () => {
@@ -170,7 +218,7 @@ describe('AuthController self-service password change', () => {
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
 
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
   });
 
@@ -183,7 +231,7 @@ describe('AuthController self-service password change', () => {
       controller.changePassword({ currentPassword, newPassword }, request),
     ).rejects.toBeInstanceOf(HttpException);
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
   });
 
@@ -198,7 +246,7 @@ describe('AuthController self-service password change', () => {
       controller.changePassword({ currentPassword, newPassword }, request),
     ).rejects.toBeInstanceOf(UnauthorizedException);
 
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
   });
 });

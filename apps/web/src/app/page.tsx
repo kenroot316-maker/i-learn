@@ -1,67 +1,75 @@
 import Link from 'next/link';
 import { MODULES, PHASES, ROLE_LABELS } from '@aass/shared';
-import { Badge, Card } from '@/components/ui';
-import { Icon } from '@/components/icons';
+import { Badge } from '@/components/ui';
+
+const PLATFORM_AREAS = [
+  {
+    title: 'People and identity',
+    detail: 'Students, families, teachers, staff, and role-based access',
+  },
+  {
+    title: 'Academic delivery',
+    detail: 'Enrollment, class schedules, attendance, learning, and grades',
+  },
+  {
+    title: 'Campus operations',
+    detail: 'Admissions, finance, records, governance, and reporting',
+  },
+  {
+    title: 'School community',
+    detail: 'Family communication, announcements, and faith formation',
+  },
+];
 
 const DIFFERENTIATORS = [
   {
-    icon: 'graduationCap' as const,
-    title: 'One engine, three levels',
-    body: 'Basic Ed (grades, quarters, written work, performance tasks, quarterly assessments) and College (programs, semesters, units, general weighted average) run on one academic engine — no forks.',
+    number: '01',
+    title: 'One academic model',
+    body: 'Junior High School, Senior High School, and College follow one level-aware academic foundation, with the right terms, grading, and records for each school level.',
   },
   {
-    icon: 'docText' as const,
-    title: 'DepEd-aligned school forms',
-    body: 'Print the student masterlist, daily attendance record, report cards, permanent records and promotion reports straight from live school data — no more manual forms.',
+    number: '02',
+    title: 'Records that stay connected',
+    body: 'Attendance, learner records, grades, enrollment, and school forms work from the same school data instead of separate spreadsheets and disconnected tools.',
   },
   {
-    icon: 'sparkle' as const,
-    title: 'Faith formation, configurable — not forked',
-    body: 'Catholic campuses get the full Faith Formation suite under strict data-ethics controls; non-Catholic campuses flip one toggle.',
+    number: '03',
+    title: 'Campus-aware by design',
+    body: 'School networks can manage multiple campuses while each campus works within its own roles, features, and data permissions.',
   },
   {
-    icon: 'calendar' as const,
-    title: 'Built for the Philippine calendar',
-    body: 'Foundation lands before enrollment season (Mar–May); Academic Core lands before first-quarter grade submission. The campus runs on I-LEARN, not around it.',
+    number: '04',
+    title: 'A workspace for every role',
+    body: 'Administrators, registrars, faculty, students, parents, and finance teams each have a focused workspace with access shaped by their responsibilities.',
   },
 ];
 
 export default function LandingPage() {
   return (
-    <div className="min-h-screen bg-white">
-      {/* Site nav */}
+    <div className="min-h-screen bg-canvas text-ink">
       <header className="sticky top-0 z-40 border-b border-hairline bg-white">
-        <nav className="mx-auto flex h-11 max-w-[1024px] items-center justify-between px-6">
-          <Link href="/" className="text-[15px] font-semibold tracking-tight">
-            I-LEARN
+        <nav className="mx-auto flex h-16 max-w-[1180px] items-center justify-between gap-4 px-5 sm:px-8">
+          <Link href="/" className="flex min-w-0 flex-col leading-tight">
+            <span className="text-[18px] font-bold tracking-[-0.035em] text-brand">I-LEARN</span>
+            <span className="mt-0.5 text-[9px] font-semibold tracking-[0.14em] text-ink-3 uppercase">
+              School operations platform
+            </span>
           </Link>
-          <div className="hidden items-center gap-8 text-[12px] text-ink-2 sm:flex">
-            <a href="#platform" className="transition-colors hover:text-ink">
-              Platform
-            </a>
-            <a href="#modules" className="transition-colors hover:text-ink">
-              Modules
-            </a>
-            <a href="#phases" className="transition-colors hover:text-ink">
-              Roadmap
-            </a>
+          <div className="hidden items-center gap-7 text-[13px] font-semibold text-ink-2 md:flex">
+            <a href="#platform" className="transition-colors hover:text-accent">Platform</a>
+            <a href="#modules" className="transition-colors hover:text-accent">Modules</a>
+            <a href="#roles" className="transition-colors hover:text-accent">Roles</a>
           </div>
-          <div className="flex items-center gap-4">
-            {/*
-              The applicant portal's way in for desktop. It is `hidden ... sm:inline`
-              because the header is the tightest row on the page and the hero line
-              below covers the phone case — adding it here at phone width would put
-              a third element in a row that is already close to 400px.
-            */}
+          <div className="flex shrink-0 items-center gap-4">
             <Link
               href="/apply"
-              className="hidden text-[12px] font-medium text-accent transition-opacity hover:opacity-75 sm:inline"
+              className="hidden text-[13px] font-semibold text-accent transition-colors hover:text-accent-hover sm:inline"
             >
-              Apply
+              Apply for admission
             </Link>
             <Link
               href="/sign-in"
-              className="rounded-full bg-ink px-4 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-black"
+              className="inline-flex h-10 items-center justify-center rounded-lg bg-brand px-4 text-[13px] font-semibold text-white transition-colors hover:bg-brand-strong"
             >
               Sign in
             </Link>
@@ -69,141 +77,189 @@ export default function LandingPage() {
         </nav>
       </header>
 
-      {/* Hero */}
-      <section className="px-6 pt-24 pb-20 text-center sm:pt-32">
-        <p className="text-[13px] font-semibold tracking-[0.12em] text-accent uppercase">
-          Multi-tenant · Cloud SaaS · Philippines
-        </p>
-        <h1 className="mx-auto mt-4 max-w-3xl text-[44px] leading-[1.07] font-semibold tracking-tight text-ink sm:text-[56px]">
-          One platform. Every level. Smart school operations.
-        </h1>
-        <p className="mx-auto mt-5 max-w-2xl text-[19px] leading-relaxed text-ink-2">
-          Junior High School, Senior High School, and College on one level-type-driven
-          engine — for Catholic and non-Catholic school networks alike. Enterprise
-          governance, DepEd/CHED compliance, and AI-assisted operations across every campus.
-        </p>
-        <div className="mt-8 flex items-center justify-center gap-6">
-          <Link
-            href="/sign-in"
-            className="inline-flex h-12 items-center rounded-full bg-ink px-6 text-[15px] font-medium text-white transition-colors hover:bg-black"
-          >
-            Open the portal
-          </Link>
-          <a
-            href="#platform"
-            className="text-[15px] font-medium text-accent transition-opacity hover:opacity-75"
-          >
-            Learn more&nbsp;&rsaquo;
-          </a>
-        </div>
-        {/*
-          The M4 applicant portal is the one surface here a signed-out *family* uses,
-          and until this line existed it was reachable only by typing the URL. It sits
-          below the CTA row rather than inside it: a third button would push that row
-          past 400px, and the two audiences are genuinely different — staff sign in,
-          families apply.
-        */}
-        <p className="mt-6 text-[14px] text-ink-2">
-          Enrolling a new student?{' '}
-          <Link href="/apply" className="font-medium text-accent hover:opacity-75">
-            Start an admission application&nbsp;&rsaquo;
-          </Link>
-        </p>
-      </section>
+      <main>
+        <section className="border-b border-hairline bg-canvas px-5 py-14 sm:px-8 sm:py-20">
+          <div className="mx-auto grid max-w-[1180px] items-center gap-12 lg:grid-cols-[minmax(0,1.12fr)_minmax(320px,0.88fr)] lg:gap-16">
+            <div className="max-w-[680px]">
+              <p className="text-[11px] font-bold tracking-[0.15em] text-accent uppercase">
+                Built for Philippine schools
+              </p>
+              <h1 className="mt-5 max-w-[660px] text-[42px] leading-[1.08] font-bold tracking-[-0.04em] text-brand sm:text-[54px]">
+                School operations, brought together.
+              </h1>
+              <p className="mt-6 max-w-[610px] text-[16px] leading-8 text-ink-2 sm:text-[18px]">
+                I-LEARN connects the people, academic work, and daily operations of a school in
+                one dependable platform for Junior High School, Senior High School, and College.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center gap-3">
+                <Link
+                  href="/sign-in"
+                  className="inline-flex h-11 items-center justify-center rounded-lg bg-brand px-5 text-[14px] font-semibold text-white transition-colors hover:bg-brand-strong"
+                >
+                  Open the portal
+                </Link>
+                <a
+                  href="#platform"
+                  className="inline-flex h-11 items-center justify-center rounded-lg border border-hairline bg-white px-5 text-[14px] font-semibold text-brand transition-colors hover:bg-surface"
+                >
+                  Explore the platform
+                </a>
+              </div>
+              <p className="mt-5 text-[13px] text-ink-2">
+                Enrolling a new student?{' '}
+                <Link href="/apply" className="font-semibold text-accent hover:text-accent-hover">
+                  Start an admission application
+                </Link>
+              </p>
+            </div>
 
-      {/* Differentiators */}
-      <section id="platform" className="bg-surface px-6 py-20">
-        <div className="mx-auto max-w-[1024px]">
-          <h2 className="text-center text-[32px] font-semibold tracking-tight">
-            Built for how Philippine schools actually run
-          </h2>
-          <p className="mx-auto mt-3 max-w-xl text-center text-[17px] text-ink-2">
-            Four decisions that make I-LEARN different from a generic school app.
-          </p>
-          <div className="mt-10 grid gap-4 sm:grid-cols-2">
-            {DIFFERENTIATORS.map((d) => (
-              <Card key={d.title} className="p-6">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface text-ink">
-                  <Icon name={d.icon} className="h-5 w-5" />
+            <div className="rounded-2xl border border-hairline bg-white p-6 shadow-panel sm:p-7">
+              <div className="flex items-start justify-between gap-4 border-b border-hairline pb-5">
+                <div>
+                  <p className="text-[10px] font-bold tracking-[0.14em] text-accent uppercase">
+                    One connected system
+                  </p>
+                  <h2 className="mt-2 text-[20px] font-bold tracking-tight text-brand">
+                    The whole school in view
+                  </h2>
                 </div>
-                <h3 className="mt-4 text-[17px] font-semibold tracking-tight">{d.title}</h3>
-                <p className="mt-2 text-[15px] leading-relaxed text-ink-2">{d.body}</p>
-              </Card>
-            ))}
+                <span className="rounded-md bg-brand-subtle px-2.5 py-1 text-[11px] font-bold tracking-wide text-brand">
+                  I-LEARN
+                </span>
+              </div>
+              <div className="divide-y divide-hairline">
+                {PLATFORM_AREAS.map((area) => (
+                  <div key={area.title} className="py-4 first:pt-5 last:pb-1">
+                    <h3 className="text-[14px] font-bold text-brand">{area.title}</h3>
+                    <p className="mt-1 text-[13px] leading-6 text-ink-2">{area.detail}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-5 border-t border-hairline pt-4">
+                <p className="text-[11px] font-semibold tracking-[0.08em] text-ink-3 uppercase">
+                  One platform · Role-based access · Campus-aware records
+                </p>
+              </div>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* Modules */}
-      <section id="modules" className="px-6 py-20">
-        <div className="mx-auto max-w-[1024px]">
-          <h2 className="text-center text-[32px] font-semibold tracking-tight">
-            Modules
-          </h2>
-          <p className="mx-auto mt-3 max-w-xl text-center text-[17px] text-ink-2">
-            Every module in the platform, with its delivery status.
-          </p>
-          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {MODULES.map((m) => (
-              <Card key={m.id} className="p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[15px] font-semibold tracking-tight">{m.name}</span>
-                  <Badge tone={m.phase === 'future' ? 'gray' : 'blue'}>{m.phase}</Badge>
+        <section id="platform" className="bg-white px-5 py-16 sm:px-8 sm:py-20">
+          <div className="mx-auto max-w-[1180px]">
+            <div className="max-w-[640px]">
+              <p className="text-[11px] font-bold tracking-[0.14em] text-accent uppercase">
+                Designed around school work
+              </p>
+              <h2 className="mt-3 text-[30px] font-bold tracking-tight text-brand sm:text-[34px]">
+                Practical by design. Connected by default.
+              </h2>
+              <p className="mt-3 text-[15px] leading-7 text-ink-2">
+                The platform is organized around the work schools already do, with shared
+                records and consistent tools across every role.
+              </p>
+            </div>
+            <div className="mt-10 grid gap-x-12 gap-y-8 sm:grid-cols-2">
+              {DIFFERENTIATORS.map((item) => (
+                <article key={item.number} className="border-t border-hairline pt-5">
+                  <p className="text-[11px] font-bold tracking-[0.1em] text-accent">{item.number}</p>
+                  <h3 className="mt-2 text-[17px] font-bold tracking-tight text-brand">{item.title}</h3>
+                  <p className="mt-2 max-w-[520px] text-[14px] leading-7 text-ink-2">{item.body}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section id="modules" className="bg-surface px-5 py-16 sm:px-8 sm:py-20">
+          <div className="mx-auto max-w-[1180px]">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="max-w-[640px]">
+                <p className="text-[11px] font-bold tracking-[0.14em] text-accent uppercase">
+                  Platform coverage
+                </p>
+                <h2 className="mt-3 text-[30px] font-bold tracking-tight text-brand sm:text-[34px]">
+                  Modules for the work of a school
+                </h2>
+                <p className="mt-3 text-[15px] leading-7 text-ink-2">
+                  A connected set of school workflows, with delivery status shown clearly.
+                </p>
+              </div>
+            </div>
+            <div className="mt-8 grid gap-x-8 sm:grid-cols-2 lg:grid-cols-3">
+              {MODULES.map((module) => (
+                <article key={module.id} className="border-t border-hairline py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="text-[14px] font-bold text-brand">{module.name}</h3>
+                    <Badge tone={module.phase === 'future' ? 'gray' : 'blue'} className="shrink-0">
+                      {module.phase}
+                    </Badge>
+                  </div>
+                  <p className="mt-1.5 text-[13px] leading-6 text-ink-2">{module.summary}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="bg-white px-5 py-16 sm:px-8 sm:py-20">
+          <div className="mx-auto max-w-[1180px]">
+            <p className="text-[11px] font-bold tracking-[0.14em] text-accent uppercase">
+              Delivery roadmap
+            </p>
+            <h2 className="mt-3 text-[30px] font-bold tracking-tight text-brand sm:text-[34px]">
+              Built in clear phases
+            </h2>
+            <div className="mt-8 grid gap-0 sm:grid-cols-2 lg:grid-cols-5">
+              {PHASES.map((phase) => (
+                <div key={phase.id} className="border-t border-hairline py-4 pr-5">
+                  <p className="text-[11px] font-bold tracking-[0.1em] text-accent">{phase.id}</p>
+                  <p className="mt-2 text-[14px] font-bold text-brand">{phase.name}</p>
+                  <p className="mt-1 text-[12px] text-ink-2">{phase.window}</p>
                 </div>
-                <p className="mt-2 text-[13px] leading-relaxed text-ink-2">{m.summary}</p>
-              </Card>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* Phases */}
-      <section id="phases" className="bg-surface px-6 py-20">
-        <div className="mx-auto max-w-[1024px]">
-          <h2 className="text-center text-[32px] font-semibold tracking-tight">
-            Delivery phases
-          </h2>
-          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {PHASES.map((p) => (
-              <Card key={p.id} className="p-5">
-                <p className="text-[13px] font-semibold text-accent">{p.id}</p>
-                <p className="mt-1 text-[15px] font-medium tracking-tight">{p.name}</p>
-                <p className="mt-1 text-[12px] text-ink-3">{p.window}</p>
-              </Card>
-            ))}
+        <section id="roles" className="border-t border-hairline bg-canvas px-5 py-16 sm:px-8 sm:py-20">
+          <div className="mx-auto max-w-[1180px]">
+            <div className="max-w-[640px]">
+              <p className="text-[11px] font-bold tracking-[0.14em] text-accent uppercase">
+                Shared platform, focused workspaces
+              </p>
+              <h2 className="mt-3 text-[30px] font-bold tracking-tight text-brand sm:text-[34px]">
+                One workspace for every role
+              </h2>
+              <p className="mt-3 text-[15px] leading-7 text-ink-2">
+                Eleven canonical roles work from the same school platform, each with access
+                matched to its responsibilities.
+              </p>
+            </div>
+            <div className="mt-7 flex flex-wrap gap-2">
+              {Object.values(ROLE_LABELS).map((role) => (
+                <span
+                  key={role}
+                  className="inline-flex items-center rounded-full border border-hairline bg-white px-3.5 py-2 text-[12px] font-semibold text-ink-2"
+                >
+                  {role}
+                </span>
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </main>
 
-      {/* Roles */}
-      <section className="px-6 py-20">
-        <div className="mx-auto max-w-[1024px]">
-          <h2 className="text-center text-[32px] font-semibold tracking-tight">
-            A portal for every role
-          </h2>
-          <p className="mx-auto mt-3 max-w-xl text-center text-[17px] text-ink-2">
-            Eleven canonical roles, each with a focused workspace.
-          </p>
-          <div className="mt-8 flex flex-wrap justify-center gap-2">
-            {Object.values(ROLE_LABELS).map((r) => (
-              <Badge key={r} tone="gray" className="!px-3.5 !py-1 !text-[13px]">
-                {r}
-              </Badge>
-            ))}
+      <footer className="border-t border-hairline bg-white px-5 py-7 sm:px-8">
+        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-[14px] font-bold tracking-tight text-brand">I-LEARN</p>
+            <p className="mt-1 text-[11px] text-ink-3">
+              School operations for Philippine campuses
+            </p>
           </div>
-        </div>
-      </section>
-
-      <footer className="border-t border-hairline px-6 py-8">
-        <div className="mx-auto flex max-w-[1024px] flex-wrap items-center justify-between gap-3 text-[12px] text-ink-3">
-          <span>I-LEARN v0.2.0 · The school operating platform for Philippine campuses</span>
-          <div className="flex items-center gap-4">
-            <Link href="/apply" className="font-medium text-accent hover:opacity-75">
-              Apply for admission
-            </Link>
-            <Link href="/sign-in" className="font-medium text-accent hover:opacity-75">
-              Sign in →
-            </Link>
+          <div className="flex items-center gap-5 text-[13px] font-semibold">
+            <Link href="/apply" className="text-ink-2 hover:text-accent">Apply for admission</Link>
+            <Link href="/sign-in" className="text-accent hover:text-accent-hover">Sign in</Link>
           </div>
         </div>
       </footer>

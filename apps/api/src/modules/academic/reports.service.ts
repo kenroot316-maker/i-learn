@@ -229,13 +229,19 @@ export class ReportsService {
    */
   async sf9Batch(campusId: string, sectionId: string, termId: string): Promise<Sf9Report[]> {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const term = await tx.term.findUnique({ where: { id: termId }, select: { id: true } });
+      const term = await tx.term.findUnique({
+        where: { id: termId },
+        select: { id: true, academicYearId: true },
+      });
       if (!term) throw new NotFoundException('Term not found');
       const section = await tx.section.findUnique({
         where: { id: sectionId },
-        select: { id: true },
+        select: { id: true, academicYearId: true },
       });
       if (!section) throw new NotFoundException('Section not found');
+      if (section.academicYearId !== term.academicYearId) {
+        throw new NotFoundException('Section not found for this academic year');
+      }
 
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId, status: EnrollmentStatus.ENROLLED },
@@ -322,23 +328,36 @@ export class ReportsService {
             gradeLevel: true,
             levelType: true,
             program: true,
+            academicYearId: true,
             adviser: { select: { name: true } },
           },
         },
       },
     });
     if (!enrollment) throw new NotFoundException('Learner enrollment not found');
+    if (enrollment.section.academicYearId !== term.academicYear.id) {
+      throw new NotFoundException('Learner enrollment not found for this academic year');
+    }
 
     const loads = await tx.sectionSubject.findMany({
       where: { sectionId: enrollment.section.id, termId },
       select: {
-        subject: { select: { id: true, code: true, name: true, units: true } },
+        id: true,
+        termId: true,
+        subject: { select: { id: true, code: true, name: true, units: true, parentSubject: { select: { id: true, code: true, name: true, units: true, components: { select: { id: true } } } }, components: { select: { id: true } } } },
         faculty: { select: { name: true } },
       },
     });
+    const reviewedLoads = await tx.classRecordReview.findMany({
+      where: { sectionSubjectId: { in: loads.map((load) => load.id) }, termId, status: 'REVIEWED' },
+      select: { sectionSubjectId: true, termId: true },
+    });
+    const reviewedLoadKeys = new Set(reviewedLoads.map((review) => `${review.sectionSubjectId}:${review.termId}`));
+    const publishedLoadIds = this.fullyReviewedLoadIds(loads, reviewedLoadKeys);
     const grades = await tx.grade.findMany({
       where: { enrollmentId, termId },
       select: {
+        sectionSubjectId: true,
         subjectId: true,
         component: true,
         rawScore: true,
@@ -350,33 +369,36 @@ export class ReportsService {
     const attendance = await tx.attendanceRecord.findMany({
       // @db.Date values are pinned to UTC midnight and term bounds are too,
       // so gte startsAt / lte endsAt is exactly the term's calendar days.
-      where: { enrollmentId, date: { gte: term.startsAt, lte: term.endsAt } },
+      where: { enrollmentId, loadId: null, date: { gte: term.startsAt, lte: term.endsAt } },
       select: { status: true },
     });
 
     const bySubject = new Map<string, GradeLikeRow[]>();
     for (const grade of grades) {
+      if (!grade.sectionSubjectId || !publishedLoadIds.has(grade.sectionSubjectId)) continue;
       const bucket = bySubject.get(grade.subjectId) ?? [];
       bucket.push(grade);
       bySubject.set(grade.subjectId, bucket);
     }
 
-    const subjects = loads
-      .slice()
-      .sort((a, b) => a.subject.name.localeCompare(b.subject.name))
-      .map((load) => {
-        const quarterly = quarterlyGrade(
-          enrollment.section.levelType,
-          bySubject.get(load.subject.id) ?? [],
-        );
-        return {
-          subjectId: load.subject.id,
-          code: load.subject.code,
-          name: load.subject.name,
-          units: load.subject.units,
-          ...quarterly,
-        };
-      });
+    const publishedLoads = loads.filter((load) => publishedLoadIds.has(load.id));
+    // A MAPEH component load represents the parent learning area on DepEd
+    // forms. Collapse all four component loads into one parent row; the
+    // parent FINAL grade is already stored under the parent subject ID.
+    const subjectById = new Map<string, { id: string; code: string; name: string; units: number | null }>();
+    for (const load of publishedLoads) {
+      const reportSubject = load.subject.parentSubject ?? load.subject;
+      if (!subjectById.has(reportSubject.id)) subjectById.set(reportSubject.id, reportSubject);
+    }
+    const subjects = [...subjectById.values()]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((subject) => ({
+        subjectId: subject.id,
+        code: subject.code,
+        name: subject.name,
+        units: subject.units,
+        ...quarterlyGrade(enrollment.section.levelType, bySubject.get(subject.id) ?? []),
+      }));
 
     // Adviser: the section's named adviser. The model has no separate
     // advisory table, so when the section has none we fall back to a subject
@@ -395,6 +417,19 @@ export class ReportsService {
     for (const record of attendance) counts[record.status] += 1;
 
     const person = enrollment.student.person;
+    const gradedSubjects = subjects.filter((subject) => subject.quarterly !== null);
+    const collegeGwa =
+      gradedSubjects.length > 0 &&
+      gradedSubjects.every((subject) => subject.units != null && subject.units > 0)
+        ? Math.round(
+            (gradedSubjects.reduce(
+              (sum, subject) => sum + (subject.quarterly ?? 0) * (subject.units ?? 0),
+              0,
+            ) /
+              gradedSubjects.reduce((sum, subject) => sum + (subject.units ?? 0), 0)) *
+              100,
+          ) / 100
+        : gwaOf(gradedSubjects.map((subject) => subject.quarterly));
     return {
       school: { name: term.campus.name, code: term.campus.slug },
       learner: {
@@ -424,7 +459,13 @@ export class ReportsService {
       },
       adviser,
       subjects,
-      gwa: gwaOf(subjects.map((subject) => subject.quarterly)),
+      // College portal GWA is unit-weighted over graded subjects when
+      // every published subject has positive units. Basic Ed remains a plain
+      // DepEd learning-area mean; incomplete unit metadata falls back to it.
+      gwa:
+        enrollment.section.levelType === AcademicLevelType.COLLEGE
+          ? collegeGwa
+          : gwaOf(subjects.map((subject) => subject.quarterly)),
       attendance: {
         present: counts.PRESENT,
         late: counts.LATE,
@@ -530,7 +571,7 @@ export class ReportsService {
     enrollment: {
       id: string;
       status: EnrollmentStatus;
-      academicYear: { id: string; code: string };
+      academicYear: { id: string; code: string; startsAt: Date; endsAt: Date };
       section: {
         id: string;
         name: string;
@@ -551,7 +592,7 @@ export class ReportsService {
     const loads = termIds.length
       ? await tx.sectionSubject.findMany({
           where: { sectionId: enrollment.section.id, termId: { in: termIds } },
-          select: { termId: true, subject: { select: { id: true, code: true, name: true } } },
+          select: { id: true, termId: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { id: true, code: true, name: true, units: true, components: { select: { id: true } } } }, components: { select: { id: true } } } } },
         })
       : [];
     const grades = termIds.length
@@ -559,6 +600,7 @@ export class ReportsService {
           where: { enrollmentId: enrollment.id, termId: { in: termIds } },
           select: {
             termId: true,
+            sectionSubjectId: true,
             subjectId: true,
             component: true,
             rawScore: true,
@@ -568,28 +610,77 @@ export class ReportsService {
           },
         })
       : [];
+    const reviewedLoads = termIds.length
+      ? await tx.classRecordReview.findMany({
+          where: { sectionSubjectId: { in: loads.map((load) => load.id) }, termId: { in: termIds }, status: 'REVIEWED' },
+          select: { sectionSubjectId: true, termId: true },
+        })
+      : [];
+    // Approval is scoped to the exact load + term pair. A load ID alone must
+    // never authorize a grade from another term, even if malformed legacy data
+    // contains a mismatched review row.
+    const reviewedLoadKeys = new Set(
+      reviewedLoads.map((review) => `${review.sectionSubjectId}:${review.termId}`),
+    );
+    const fullyReviewedIds = this.fullyReviewedLoadIds(loads, reviewedLoadKeys);
+    const publishedLoadKeys = new Set(
+      loads.filter((load) => fullyReviewedIds.has(load.id)).map((load) => `${load.id}:${load.termId}`),
+    );
+    const publishedLoads = loads.filter((load) =>
+      publishedLoadKeys.has(`${load.id}:${load.termId}`),
+    );
+    const publishedGrades = grades.filter(
+      (grade) =>
+        Boolean(
+          grade.sectionSubjectId &&
+            publishedLoadKeys.has(`${grade.sectionSubjectId}:${grade.termId}`),
+        ),
+    );
     const attendance = await tx.attendanceRecord.findMany({
-      where: { enrollmentId: enrollment.id },
+      // Attendance belongs to this enrollment, but constrain the calendar
+      // range as well so malformed/out-of-year marks cannot leak into SF10.
+      where: {
+        enrollmentId: enrollment.id,
+        loadId: null,
+        date: {
+          gte: enrollment.academicYear.startsAt,
+          lte: enrollment.academicYear.endsAt,
+        },
+      },
       select: { status: true },
     });
 
     // Rows: the year's subjects — loads may repeat the subject per term, so
     // dedupe by id exactly like the SF5 matrix does.
     const subjectById = new Map<string, ReportSubject>();
-    for (const load of loads) {
-      if (!subjectById.has(load.subject.id)) {
-        subjectById.set(load.subject.id, {
-          subjectId: load.subject.id,
-          code: load.subject.code,
-          name: load.subject.name,
+    for (const load of publishedLoads) {
+      const reportSubject = load.subject.parentSubject ?? load.subject;
+      if (!subjectById.has(reportSubject.id)) {
+        subjectById.set(reportSubject.id, {
+          subjectId: reportSubject.id,
+          code: reportSubject.code,
+          name: reportSubject.name,
         });
       }
     }
     const subjects = [...subjectById.values()].sort((a, b) => a.name.localeCompare(b.name));
 
-    // Grade rows bucketed by term + subject, mirroring the sf9 bucketing.
+    // MAPEH component loads collapse to one parent learning area in SF10.
+    // The grading service stores a separate parent FINAL aggregate, while
+    // component grades retain their own subjectIds. Keep only the parent row
+    // for that report column; otherwise an arbitrary component FINAL can win.
+    const mapehComponentIds = new Set(
+      loads
+        .filter((load) => load.subject.parentSubject)
+        .map((load) => load.subject.id),
+    );
+
+    // Grade rows bucketed by term + report subject. Non-MAPEH rows retain their
+    // subjectId; MAPEH component rows are excluded so the parent aggregate is
+    // the sole source for the collapsed learning-area column.
     const byTerm = new Map<string, Map<string, GradeLikeRow[]>>();
-    for (const grade of grades) {
+    for (const grade of publishedGrades) {
+      if (mapehComponentIds.has(grade.subjectId)) continue;
       const subjectBucket = byTerm.get(grade.termId) ?? new Map<string, GradeLikeRow[]>();
       const rows = subjectBucket.get(grade.subjectId) ?? [];
       rows.push(grade);
@@ -600,20 +691,31 @@ export class ReportsService {
     // Columns: only the terms that actually carry loads or grades — a summer
     // term with nothing scheduled prints no empty quarter column.
     const termsWithData = new Set<string>([
-      ...loads.map((load) => load.termId),
-      ...grades.map((grade) => grade.termId),
+      ...publishedLoads.map((load) => load.termId),
+      ...publishedGrades.map((grade) => grade.termId),
     ]);
+    const publishedSubjectTermKeys = new Set(
+      publishedLoads.map((load) => {
+        const reportSubject = load.subject.parentSubject ?? load.subject;
+        return `${load.termId}:${reportSubject.id}`;
+      }),
+    );
     const termEntries: Sf10TermEntry[] = terms
       .filter((term) => termsWithData.has(term.id))
       .map((term) => {
         const bucket = byTerm.get(term.id);
-        const cells = subjects.map((subject) => ({
-          subjectId: subject.subjectId,
-          quarterly: quarterlyGrade(
-            enrollment.section.levelType,
-            bucket?.get(subject.subjectId) ?? [],
-          ).quarterly,
-        }));
+        // A subject not approved for this particular term is not a missing
+        // grade. Only approved subject/term pairs become report cells, so a
+        // pending review cannot create a false Incomplete promotion outcome.
+        const cells = subjects
+          .filter((subject) => publishedSubjectTermKeys.has(`${term.id}:${subject.subjectId}`))
+          .map((subject) => ({
+            subjectId: subject.subjectId,
+            quarterly: quarterlyGrade(
+              enrollment.section.levelType,
+              bucket?.get(subject.subjectId) ?? [],
+            ).quarterly,
+          }));
         return {
           termId: term.id,
           code: term.code,
@@ -706,7 +808,9 @@ export class ReportsService {
           academicYear: { select: { id: true, code: true } },
         },
       });
-      if (!section) throw new NotFoundException('Section not found');
+      if (!section || section.academicYear.id !== term.academicYear.id) {
+        throw new NotFoundException('Section not found for this academic year');
+      }
 
       const matrix = await this.sectionMatrix(tx, section, termId);
 
@@ -757,7 +861,11 @@ export class ReportsService {
       if (!term) throw new NotFoundException('Term not found');
 
       const sections: SectionLite[] = await tx.section.findMany({
-        where: { gradeLevel, ...(levelType ? { levelType } : {}) },
+        where: {
+          academicYearId: term.academicYear.id,
+          gradeLevel,
+          ...(levelType ? { levelType } : {}),
+        },
         select: {
           id: true,
           name: true,
@@ -804,6 +912,41 @@ export class ReportsService {
 
   /* -------------------------------- helpers -------------------------------- */
 
+  /** Keep a MAPEH family private until every component load for its term is reviewed. */
+  private fullyReviewedLoadIds(
+    loads: Array<{
+      id: string;
+      termId: string;
+      subject: {
+        id: string;
+        parentSubject?: { components: Array<{ id: string }> } | null;
+        components?: Array<{ id: string }>;
+      };
+    }>,
+    reviewedKeys: Set<string>,
+  ): Set<string> {
+    const byTermSubject = new Map<string, string>();
+    for (const load of loads) byTermSubject.set(`${load.termId}:${load.subject.id}`, load.id);
+    const result = new Set<string>();
+    for (const load of loads) {
+      const required = load.subject.parentSubject?.components ?? load.subject.components ?? [];
+      const termKey = load.termId;
+      if (!required.length) {
+        if (reviewedKeys.has(`${load.id}:${termKey}`)) result.add(load.id);
+        continue;
+      }
+      const componentLoadIds = required.map((component) => byTermSubject.get(`${termKey}:${component.id}`));
+      if (componentLoadIds.every((id): id is string =>
+        Boolean(id && reviewedKeys.has(`${id}:${termKey}`)),
+      )) {
+        componentLoadIds.forEach((id) => result.add(id));
+      }
+    }
+    return result;
+  }
+
+
+
   /**
    * The SF5 matrix for one section + term: subject columns (the section's
    * loads for the term), one row per ENROLLED learner with their quarterly
@@ -816,17 +959,25 @@ export class ReportsService {
   ): Promise<{ subjects: ReportSubject[]; rows: Sf5Row[]; summary: Sf5Report['summary'] }> {
     const loads = await tx.sectionSubject.findMany({
       where: { sectionId: section.id, termId },
-      select: { subject: { select: { id: true, code: true, name: true } } },
+      select: { id: true, termId: true, subject: { select: { id: true, code: true, name: true, parentSubject: { select: { id: true, code: true, name: true, units: true, components: { select: { id: true } } } }, components: { select: { id: true } } } } },
     });
+    const reviewedLoads = await tx.classRecordReview.findMany({
+      where: { sectionSubjectId: { in: loads.map((load) => load.id) }, termId, status: 'REVIEWED' },
+      select: { sectionSubjectId: true, termId: true },
+    });
+    const reviewedLoadKeys = new Set(reviewedLoads.map((review) => `${review.sectionSubjectId}:${review.termId}`));
+    const publishedLoadIds = this.fullyReviewedLoadIds(loads, reviewedLoadKeys);
+    const publishedLoads = loads.filter((load) => publishedLoadIds.has(load.id));
     // A subject may appear twice on a section's schedule set (two loads) — the
     // report card grades the SUBJECT once, so columns are deduplicated by id.
     const subjectById = new Map<string, ReportSubject>();
-    for (const load of loads) {
-      if (!subjectById.has(load.subject.id)) {
-        subjectById.set(load.subject.id, {
-          subjectId: load.subject.id,
-          code: load.subject.code,
-          name: load.subject.name,
+    for (const load of publishedLoads) {
+      const reportSubject = load.subject.parentSubject ?? load.subject;
+      if (!subjectById.has(reportSubject.id)) {
+        subjectById.set(reportSubject.id, {
+          subjectId: reportSubject.id,
+          code: reportSubject.code,
+          name: reportSubject.name,
         });
       }
     }
@@ -858,6 +1009,7 @@ export class ReportsService {
           where: { enrollmentId: { in: enrollmentIds }, termId },
           select: {
             enrollmentId: true,
+            sectionSubjectId: true,
             subjectId: true,
             component: true,
             rawScore: true,
@@ -870,6 +1022,7 @@ export class ReportsService {
 
     const byEnrollment = new Map<string, Map<string, GradeLikeRow[]>>();
     for (const grade of grades) {
+      if (!grade.sectionSubjectId || !publishedLoadIds.has(grade.sectionSubjectId)) continue;
       const subjectBucket = byEnrollment.get(grade.enrollmentId) ?? new Map<string, GradeLikeRow[]>();
       const rows = subjectBucket.get(grade.subjectId) ?? [];
       rows.push(grade);

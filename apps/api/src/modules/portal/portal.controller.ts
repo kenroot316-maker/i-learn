@@ -92,8 +92,8 @@ export class PortalController {
   me(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
-      const student = await this.studentOrThrow(tx, identity);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
+      const student = await this.studentOrThrow(tx, identity, campusId);
       return buildStudentProfile(tx, student);
     });
   }
@@ -103,8 +103,8 @@ export class PortalController {
   schedule(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
-      const student = await this.studentOrThrow(tx, identity);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
+      const student = await this.studentOrThrow(tx, identity, campusId);
       return buildSchedulePayload(tx, student);
     });
   }
@@ -114,8 +114,8 @@ export class PortalController {
   grades(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
-      return buildGradesPayload(tx, identity.studentId!);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
+      return buildGradesPayload(tx, identity.studentId!, campusId);
     });
   }
 
@@ -124,8 +124,8 @@ export class PortalController {
   attendance(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
-      return buildAttendancePayload(tx, identity.studentId!);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
+      return buildAttendancePayload(tx, identity.studentId!, campusId);
     });
   }
 
@@ -134,8 +134,8 @@ export class PortalController {
   finance(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
-      return buildFinancePayload(tx, identity.studentId!);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
+      return buildFinancePayload(tx, identity.studentId!, campusId);
     });
   }
 
@@ -146,8 +146,8 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
-      return buildFaithPayload(tx, identity.studentId!);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
+      return buildFaithPayload(tx, identity.studentId!, campusId);
     });
   }
 
@@ -167,9 +167,9 @@ export class PortalController {
     assertMockGatewayEnabled();
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
       const assessment = await tx.assessment.findFirst({
-        where: { id: dto.assessmentId },
+        where: { id: dto.assessmentId, campusId, student: { campusId } },
         select: { id: true, studentId: true },
       });
       if (!assessment || !identity.childIds.includes(assessment.studentId)) {
@@ -221,13 +221,35 @@ export class PortalController {
     assertMockGatewayEnabled();
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
+      // Match the finance desk's lock order: lock the receipt, re-read its
+      // state, then lock the student's ledger. This prevents two simultaneous
+      // parent/student confirmations from allocating the same pending receipt.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT p."id" FROM "Payment" p
+        INNER JOIN "Student" s ON s."id" = p."studentId"
+        WHERE p."id" = ${id}
+          AND p."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR UPDATE OF p`;
+      if (!locked) throw new NotFoundException('Pending payment not found');
+
       const payment = await tx.payment.findFirst({
-        where: { id, status: PaymentStatus.PENDING },
+        where: { id, campusId, status: PaymentStatus.PENDING, student: { campusId } },
       });
-      if (!payment || !identity.childIds.includes(payment.studentId)) {
+      if (!payment || !identity.childIds.includes(payment.studentId) || !payment.assessmentId) {
         throw new NotFoundException('Pending payment not found');
       }
+      const paymentAssessment = await tx.assessment.findFirst({
+        where: {
+          id: payment.assessmentId,
+          campusId,
+          studentId: payment.studentId,
+          student: { campusId },
+        },
+        select: { id: true },
+      });
+      if (!paymentAssessment) throw new NotFoundException('Pending payment not found');
 
       // Same per-student serialisation as the finance module: several pending
       // rows can exist, and confirming two in flight would each read the same
@@ -269,8 +291,18 @@ export class PortalController {
   children(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
-      return buildChildrenPayload(tx, identity.guardianId!);
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
+      // Keep every relationship used by the multi-query children payload alive
+      // until the transaction finishes. This prevents a concurrent unlink from
+      // racing between the relationship lookup and the finance/grades reads.
+      await tx.$queryRaw<Array<{ guardianId: string; studentId: string }>>`
+        SELECT gs."guardianId", gs."studentId"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."guardianId" = ${identity.guardianId!}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs`;
+      return buildChildrenPayload(tx, identity.guardianId!, campusId);
     });
   }
 
@@ -279,14 +311,20 @@ export class PortalController {
   child(@Param('id') id: string, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const identity = await this.resolveIdentity(tx, req.user);
-      // GuardianStudent has no RLS policy — verify the link explicitly.
-      const link = await tx.guardianStudent.findFirst({
-        where: { guardianId: identity.guardianId!, studentId: id },
-        select: { studentId: true },
-      });
+      const identity = await this.resolveIdentity(tx, req.user, campusId);
+      // GuardianStudent has no RLS policy — verify and lock the link
+      // explicitly. FOR KEY SHARE prevents a concurrent unlink from deleting
+      // the relationship between authorization and child-detail reads.
+      const [link] = await tx.$queryRaw<Array<{ guardianId: string; studentId: string }>>`
+        SELECT gs."guardianId", gs."studentId"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."guardianId" = ${identity.guardianId!}
+          AND gs."studentId" = ${id}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs`;
       if (!link) throw new NotFoundException('Child not found');
-      const detail = await buildChildDetail(tx, id);
+      const detail = await buildChildDetail(tx, id, campusId);
       if (!detail) throw new NotFoundException('Child not found');
       return detail;
     });
@@ -298,27 +336,55 @@ export class PortalController {
   private async resolveIdentity(
     tx: Parameters<Parameters<typeof withTenant>[2]>[0],
     caller: AuthUser,
+    campusId: string,
   ): Promise<PortalIdentity> {
     if (caller.role === Role.STUDENT) {
-      const student = await resolveStudent(tx, caller.sub);
-      if (!student) {
+      // Hold the account-to-student identity stable for the portal transaction.
+      const students = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT s."id"
+        FROM "Student" s
+        WHERE s."userId" = ${caller.sub}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF s
+      `;
+      const studentId = students[0]?.id;
+      if (!studentId) {
+        throw new NotFoundException('No student record is linked to this account');
+      }
+      const student = await resolveStudent(tx, caller.sub, campusId);
+      if (!student || student.id !== studentId) {
         throw new NotFoundException('No student record is linked to this account');
       }
       return { role: Role.STUDENT, studentId: student.id, childIds: [student.id] };
     }
     if (caller.role === Role.PARENT) {
-      const guardian = await tx.guardian.findFirst({
-        where: { userId: caller.sub },
-        select: { id: true },
-      });
+      // Lock the account-to-guardian identity first. Otherwise a concurrent
+      // relink could change which guardian record this account resolves to.
+      const guardians = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT g."id"
+        FROM "Guardian" g
+        WHERE g."userId" = ${caller.sub}
+          AND g."campusId" = ${campusId}
+        FOR KEY SHARE OF g
+      `;
+      const guardian = guardians[0];
       if (!guardian) {
         throw new NotFoundException('No guardian record is linked to this account');
       }
-      const links = await tx.guardianStudent.findMany({
-        where: { guardianId: guardian.id },
-        select: { studentId: true },
-      });
-      return { role: Role.PARENT, guardianId: guardian.id, childIds: links.map((l) => l.studentId) };
+      // GuardianStudent has no RLS policy. Explicitly validate and lock all
+      // three records so account relinking, child unlinking, and cross-campus
+      // relationship rows cannot race portal authorization.
+      const links = await tx.$queryRaw<Array<{ studentId: string }>>`
+        SELECT gs."studentId"
+        FROM "GuardianStudent" gs
+        INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+        INNER JOIN "Student" s ON s."id" = gs."studentId"
+        WHERE gs."guardianId" = ${guardian.id}
+          AND g."userId" = ${caller.sub}
+          AND g."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR KEY SHARE OF gs, g, s`;
+      return { role: Role.PARENT, guardianId: guardian.id, childIds: links.map((link) => link.studentId) };
     }
     throw new ForbiddenException('Portal access requires a student or parent account');
   }
@@ -327,12 +393,13 @@ export class PortalController {
   private async studentOrThrow(
     tx: Parameters<Parameters<typeof withTenant>[2]>[0],
     identity: PortalIdentity,
+    campusId: string,
   ) {
     if (!identity.studentId) {
       throw new NotFoundException('No student record is linked to this account');
     }
     const student = await tx.student.findFirst({
-      where: { id: identity.studentId },
+      where: { id: identity.studentId, campusId },
       select: {
         id: true,
         lrn: true,

@@ -38,7 +38,7 @@ export default function FinanceOverviewPage() {
   } | null>(null);
 
   const data = overview.data;
-  const methods = data ? Object.entries(data.month.byMethod).sort((a, b) => b[1] - a[1]) : [];
+  const methods = data ? Object.entries(data.month.netByMethod).sort((a, b) => b[1] - a[1]) : [];
 
   return (
     <div>
@@ -62,26 +62,26 @@ export default function FinanceOverviewPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          label="Collected today"
-          value={overview.loading ? '—' : formatPeso(data?.day.collected ?? 0)}
+          label="Net collected today"
+          value={overview.loading || overview.error ? '—' : formatPeso(data?.day.netCollected ?? 0)}
           icon="banknote"
-          hint={data ? `${data.day.count} payment${data.day.count === 1 ? '' : 's'} on ${formatDate(data.day.date)}` : undefined}
+          hint={data ? `${data.day.count} receipt${data.day.count === 1 ? '' : 's'} · ${formatPeso(data.day.refunded)} refunded · ${formatDate(data.day.date)}` : undefined}
         />
         <StatCard
-          label="Collected this month"
-          value={overview.loading ? '—' : formatPeso(data?.month.collected ?? 0)}
+          label="Net collected this month"
+          value={overview.loading || overview.error ? '—' : formatPeso(data?.month.netCollected ?? 0)}
           icon="wallet"
-          hint={data ? data.month.label : undefined}
+          hint={data ? `${data.month.label} · ${formatPeso(data.month.collected)} gross · ${formatPeso(data.month.refunded)} refunded` : undefined}
         />
         <StatCard
           label="Receivables"
-          value={overview.loading ? '—' : formatPeso(data?.receivables ?? 0)}
+          value={overview.loading || overview.error ? '—' : formatPeso(data?.receivables ?? 0)}
           icon="docText"
-          hint="Fee charges less confirmed payments"
+          hint="Unpaid fee lines after confirmed payments and credits"
         />
         <StatCard
           label="Pending confirmations"
-          value={overview.loading ? '—' : (data?.pendingConfirmations ?? 0)}
+          value={overview.loading || overview.error ? '—' : (data?.pendingConfirmations ?? 0)}
           icon="clock"
           hint="Awaiting confirmation"
         />
@@ -90,13 +90,13 @@ export default function FinanceOverviewPage() {
       <div className="mt-8">
         <Card>
           <CardHeader
-            title="Collection by method"
-            sub={data ? `Confirmed payments · ${data.month.label}` : 'This month'}
+            title="Net collection by method"
+            sub={data ? `Receipts less refunds · ${data.month.label}` : 'This month'}
           />
           <div className="px-5 pb-5">
             {overview.loading ? (
               <Skeleton className="h-32 rounded-2xl" />
-            ) : methods.length ? (
+            ) : overview.error ? null : methods.length ? (
               <TableWrap className="rounded-none border-x-0 border-b-0">
                 <Table>
                   <THead>
@@ -119,7 +119,7 @@ export default function FinanceOverviewPage() {
               <EmptyState
                 icon="banknote"
                 title="No collections this month"
-                body="Confirmed payments recorded this month will be summarised here by method."
+                body="Confirmed receipts less refunds recorded this month will be summarised here by method."
               />
             )}
           </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
@@ -14,6 +14,8 @@ import {
   Skeleton,
   StatCard,
   Tabs,
+  Input,
+  Select,
 } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
 import { RetryButton } from '@/components/portal/retry';
@@ -45,6 +47,9 @@ const BUCKET_ORDER: ToDoBucket[] = ['overdue', 'dueSoon', 'upcoming', 'submitted
 export function StudentTasks() {
   const payload = useApi<LearnerTasksPayload>('/student/tasks');
   const [view, setView] = useState<View>('all');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const tasks = payload.data?.tasks ?? [];
   const toDo = payload.data?.toDo;
@@ -62,7 +67,29 @@ export function StudentTasks() {
     ];
   }, [tasks]);
 
-  const visible = view === 'all' ? tasks : tasks.filter((task) => task.bucket === view);
+  const visible = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    return tasks.filter((task) => {
+      if (view !== 'all' && task.bucket !== view) return false;
+      if (!q) return true;
+      return [task.title, task.subjectCode, task.sectionName, task.termCode]
+        .some((value) => value.toLocaleLowerCase().includes(q));
+    });
+  }, [tasks, view, query]);
+
+  const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
+  const pageTasks = useMemo(
+    () => visible.slice((page - 1) * pageSize, page * pageSize),
+    [visible, page, pageSize],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, view, pageSize]);
+
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
 
   return (
     <>
@@ -122,6 +149,20 @@ export function StudentTasks() {
           }
         />
 
+        <div className="flex flex-wrap items-center gap-3 border-t border-hairline px-5 py-3">
+          <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
+            <Icon name="search" className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-3" />
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search title, subject or term"
+              aria-label="Search your tasks"
+              className="pl-9"
+            />
+          </div>
+          <span className="text-[12px] text-ink-3">{visible.length} matching tasks</span>
+        </div>
+
         <div className="px-5 pb-5">
           {payload.loading ? (
             <div className="space-y-3">
@@ -137,21 +178,46 @@ export function StudentTasks() {
             />
           ) : visible.length === 0 ? (
             <EmptyState
-              icon="list"
-              title={`Nothing ${BUCKET_LABELS[view as ToDoBucket].toLowerCase()}`}
-              body="Switch back to All to see everything you have been set."
+              icon="search"
+              title={view === 'all' ? 'No matching tasks' : `Nothing ${BUCKET_LABELS[view].toLowerCase()}`}
+              body={
+                view === 'all'
+                  ? 'Try another task title, subject, section or term.'
+                  : 'Switch back to All to see everything you have been set.'
+              }
               action={
-                <Button variant="secondary" onClick={() => setView('all')}>
-                  Show all
-                </Button>
+                view !== 'all' ? (
+                  <Button variant="secondary" onClick={() => setView('all')}>
+                    Show all
+                  </Button>
+                ) : undefined
               }
             />
           ) : (
             <ul className="divide-y divide-hairline">
-              {visible.map((task) => (
+              {pageTasks.map((task) => (
                 <TaskRow key={task.id} task={task} />
               ))}
             </ul>
+          )}
+          {!payload.loading && visible.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3">
+              <p className="text-[12px] text-ink-3" aria-live="polite">
+                Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, visible.length)} of {visible.length} tasks
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-28">
+                  <Select aria-label="Tasks per page" value={String(pageSize)} onChange={(event) => setPageSize(Number(event.target.value))}>
+                    <option value="10">10 rows</option>
+                    <option value="20">20 rows</option>
+                    <option value="50">50 rows</option>
+                  </Select>
+                </div>
+                <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</Button>
+                <span className="min-w-20 text-center text-[12px] tabular-nums text-ink-2">Page {page} of {pageCount}</span>
+                <Button variant="secondary" size="sm" disabled={page >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}>Next</Button>
+              </div>
+            </div>
           )}
         </div>
       </Card>

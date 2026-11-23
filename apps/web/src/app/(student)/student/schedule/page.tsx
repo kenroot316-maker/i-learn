@@ -38,7 +38,7 @@ export default function StudentSchedulePage() {
         <div className="px-5 pb-5">
           {schedule.loading ? (
             <Skeleton className="h-56 rounded-2xl" />
-          ) : schedule.data && schedule.data.rows.length ? (
+          ) : schedule.error ? null : schedule.data && schedule.data.rows.length ? (
             <ScheduleTable payload={schedule.data} />
           ) : (
             <EmptyState

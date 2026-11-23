@@ -7,7 +7,7 @@ import {
   explicitPasswordError,
   generatePassword,
 } from './passwords';
-import { ResetPasswordDto } from './users.controller';
+import { CreateUserDto, ResetPasswordDto } from './users.controller';
 
 /**
  * The generator is the only credential-minting code in the users module, and
@@ -82,6 +82,16 @@ describe('explicitPasswordError', () => {
     expect(explicitPasswordError('')).toBe('Password must be at least 10 characters.');
   });
 
+  it('refuses passwords that exceed bcrypt’s 72-byte UTF-8 input limit', () => {
+    expect(explicitPasswordError('a'.repeat(73))).toBe(
+      'Password must not exceed 72 UTF-8 bytes.',
+    );
+    expect(explicitPasswordError('😀'.repeat(19))).toBe(
+      'Password must not exceed 72 UTF-8 bytes.',
+    );
+    expect(explicitPasswordError('😀'.repeat(18))).toBeNull();
+  });
+
   it('refuses the well-known default, literally', () => {
     expect(explicitPasswordError(KNOWN_DEFAULT_PASSWORD)).toContain(
       'well-known default',
@@ -89,6 +99,27 @@ describe('explicitPasswordError', () => {
     // A different string that merely starts the same way is still allowed.
     expect(explicitPasswordError(`${KNOWN_DEFAULT_PASSWORD}!`)).toBeNull();
     expect(explicitPasswordError('changeme_123')).toBeNull();
+  });
+});
+
+describe('CreateUserDto', () => {
+  it('enforces the same 10-character minimum as password resets', () => {
+    const dto = plainToInstance(CreateUserDto, {
+      email: 'new.user@example.test',
+      name: 'New User',
+      role: 'FACULTY',
+      password: 'aB3!cdefg',
+    });
+    expect(validateSync(dto).map((e) => e.property)).toContain('password');
+  });
+
+  it('allows an omitted password so the server can generate one', () => {
+    const dto = plainToInstance(CreateUserDto, {
+      email: 'new.user@example.test',
+      name: 'New User',
+      role: 'FACULTY',
+    });
+    expect(validateSync(dto)).toEqual([]);
   });
 });
 

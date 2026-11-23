@@ -28,6 +28,7 @@ import {
   Tabs,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { RetryButton } from '@/components/portal/retry';
 import { formatDate } from '@/lib/format';
 import {
   GRADE_LEVELS,
@@ -66,12 +67,14 @@ export function AcademicSetup() {
   const [faculty, setFaculty] = useState<FacultyRef[]>([]);
   const [loads, setLoads] = useState<LoadsPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
   const [yearId, setYearId] = useState('');
   const [levelFilter, setLevelFilter] = useState('');
+  const [sectionQuery, setSectionQuery] = useState('');
   const [gradeFilter, setGradeFilter] = useState('');
   const [subjectQuery, setSubjectQuery] = useState('');
   const [termFilter, setTermFilter] = useState('');
@@ -149,6 +152,8 @@ export function AcademicSetup() {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setError(null);
     (async () => {
       try {
         const [yearsPayload, facultyList, subjectList] = await Promise.all([
@@ -170,7 +175,7 @@ export function AcademicSetup() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   useEffect(() => {
     if (!yearId) return;
@@ -238,6 +243,12 @@ export function AcademicSetup() {
   ) ?? [];
 
   const sectionOptions = sections;
+  const visibleSections = sections.filter((row) => {
+    const q = sectionQuery.trim().toLocaleLowerCase();
+    if (!q) return true;
+    return [row.name, row.gradeLevel, row.levelType, row.program ?? '', row.adviser?.name ?? '']
+      .some((value) => value.toLocaleLowerCase().includes(q));
+  });
 
   async function run(key: string, fn: () => Promise<void>) {
     setBusy(key);
@@ -448,8 +459,9 @@ export function AcademicSetup() {
       </div>
 
       {error && (
-        <div className="mb-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{error}</ErrorNote>
+          <RetryButton onClick={() => setReloadKey((value) => value + 1)} loading={loading} />
         </div>
       )}
       {note && (
@@ -548,14 +560,24 @@ export function AcademicSetup() {
                 ))}
               </Select>
             </Field>
-            <span className="pb-2.5 text-[13px] text-ink-3">{sections.length} sections</span>
+            <Field label="Find section" className="min-w-[220px] flex-1 sm:max-w-xs">
+              <Input
+                value={sectionQuery}
+                onChange={(event) => setSectionQuery(event.target.value)}
+                placeholder="Name, grade, program or adviser"
+                aria-label="Search sections"
+              />
+            </Field>
+            <span className="pb-2.5 text-[13px] text-ink-3">
+              {visibleSections.length} of {sections.length} sections
+            </span>
           </div>
-          {sections.length === 0 ? (
+          {visibleSections.length === 0 ? (
             <Card>
               <EmptyState
                 icon="bookOpen"
-                title="No sections in this school year"
-                body="Create the class sections first — enrollment and the faculty loads hang off them."
+                title={sections.length === 0 ? "No sections in this school year" : "No matching sections"}
+                body={sections.length === 0 ? "Create the class sections first — enrollment and the faculty loads hang off them." : "Try a different section name, grade, program or adviser."}
                 action={
                   <Button onClick={() => setSectionModal(true)}>
                     <Icon name="plus" className="h-4 w-4" />
@@ -580,7 +602,7 @@ export function AcademicSetup() {
                   </TR>
                 </THead>
                 <TBody>
-                  {sections.map((row) => (
+                  {visibleSections.map((row) => (
                     <TR key={row.id}>
                       <TD>
                         <span className="font-medium text-ink">{row.name}</span>

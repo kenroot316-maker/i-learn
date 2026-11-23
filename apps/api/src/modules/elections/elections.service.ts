@@ -18,6 +18,7 @@ import { PrismaService } from '../../common/prisma.service';
 import { assertFeatureEnabled } from '../../common/feature-flags';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
+import { AuditService } from '../audit/audit.service';
 import { isoDay, manilaDayOf } from '../academic/academic.util';
 import { RateLimiter } from '../../common/rate-limiter';
 import {
@@ -134,14 +135,10 @@ export interface CandidateInput {
 
 @Injectable()
 export class ElectionsService {
-  /**
-   * AuditService is deliberately NOT injected here, unlike every other feature
-   * service. Its `write()` opens its own transaction, so using it from inside
-   * these handlers would commit an audit row separately from the mutation it
-   * describes — and for a rolled-back cast, leave an entry claiming a vote that
-   * never happened. `auditIn()` below writes through the caller's own tx.
-   */
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   /* ======================================================================= */
   /* Shared plumbing                                                         */
@@ -159,6 +156,30 @@ export class ElectionsService {
   }
 
   /**
+   * Image relations are not authorization. Validate the tenant and intended
+   * media kind before attaching an asset to an election record.
+   */
+  private async assertElectionImageAsset(
+    tx: Prisma.TransactionClient,
+    campusId: string,
+    assetId: string | null | undefined,
+    kind: 'ELECTION_BANNER' | 'CANDIDATE_PHOTO',
+  ): Promise<void> {
+    if (!assetId) return;
+    // Deletion takes FOR UPDATE before checking references; this key-share
+    // lock prevents a concurrent election update from attaching an asset
+    // after the deletion check has already passed.
+    await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${assetId} AND "campusId" = ${campusId} FOR KEY SHARE`;
+    const asset = await tx.mediaAsset.findFirst({
+      where: { id: assetId, campusId, kind },
+      select: { id: true },
+    });
+    if (!asset) {
+      throw new NotFoundException('Image asset not found for this campus and media type');
+    }
+  }
+
+  /**
    * Row-level administration check.
    *
    * @Roles() is static metadata and cannot express "is an officer of THIS
@@ -173,7 +194,18 @@ export class ElectionsService {
   ): Promise<void> {
     if (this.isManager(caller)) return;
     const officer = await tx.electionOfficer.findFirst({
-      where: { electionId, userId: caller.sub },
+      where: {
+        electionId,
+        userId: caller.sub,
+        user: {
+          is: {
+            active: true,
+            role: {
+              in: [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR, Role.PRINCIPAL, Role.DEAN, Role.FACULTY],
+            },
+          },
+        },
+      },
       select: { id: true },
     });
     if (!officer) {
@@ -188,19 +220,27 @@ export class ElectionsService {
   ): Promise<boolean> {
     if (this.isManager(caller)) return true;
     const officer = await tx.electionOfficer.findFirst({
-      where: { electionId, userId: caller.sub },
+      where: {
+        electionId,
+        userId: caller.sub,
+        user: {
+          is: {
+            active: true,
+            role: {
+              in: [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR, Role.PRINCIPAL, Role.DEAN, Role.FACULTY],
+            },
+          },
+        },
+      },
       select: { id: true },
     });
     return !!officer;
   }
 
   /**
-   * Audit inside the caller's transaction, not through AuditService.
-   *
-   * Deliberate: AuditService.write() opens its OWN transaction, which for the
-   * cast would mean an audit row committed separately from the ballot — and for
-   * a rolled-back cast, an audit entry claiming a vote that never happened. Here
-   * the entry commits or rolls back with the thing it describes.
+   * Delegate to AuditService's transaction-bound writer. Do not call write(),
+   * which opens a separate transaction and could leave audit evidence for a
+   * ballot or lifecycle change that later rolls back.
    */
   private async auditIn(
     tx: Prisma.TransactionClient,
@@ -210,16 +250,14 @@ export class ElectionsService {
     entityId: string | null,
     meta?: Record<string, unknown>,
   ): Promise<void> {
-    await tx.auditLog.create({
-      data: {
-        campusId,
-        userId: caller.sub,
-        actorName: caller.name ?? caller.email ?? caller.sub,
-        action,
-        entity: 'Election',
-        entityId,
-        meta: meta as Prisma.InputJsonValue | undefined,
-      },
+    await this.audit.writeInTransaction(tx, {
+      campusId,
+      userId: caller.sub,
+      actorName: caller.name ?? caller.email ?? caller.sub,
+      action,
+      entity: 'Election',
+      entityId,
+      meta,
     });
   }
 
@@ -417,6 +455,7 @@ export class ElectionsService {
     }
 
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.assertElectionImageAsset(tx, campusId, input.bannerAssetId, 'ELECTION_BANNER');
       const election = await tx.election.create({
         data: {
           campusId,
@@ -444,6 +483,7 @@ export class ElectionsService {
   async update(caller: AuthUser, campusId: string, electionId: string, input: UpdateElectionInput) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
 
@@ -460,7 +500,35 @@ export class ElectionsService {
         );
       }
 
+      // The voting window is part of the sealed election contract. Changing it
+      // after OPEN could extend or prematurely truncate an election while
+      // ballots are being cast, so only descriptive metadata remains editable.
+      if (
+        election.rollSealedAt &&
+        (input.startsAt !== undefined || input.endsAt !== undefined)
+      ) {
+        throw new ConflictException(
+          'The voting window is sealed — start and end times cannot change after the election opens',
+        );
+      }
+
+      // Result visibility is also part of the sealed election contract.
+      // Switching AFTER_CLOSE to LIVE once voting begins would expose a running
+      // tally and could influence voters who have not cast their ballots yet.
+      if (
+        election.rollSealedAt &&
+        input.resultsVisibility !== undefined &&
+        input.resultsVisibility !== election.resultsVisibility
+      ) {
+        throw new ConflictException(
+          'Results visibility is sealed — it cannot change after the election opens',
+        );
+      }
+
       const data: Prisma.ElectionUpdateInput = {};
+      if (input.bannerAssetId !== undefined) {
+        await this.assertElectionImageAsset(tx, campusId, input.bannerAssetId, 'ELECTION_BANNER');
+      }
       if (input.title !== undefined) data.title = input.title.trim();
       if (input.description !== undefined) data.description = input.description?.trim() || null;
       if (input.kind !== undefined) data.kind = input.kind;
@@ -643,6 +711,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'add positions');
@@ -688,6 +757,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'edit positions');
@@ -747,6 +817,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'delete positions');
@@ -779,6 +850,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'add candidates');
@@ -789,6 +861,7 @@ export class ElectionsService {
       if (!position) throw new NotFoundException('Position not found on this election');
 
       const identity = await this.resolveCandidateIdentity(tx, campusId, input);
+      await this.assertElectionImageAsset(tx, campusId, input.photoAssetId, 'CANDIDATE_PHOTO');
 
       try {
         const candidate = await tx.electionCandidate.create({
@@ -853,8 +926,17 @@ export class ElectionsService {
     }
 
     const userId = input.userId as string;
-    const user = await tx.user.findFirst({ where: { id: userId, campusId } });
-    if (!user) throw new NotFoundException('That account is not on this campus');
+    // User-backed candidates represent faculty. Students and guardians use
+    // personId above; accepting an arbitrary campus account here could put an
+    // administrator or disabled account on a ballot despite not being an
+    // eligible faculty voter.
+    const user = await tx.user.findFirst({
+      where: { id: userId, campusId, role: Role.FACULTY, active: true },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new NotFoundException('That account is not an active faculty member on this campus');
+    }
     return { personId: null, userId, candidateKey: userKey(userId) };
   }
 
@@ -867,6 +949,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'edit candidates');
@@ -883,6 +966,7 @@ export class ElectionsService {
       if (input.bio !== undefined) data.bio = input.bio?.trim() || null;
       if (input.order !== undefined) data.order = input.order;
       if (input.photoAssetId !== undefined) {
+        await this.assertElectionImageAsset(tx, campusId, input.photoAssetId, 'CANDIDATE_PHOTO');
         data.photo = input.photoAssetId
           ? { connect: { id: input.photoAssetId } }
           : { disconnect: true };
@@ -910,6 +994,7 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       this.assertConfigurable(election.status, 'delete candidates');
@@ -940,14 +1025,34 @@ export class ElectionsService {
   ) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       await this.requireElection(tx, electionId);
       // Only a campus-level manager may appoint officers — an officer must not
       // be able to grow the commission that supervises them.
       if (!this.isManager(caller)) {
         throw new ForbiddenException('Only a campus administrator may appoint election officers');
       }
-      const user = await tx.user.findFirst({ where: { id: input.userId, campusId } });
-      if (!user) throw new NotFoundException('That account is not on this campus');
+      const user = await tx.user.findFirst({
+        where: {
+          id: input.userId,
+          campusId,
+          active: true,
+          role: {
+            in: [
+              Role.SUPER_ADMIN,
+              Role.CAMPUS_ADMIN,
+              Role.REGISTRAR,
+              Role.PRINCIPAL,
+              Role.DEAN,
+              Role.FACULTY,
+            ],
+          },
+        },
+        select: { id: true },
+      });
+      if (!user) {
+        throw new NotFoundException('Election officers must be active staff accounts on this campus');
+      }
 
       try {
         const officer = await tx.electionOfficer.create({
@@ -972,6 +1077,7 @@ export class ElectionsService {
   async removeOfficer(caller: AuthUser, campusId: string, electionId: string, officerId: string) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       await this.requireElection(tx, electionId);
       if (!this.isManager(caller)) {
         throw new ForbiddenException('Only a campus administrator may remove election officers');
@@ -1072,24 +1178,35 @@ export class ElectionsService {
   async open(caller: AuthUser, campusId: string, electionId: string) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
 
       if (election.status !== ElectionStatus.DRAFT && election.status !== ElectionStatus.SCHEDULED) {
         throw new ConflictException(`An election that is ${election.status} cannot be opened`);
       }
+      if (new Date() >= election.endsAt) {
+        throw new ConflictException('This election has already passed its end time and cannot be opened');
+      }
 
       const positions = await tx.electionPosition.findMany({
         where: { electionId },
-        include: { _count: { select: { candidates: true } } },
+        include: {
+          candidates: {
+            where: { status: CandidateStatus.ACTIVE },
+            select: { id: true },
+          },
+        },
       });
       if (!positions.length) {
         throw new BadRequestException('Add at least one position before opening the election');
       }
-      const empty = positions.filter((position) => position._count.candidates === 0);
+      // A position populated only by withdrawn/disqualified candidates is
+      // effectively empty: voters would have no valid selection for it.
+      const empty = positions.filter((position) => position.candidates.length === 0);
       if (empty.length) {
         throw new BadRequestException(
-          `Every position needs at least one candidate: "${empty.map((p) => p.title).join('", "')}"`,
+          `Every position needs at least one active candidate: "${empty.map((p) => p.title).join('", "')}"`,
         );
       }
 
@@ -1194,6 +1311,7 @@ export class ElectionsService {
   async publish(caller: AuthUser, campusId: string, electionId: string) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       if (election.status !== ElectionStatus.CLOSED && election.status !== ElectionStatus.OPEN) {
@@ -1216,6 +1334,7 @@ export class ElectionsService {
   async cancel(caller: AuthUser, campusId: string, electionId: string) {
     await assertFeatureEnabled(this.prisma, campusId, 'elections');
     return withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockElection(tx, electionId);
       const election = await this.requireElection(tx, electionId);
       await this.assertCanManage(tx, electionId, caller);
       if (election.status === ElectionStatus.CANCELLED) {
@@ -1632,6 +1751,15 @@ export class ElectionsService {
     return withTenant(this.prisma, campusId, async (tx) => {
       const election = await this.requireElection(tx, electionId);
       const manager = await this.canManage(tx, electionId, caller);
+      const entry = await tx.electionVoter.findFirst({
+        where: { electionId, voterUserId: caller.sub },
+        select: { id: true },
+      });
+      if (!manager && !entry && election.status !== ElectionStatus.PUBLISHED) {
+        // Keep live turnout visibility aligned with the election page: an
+        // unpublished election is visible only to its sealed roll and managers.
+        throw new NotFoundException('Election not found');
+      }
 
       const [eligible, voted, byRole, byLevel, recent, reactions] = await Promise.all([
         tx.electionVoter.count({ where: { electionId } }),
@@ -1962,6 +2090,12 @@ export class ElectionsService {
     }
 
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize toggles for this exact (election, user, emoji) tuple. Without
+      // this lock, two concurrent first-clicks can both observe no row and race
+      // into the unique constraint instead of behaving as one toggle.
+      const reactionLockKey = `${caller.sub}:${emoji}`;
+      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+        SELECT pg_advisory_xact_lock(hashtext(${electionId}), hashtext(${reactionLockKey}))`;
       const election = await this.requireElection(tx, electionId);
       // Reacting is a viewer action: available to anyone who can see the page.
       const entry = await tx.electionVoter.findFirst({
@@ -2012,6 +2146,13 @@ export class ElectionsService {
   /* ======================================================================= */
 
   /** Configuration is frozen the moment the first ballot could exist. */
+  /** Serialize ballot configuration against OPEN and other configuration writes. */
+  private async lockElection(tx: Prisma.TransactionClient, electionId: string): Promise<void> {
+    const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Election" WHERE "id" = ${electionId} FOR UPDATE`;
+    if (!locked) throw new NotFoundException('Election not found');
+  }
+
   private assertConfigurable(status: ElectionStatus, what: string): void {
     if (
       status === ElectionStatus.OPEN ||

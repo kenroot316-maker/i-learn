@@ -27,6 +27,7 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -37,6 +38,7 @@ import {
   Min,
 } from 'class-validator';
 import { requireTenantCampusId } from '../../common/tenant-context';
+import { escapeCsvCell } from './finance.csv';
 import { withTenant } from '../../common/with-tenant';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../../common/prisma.service';
@@ -62,17 +64,28 @@ import {
   parseDay,
 } from '../portal/tenant-helpers';
 import {
+  assertFinanceCalendarDay,
+  paymentHistoryCursorFilter,
   assertBulkCap,
   assertBulkScopeFields,
+  assertReissueScope,
   assertVoidable,
+  filterOwnedRefunds,
   pickBulkTargets,
   round2,
-  settledTotal,
+  summarizeCollectionsCash,
+  summarizeCollectionsByMethod,
 } from './finance.rules';
 import {
   allocateConfirmedPayment,
   assertStatementAccess,
   buildStudentStatement,
+  computeCampusReceivablesFromItems,
+  applyLegacyPaymentsToStatementItems,
+  effectiveCoverageByItem,
+  outstandingByAssessment,
+  ownedAllocationAmounts,
+  remainingPaymentCredit,
 } from './finance.allocations';
 
 const FINANCE_ROLES = [Role.ACCOUNTING, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN] as const;
@@ -96,6 +109,123 @@ export class ListPaymentsDto {
   @IsOptional()
   @IsIn(STATUSES as unknown as string[])
   status?: PaymentStatus;
+}
+
+export class StatementPaymentHistoryQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @IsOptional()
+  @IsString()
+  cursorPaidAt?: string;
+
+  @IsOptional()
+  @IsString()
+  cursorId?: string;
+}
+
+export /**
+ * Payment-history dates are Manila calendar days. Use a half-open interval
+ * [start, next-day-start) so midnight boundaries are exact and consistent
+ * between the paginated JSON endpoint and the complete CSV export.
+ */
+function applyPaymentHistoryDateRange(
+  where: Prisma.PaymentWhereInput,
+  from?: string,
+  to?: string,
+): void {
+  const parseManilaDay = (value: string): { start: Date; end: Date } => {
+    const parsed = parseDay(value);
+    if (parsed.toISOString().slice(0, 10) !== value) {
+      throw new BadRequestException('Dates must be valid calendar days in YYYY-MM-DD format.');
+    }
+    return manilaDayWindow(parsed);
+  };
+  if (from && to && from > to) {
+    throw new BadRequestException('The start date must be on or before the end date.');
+  }
+  const start = from ? parseManilaDay(from).start : undefined;
+  const end = to ? parseManilaDay(to).end : undefined;
+  where.paidAt = {
+    ...(start ? { gte: start } : {}),
+    ...(end ? { lt: end } : {}),
+  };
+}
+
+class PaymentHistoryQueryDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  from?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  to?: string;
+
+  @IsOptional()
+  @IsIn(METHODS as unknown as string[])
+  method?: PaymentMethod;
+
+  @IsOptional()
+  @IsIn(STATUSES as unknown as string[])
+  status?: PaymentStatus;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  search?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, {
+    message: 'cursorPaidAt must be an ISO UTC timestamp with milliseconds.',
+  })
+  cursorPaidAt?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^\\S+$/, { message: 'cursorId must not contain whitespace.' })
+  @MaxLength(128)
+  cursorId?: string;
+}
+
+/**
+ * One canonical filter builder for both the paginated register and its full CSV
+ * export. Keep tenant scope, date semantics, method/status and text search in
+ * one place so the two representations cannot silently drift apart.
+ */
+function buildPaymentHistoryWhere(
+  campusId: string,
+  query: Pick<PaymentHistoryQueryDto, 'from' | 'to' | 'method' | 'status' | 'search'>,
+): Prisma.PaymentWhereInput {
+  const where: Prisma.PaymentWhereInput = { campusId, student: { campusId } };
+  if (query.method) where.method = query.method;
+  if (query.status) where.status = query.status;
+  applyPaymentHistoryDateRange(where, query.from, query.to);
+  const search = query.search?.trim();
+  if (search) {
+    where.OR = [
+      { orNumber: { contains: search, mode: 'insensitive' } },
+      { reference: { contains: search, mode: 'insensitive' } },
+      { student: { person: { firstName: { contains: search, mode: 'insensitive' } } } },
+      { student: { person: { lastName: { contains: search, mode: 'insensitive' } } } },
+    ];
+  }
+  return where;
 }
 
 export class CreateFeeItemDto {
@@ -184,6 +314,7 @@ export class CreatePaymentDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(120)
   reference?: string;
 
   @IsOptional()
@@ -214,6 +345,7 @@ export class CreatePaymentDto {
 }
 
 export class VoidPaymentDto {
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString()
   @IsNotEmpty()
   @MaxLength(300)
@@ -221,6 +353,7 @@ export class VoidPaymentDto {
 }
 
 export class RefundPaymentDto {
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString()
   @IsNotEmpty()
   @MaxLength(300)
@@ -231,6 +364,7 @@ export class RefundPaymentDto {
 export class CollectionsReportQueryDto {
   @IsOptional()
   @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
   day?: string;
 
   /** Inclusive: the first OR number of the range (e.g. 2026-0007). */
@@ -329,8 +463,7 @@ export class FinanceController {
     payment: { studentId: string; orNumber: string; amount: number; method: PaymentMethod },
   ): Promise<void> {
     try {
-      const recipients = await this.notifications.familyUserIds(campusId, payment.studentId);
-      await this.notifications.emit(campusId, recipients, {
+      await this.notifications.emitForFamily(campusId, payment.studentId, {
         type: 'PAYMENT_RECORDED',
         title: `Payment received — OR ${payment.orNumber}`,
         body: `₱${payment.amount.toFixed(2)} via ${payment.method} is now on your account.`,
@@ -341,6 +474,21 @@ export class FinanceController {
     }
   }
 
+  /**
+   * Serialize assessment creation for one campus/student/academic-year tuple.
+   * The unique constraint remains the final invariant; this lock lets callers
+   * re-check and return a controlled conflict/skip instead of racing into P2002.
+   */
+  private async lockAssessmentScope(
+    tx: Prisma.TransactionClient,
+    campusId: string,
+    studentId: string,
+    academicYearId: string,
+  ): Promise<void> {
+    const lockKey = `finance-assessment:${campusId}:${studentId}:${academicYearId}`;
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+  }
+
   /* --------------------------------- overview -------------------------------- */
 
   @Get('overview')
@@ -349,52 +497,139 @@ export class FinanceController {
     const campusId = requireTenantCampusId();
     // Day/month buckets follow the Manila calendar (see manilaDayOf) — never
     // the server clock, which on a UTC host lags Manila by 8 hours until 08:00.
+    if (day) assertFinanceCalendarDay(day);
     const ref = day ? dayOf(day) : manilaDayOf(new Date());
     const { start: dayStart, end: dayEnd } = manilaDayWindow(ref);
     const { start: monthStart, end: monthEnd } = manilaMonthWindow(ref);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const [dayRows, monthRows, assessments, pending] = await Promise.all([
+      const [dayRows, monthRows, dayRefunds, monthRefunds, assessments, pending] = await Promise.all([
         tx.payment.findMany({
-          where: { status: PaymentStatus.CONFIRMED, paidAt: { gte: dayStart, lt: dayEnd } },
+          where: { campusId, student: { campusId }, status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] }, paidAt: { gte: dayStart, lt: dayEnd } },
           select: { amount: true },
         }),
         tx.payment.findMany({
           where: {
-            status: PaymentStatus.CONFIRMED,
+            campusId,
+            student: { campusId },
+            status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] },
             paidAt: { gte: monthStart, lt: monthEnd },
           },
           select: { amount: true, method: true },
         }),
-        tx.assessment.findMany({ select: { total: true } }),
-        tx.payment.count({ where: { status: PaymentStatus.PENDING } }),
+        tx.paymentRefund.findMany({
+          where: { campusId, student: { campusId }, payment: { campusId, student: { campusId } }, refundedAt: { gte: dayStart, lt: dayEnd } },
+          select: { amount: true, studentId: true, payment: { select: { studentId: true } } },
+        }),
+        tx.paymentRefund.findMany({
+          where: { campusId, student: { campusId }, payment: { campusId, student: { campusId } }, refundedAt: { gte: monthStart, lt: monthEnd } },
+          select: { amount: true, studentId: true, payment: { select: { studentId: true, method: true } } },
+        }),
+        tx.assessment.findMany({
+          where: { campusId, student: { campusId } },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: { id: true, studentId: true, items: { where: { assessment: { campusId } }, orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } } },
+        }),
+        tx.payment.count({ where: { campusId, student: { campusId }, status: PaymentStatus.PENDING } }),
       ]);
-      const confirmedAll = await tx.payment.aggregate({
-        where: { status: PaymentStatus.CONFIRMED },
-        _sum: { amount: true },
-      });
+
+      const assessmentIds = assessments.map((assessment) => assessment.id);
+      const [allocationRows, legacyPayments] = assessmentIds.length
+        ? await Promise.all([
+            tx.paymentAllocation.findMany({
+              where: {
+                campusId,
+                assessmentItem: { assessment: { campusId, id: { in: assessmentIds }, student: { campusId } } },
+                payment: { campusId, student: { campusId }, status: PaymentStatus.CONFIRMED },
+              },
+              select: {
+                amount: true,
+                assessmentItem: {
+                  select: { id: true, assessmentId: true, assessment: { select: { studentId: true } } },
+                },
+                payment: { select: { studentId: true, status: true } },
+              },
+            }),
+            tx.payment.findMany({
+              where: {
+                campusId,
+                student: { campusId },
+                status: PaymentStatus.CONFIRMED,
+                OR: [
+                  { assessmentId: { in: assessmentIds } },
+                  { assessmentId: null },
+                ],
+              },
+              select: {
+                id: true,
+                assessmentId: true,
+                studentId: true,
+                amount: true,
+                paidAt: true,
+                allocations: {
+                  where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
+                  select: {
+                    amount: true,
+                    assessmentItem: { select: { assessment: { select: { studentId: true } } } },
+                  },
+                },
+              },
+            }),
+          ])
+        : [[], []];
+
+      const receivables = computeCampusReceivablesFromItems(
+        assessments,
+        allocationRows
+          .filter((allocation) =>
+            allocation.assessmentItem.assessment.studentId === allocation.payment.studentId,
+          )
+          .map((allocation) => ({
+            assessmentItemId: allocation.assessmentItem.id,
+            amount: allocation.amount,
+            paymentStatus: allocation.payment.status,
+          })),
+        legacyPayments.map((payment) => ({
+          id: payment.id,
+          studentId: payment.studentId,
+          assessmentId: payment.assessmentId,
+          amount: remainingPaymentCredit(
+                payment.amount,
+                ownedAllocationAmounts(payment.allocations, payment.studentId),
+              ),
+          paidAt: payment.paidAt,
+        })),
+      );
       const sum = (rows: Array<{ amount: number }>) =>
-        Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
-      const byMethod: Record<string, number> = {};
-      for (const row of monthRows) {
-        byMethod[row.method] = Math.round(((byMethod[row.method] ?? 0) + row.amount) * 100) / 100;
-      }
+        round2(rows.reduce((s, r) => s + r.amount, 0));
+      const ownedDayRefunds = filterOwnedRefunds(dayRefunds);
+      const ownedMonthRefunds = filterOwnedRefunds(monthRefunds);
+      const methodTotals = summarizeCollectionsByMethod(
+        monthRows,
+        ownedMonthRefunds.map((refund) => ({ amount: refund.amount, method: refund.payment.method })),
+      );
+      const dayGross = sum(dayRows);
+      const dayRefunded = sum(ownedDayRefunds);
+      const monthGross = sum(monthRows);
+      const monthRefunded = sum(ownedMonthRefunds);
       return {
         day: {
           date: isoDay(ref),
-          collected: sum(dayRows),
+          collected: dayGross,
+          refunded: dayRefunded,
+          netCollected: round2(dayGross - dayRefunded),
           count: dayRows.length,
+          refundCount: ownedDayRefunds.length,
         },
         month: {
           label: `${ref.getUTCFullYear()}-${String(ref.getUTCMonth() + 1).padStart(2, '0')}`,
-          collected: sum(monthRows),
-          byMethod,
+          collected: monthGross,
+          refunded: monthRefunded,
+          netCollected: round2(monthGross - monthRefunded),
+          byMethod: methodTotals.grossByMethod,
+          refundedByMethod: methodTotals.refundedByMethod,
+          netByMethod: methodTotals.netByMethod,
         },
-        receivables:
-          Math.round(
-            (assessments.reduce((s, a) => s + a.total, 0) -
-              (confirmedAll._sum.amount ?? 0)) *
-              100,
-          ) / 100,
+        receivables,
         pendingConfirmations: pending,
       };
     });
@@ -406,7 +641,7 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   listFeeItems(@Query() query: ListFeeItemsDto) {
     const campusId = requireTenantCampusId();
-    const where: Prisma.FeeItemWhereInput = {};
+    const where: Prisma.FeeItemWhereInput = { campusId };
     if (query.gradeLevel) where.gradeLevel = query.gradeLevel;
     if (typeof query.active === 'boolean') where.active = query.active;
     return withTenant(this.prisma, campusId, (tx) =>
@@ -449,7 +684,7 @@ export class FinanceController {
   ) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const existing = await tx.feeItem.findFirst({ where: { id } });
+      const existing = await tx.feeItem.findFirst({ where: { id, campusId } });
       if (!existing) throw new NotFoundException('Fee item not found');
       const item = await tx.feeItem.update({
         where: { id },
@@ -477,7 +712,7 @@ export class FinanceController {
     @Query('ayId') ayId?: string,
   ) {
     const campusId = requireTenantCampusId();
-    const where: Prisma.AssessmentWhereInput = {};
+    const where: Prisma.AssessmentWhereInput = { campusId, student: { campusId } };
     if (studentId) where.studentId = studentId;
     if (ayId) where.academicYearId = ayId;
     return withTenant(this.prisma, campusId, async (tx) => {
@@ -488,25 +723,34 @@ export class FinanceController {
           student: {
             select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } },
           },
-          payments: { select: { id: true, amount: true, status: true, orNumber: true } },
+          payments: {
+            where: { campusId, student: { campusId } },
+            select: { id: true, studentId: true, amount: true, status: true, orNumber: true },
+          },
         },
         orderBy: { createdAt: 'desc' },
       });
+      // Payment.assessmentId is a separate relation from Payment.studentId.
+      // Keep only receipts whose learner matches the parent assessment learner.
+      const ownedRows = rows.map((row) => ({
+        ...row,
+        payments: row.payments.filter((payment) => payment.studentId === row.studentId),
+      }));
       // Assessment carries only academicYearId (no relation in the schema) — join
       // the codes in code, exactly as the aging report does, so the finance UI
       // can say "AY 2026-2027" instead of a raw uuid (found on the 10-c walk).
-      const ayIds = [...new Set(rows.map((a) => a.academicYearId))];
+      const ayIds = [...new Set(ownedRows.map((a) => a.academicYearId))];
       const ayCode = new Map(
         ayIds.length
           ? (
               await tx.academicYear.findMany({
-                where: { id: { in: ayIds } },
+                where: { id: { in: ayIds }, campusId },
                 select: { id: true, code: true },
               })
             ).map((y) => [y.id, y.code])
           : [],
       );
-      return rows.map((row) => ({
+      return ownedRows.map((row) => ({
         ...row,
         academicYearCode: ayCode.get(row.academicYearId) ?? null,
       }));
@@ -519,14 +763,15 @@ export class FinanceController {
   createAssessment(@Body() dto: CreateAssessmentDto, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const student = await tx.student.findFirst({ where: { id: dto.studentId } });
+      const student = await tx.student.findFirst({ where: { id: dto.studentId, campusId } });
       if (!student) throw new NotFoundException('Student not found');
 
-      const year = await tx.academicYear.findFirst({ orderBy: { startsAt: 'desc' } });
+      const year = await tx.academicYear.findFirst({ where: { campusId }, orderBy: { startsAt: 'desc' } });
       if (!year) throw new ConflictException('No academic year is configured for this campus');
 
+      await this.lockAssessmentScope(tx, campusId, dto.studentId, year.id);
       const existing = await tx.assessment.findFirst({
-        where: { studentId: dto.studentId, academicYearId: year.id },
+        where: { studentId: dto.studentId, academicYearId: year.id, campusId },
       });
       if (existing) {
         throw new ConflictException(
@@ -535,7 +780,7 @@ export class FinanceController {
       }
 
       const items = await tx.feeItem.findMany({
-        where: { id: { in: dto.feeItemIds } },
+        where: { id: { in: dto.feeItemIds }, campusId, active: true },
         orderBy: { name: 'asc' },
       });
       if (items.length !== dto.feeItemIds.length) {
@@ -571,7 +816,7 @@ export class FinanceController {
   bulkPreview(@Query() query: BulkPreviewQueryDto) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const { enrolledIds, existingIds } = await this.resolveBulkScope(tx, query);
+      const { enrolledIds, existingIds } = await this.resolveBulkScope(tx, campusId, query);
       const { targets, skipped } = pickBulkTargets(enrolledIds, existingIds);
       return { targets: targets.length, skipped };
     });
@@ -590,32 +835,47 @@ export class FinanceController {
     const campusId = requireTenantCampusId();
     assertBulkScopeFields(dto.scope, dto.sectionId, dto.gradeLevel);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const { enrolledIds, existingIds } = await this.resolveBulkScope(tx, dto);
-      const { targets, skipped } = pickBulkTargets(enrolledIds, existingIds);
+      const { enrolledIds, existingIds } = await this.resolveBulkScope(tx, campusId, dto);
+      const { targets, skipped: initiallySkipped } = pickBulkTargets(enrolledIds, existingIds);
       assertBulkCap(targets.length);
+      let created = 0;
+      let skipped = initiallySkipped;
       if (targets.length) {
         const items = await tx.feeItem.findMany({
-          where: { id: { in: dto.feeItemIds } },
+          where: { id: { in: dto.feeItemIds }, campusId, active: true },
           orderBy: { name: 'asc' },
         });
         if (items.length !== dto.feeItemIds.length) {
           throw new NotFoundException('One or more fee items were not found');
         }
-        for (const studentId of targets) {
+        // Stable lock order avoids deadlocks when overlapping bulk scopes run
+        // concurrently. Re-check each pair after its lock: another bulk or
+        // single-student request may have created the assessment meanwhile.
+        for (const studentId of [...targets].sort()) {
+          await this.lockAssessmentScope(tx, campusId, studentId, dto.academicYearId);
+          const existing = await tx.assessment.findFirst({
+            where: { campusId, studentId, academicYearId: dto.academicYearId },
+            select: { id: true },
+          });
+          if (existing) {
+            skipped += 1;
+            continue;
+          }
           await this.createAssessmentWithItems(tx, campusId, studentId, dto.academicYearId, items);
+          created += 1;
         }
       }
-      const total = targets.length + skipped;
+      const total = created + skipped;
       await audit(tx, campusId, req.user, 'finance.assessment_bulk', 'Assessment', undefined, {
         scope: dto.scope,
         ...(dto.scope === 'SECTION' ? { sectionId: dto.sectionId } : { gradeLevel: dto.gradeLevel }),
         academicYearId: dto.academicYearId,
         feeItems: dto.feeItemIds.length,
-        created: targets.length,
+        created,
         skipped,
         total,
       });
-      return { created: targets.length, skipped };
+      return { created, skipped };
     });
   }
 
@@ -655,13 +915,25 @@ export class FinanceController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const sections = await tx.section.findMany({
-        where: query.academicYearId ? { academicYearId: query.academicYearId } : undefined,
+        where: { campusId, ...(query.academicYearId ? { academicYearId: query.academicYearId } : {}) },
         select: { id: true, name: true, gradeLevel: true, levelType: true },
         orderBy: [{ levelType: 'asc' }, { gradeLevel: 'asc' }, { name: 'asc' }],
       });
       const enrolled = await tx.enrollment.groupBy({
         by: ['sectionId'],
-        where: { status: EnrollmentStatus.ENROLLED },
+        where: {
+          status: EnrollmentStatus.ENROLLED,
+          campusId,
+          student: { campusId },
+          section: {
+            campusId,
+            ...(query.academicYearId ? { academicYearId: query.academicYearId } : {}),
+          },
+          academicYear: {
+            campusId,
+            ...(query.academicYearId ? { id: query.academicYearId } : {}),
+          },
+        },
         _count: { _all: true },
       });
       const countBySection = new Map(enrolled.map((row) => [row.sectionId, row._count._all]));
@@ -675,7 +947,7 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   listPayments(@Query() query: ListPaymentsDto) {
     const campusId = requireTenantCampusId();
-    const where: Prisma.PaymentWhereInput = {};
+    const where: Prisma.PaymentWhereInput = { campusId, student: { campusId } };
     if (query.method) where.method = query.method;
     if (query.status) where.status = query.status;
     if (query.from || query.to) {
@@ -693,28 +965,38 @@ export class FinanceController {
           // Items ride along so the receipt modal can print the line items
           // without a second round-trip per receipt.
           assessment: {
-            select: { id: true, academicYearId: true, items: { select: { name: true, amount: true } } },
+            select: {
+              id: true,
+              campusId: true,
+              studentId: true,
+              academicYearId: true,
+              items: { where: { assessment: { campusId, student: { campusId } } }, select: { name: true, amount: true } },
+            },
           },
           receivedBy: { select: { name: true } },
           // Auto-allocation breakdown (v2.1) — how this receipt was applied
           // across fee lines. Kept for VOIDED/REFUNDED rows too (audit trail);
           // effective balances simply ignore them by payment status.
           allocations: {
+            where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
             orderBy: { createdAt: 'asc' },
             select: {
               assessmentItemId: true,
               amount: true,
-              assessmentItem: { select: { name: true } },
+              assessmentItem: { select: { name: true, assessment: { select: { studentId: true } } } },
             },
           },
         },
-        orderBy: { paidAt: 'desc' },
+        orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
         take: 500,
       }),
     ).then((rows) =>
       rows.map((row) => ({
         ...row,
-        allocations: row.allocations.map((a) => ({
+        assessment: row.assessment?.campusId === campusId && row.assessment.studentId === row.studentId
+          ? row.assessment
+          : null,
+        allocations: row.allocations.filter((a) => a.assessmentItem.assessment.studentId === row.studentId).map((a) => ({
           assessmentItemId: a.assessmentItemId,
           itemName: a.assessmentItem.name,
           amount: a.amount,
@@ -723,27 +1005,187 @@ export class FinanceController {
     );
   }
 
+  /**
+   * Complete CSV export for the finance register. Deliberately ignores page
+   * cursors and limits so export scope is every row matching the active filters.
+   */
+  @Get('payments/history.csv')
+  @Roles(...FINANCE_ROLES)
+  async paymentHistoryCsv(
+    @Query() query: PaymentHistoryQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const campusId = requireTenantCampusId();
+    const where = buildPaymentHistoryWhere(campusId, query);
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const rows = await tx.payment.findMany({
+        where,
+        include: {
+          student: {
+            select: { lrn: true, person: { select: { firstName: true, lastName: true } } },
+          },
+          assessment: { select: { id: true, campusId: true, studentId: true } },
+          receivedBy: { select: { name: true } },
+          refunds: {
+            where: { campusId, student: { campusId } },
+            orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
+            select: { amount: true, refundedAt: true, actorName: true, reason: true, studentId: true },
+          },
+          allocations: {
+            where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            select: {
+              amount: true,
+              assessmentItem: { select: { name: true, assessment: { select: { studentId: true } } } },
+            },
+          },
+        },
+        orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
+      });
+      const header = [
+        'OR Number', 'Paid At', 'Student', 'LRN', 'Status', 'Method',
+        'Amount', 'Reference', 'Assessment ID', 'Allocations', 'Received By', 'Note',
+        'Refund Amount', 'Refunded At', 'Refund Reason', 'Refunded By',
+      ];
+      const lines = [header.map(escapeCsvCell).join(',')];
+      for (const row of rows) {
+        const allocations = row.allocations
+          .filter((allocation) => allocation.assessmentItem.assessment.studentId === row.studentId)
+          .map((allocation) => `${allocation.assessmentItem.name}: ${Number(allocation.amount).toFixed(2)}`)
+          .join('; ');
+        lines.push([
+          row.orNumber,
+          row.paidAt.toISOString(),
+          `${row.student.person.firstName} ${row.student.person.lastName}`,
+          row.student.lrn,
+          row.status,
+          row.method,
+          Number(row.amount).toFixed(2),
+          row.reference,
+          row.assessment?.campusId === campusId && row.assessment.studentId === row.studentId
+            ? row.assessment.id
+            : null,
+          allocations,
+          row.receivedBy?.name,
+          row.note,
+          row.refunds.filter((refund) => refund.studentId === row.studentId).reduce((total, refund) => total + Number(refund.amount), 0).toFixed(2),
+          row.refunds.filter((refund) => refund.studentId === row.studentId).map((refund) => refund.refundedAt.toISOString()).join('; '),
+          row.refunds.filter((refund) => refund.studentId === row.studentId).map((refund) => refund.reason).join('; '),
+          row.refunds.filter((refund) => refund.studentId === row.studentId).map((refund) => refund.actorName).join('; '),
+        ].map(escapeCsvCell).join(','));
+      }
+      res.set({
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="payment-history.csv"',
+      });
+      return lines.join('\r\n');
+    });
+  }
+
+  /**
+   * Cursor-paginated receipt history. Kept separate from GET /payments so
+   * existing clients retain the legacy array response while the register can
+   * retrieve the complete filtered ledger in stable descending order.
+   */
+  @Get('payments/history')
+  @Roles(...FINANCE_ROLES)
+  async paymentHistory(@Query() query: PaymentHistoryQueryDto) {
+    const campusId = requireTenantCampusId();
+    const limit = query.limit ?? 50;
+    if ((query.cursorPaidAt && !query.cursorId) || (!query.cursorPaidAt && query.cursorId)) {
+      throw new BadRequestException('Both cursorPaidAt and cursorId are required together.');
+    }
+    const cursorDate = query.cursorPaidAt ? new Date(query.cursorPaidAt) : null;
+    if (
+      cursorDate &&
+      (!Number.isFinite(cursorDate.getTime()) || cursorDate.toISOString() !== query.cursorPaidAt)
+    ) {
+      throw new BadRequestException(
+        'cursorPaidAt must be a canonical ISO UTC timestamp with milliseconds.',
+      );
+    }
+    const where = buildPaymentHistoryWhere(campusId, query);
+    if (cursorDate && query.cursorId) {
+      const existingAnd = where.AND
+        ? Array.isArray(where.AND) ? where.AND : [where.AND]
+        : [];
+      where.AND = [...existingAnd, paymentHistoryCursorFilter(cursorDate, query.cursorId)];
+    }
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const rows = await tx.payment.findMany({
+        where,
+        include: {
+          student: {
+            select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } },
+          },
+          assessment: {
+            select: {
+              id: true,
+              campusId: true,
+              studentId: true,
+              academicYearId: true,
+              items: { where: { assessment: { campusId, student: { campusId } } }, select: { name: true, amount: true } },
+            },
+          },
+          receivedBy: { select: { name: true } },
+          refunds: {
+            where: { campusId, student: { campusId } },
+            orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
+            select: { id: true, amount: true, refundedAt: true, actorName: true, reason: true, studentId: true },
+          },
+          allocations: {
+            where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            select: {
+              assessmentItemId: true,
+              amount: true,
+              assessmentItem: { select: { name: true, assessment: { select: { studentId: true } } } },
+            },
+          },
+        },
+        orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+      });
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const last = page[page.length - 1];
+      return {
+        items: page.map((row) => ({
+          ...row,
+          assessment: row.assessment?.campusId === campusId && row.assessment.studentId === row.studentId
+            ? row.assessment
+            : null,
+          refunds: row.refunds.filter((refund) => refund.studentId === row.studentId),
+          allocations: row.allocations
+            .filter((allocation) => allocation.assessmentItem.assessment.studentId === row.studentId)
+            .map((allocation) => ({
+              assessmentItemId: allocation.assessmentItemId,
+              itemName: allocation.assessmentItem.name,
+              amount: allocation.amount,
+            })),
+        })),
+        page: {
+          limit,
+          hasMore,
+          nextCursor: hasMore && last
+            ? { paidAt: last.paidAt.toISOString(), id: last.id }
+            : null,
+        },
+      };
+    });
+  }
+
   @Post('payments')
   @Roles(...FINANCE_ROLES)
   async recordPayment(@Body() dto: CreatePaymentDto, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     const result = await withTenant(this.prisma, campusId, async (tx) => {
-      const student = await tx.student.findFirst({ where: { id: dto.studentId } });
+      const student = await tx.student.findFirst({ where: { id: dto.studentId, campusId } });
       if (!student) throw new NotFoundException('Student not found');
-
-      // Serialise money movement per student BEFORE reading the balance: two
-      // concurrent payments must not both pass the outstanding check (both
-      // would read the same settled total before either commits).
-      await lockStudentLedger(tx, dto.studentId);
-
-      // Serialise OR minting per campus: nextOrNumber is a read-then-mint and
-      // Payment.orNumber is @unique — without the lock a concurrent payment
-      // mints the same number and the loser dies with a raw P2002 500.
-      await lockOrSeries(tx, campusId);
 
       if (dto.assessmentId) {
         const assessment = await tx.assessment.findFirst({
-          where: { id: dto.assessmentId, studentId: dto.studentId },
+          where: { id: dto.assessmentId, studentId: dto.studentId, campusId, student: { campusId } },
         });
         if (!assessment) throw new NotFoundException('Assessment not found for this student');
       }
@@ -754,17 +1196,49 @@ export class FinanceController {
       // the next one below.
       let reissueOf: { id: string; orNumber: string } | null = null;
       if (dto.reissueOfId) {
+        const [originalLocked] = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT p."id" FROM "Payment" p
+          INNER JOIN "Student" s ON s."id" = p."studentId"
+          WHERE p."id" = ${dto.reissueOfId}
+            AND p."campusId" = ${campusId}
+            AND s."campusId" = ${campusId}
+          FOR UPDATE OF p`;
+        if (!originalLocked) {
+          throw new NotFoundException('The original payment to reissue was not found or is not voided.');
+        }
         const original = await tx.payment.findFirst({
-          where: { id: dto.reissueOfId, status: PaymentStatus.VOIDED },
-          select: { id: true, orNumber: true },
+          where: { id: dto.reissueOfId, campusId, status: PaymentStatus.VOIDED, student: { campusId } },
+          select: { id: true, orNumber: true, studentId: true, assessmentId: true },
         });
         if (!original) {
           throw new NotFoundException(
             'The original payment to reissue was not found or is not voided.',
           );
         }
+        assertReissueScope(original, { studentId: dto.studentId, assessmentId: dto.assessmentId ?? null });
+        // A voided OR may be replaced only once. Without this check, two
+        // successive requests could create multiple live receipts for the
+        // same original payment and effectively collect the same debt twice.
+        const existingReplacement = await tx.payment.findFirst({
+          where: { campusId, reissueOfId: original.id },
+          select: { id: true, orNumber: true, status: true },
+        });
+        if (existingReplacement) {
+          throw new ConflictException(
+            `This receipt has already been reissued as OR ${existingReplacement.orNumber}.`,
+          );
+        }
         reissueOf = original;
       }
+
+      // Keep the lock order consistent with void/refund: for reissues, lock
+      // the original receipt first (above), then the student ledger. This
+      // avoids a receipt↔ledger deadlock with a concurrent void.
+      // Serialise money movement per student before reading the balance.
+      await lockStudentLedger(tx, dto.studentId);
+
+      // Serialise OR minting per campus before minting the replacement receipt.
+      await lockOrSeries(tx, campusId);
 
       // This records money as settled immediately, so the balance has to hold:
       // paying more than is owed drives it negative, which is nearly always a
@@ -832,10 +1306,29 @@ export class FinanceController {
   async confirmPayment(@Param('id') id: string, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Lock the receipt before checking PENDING. Without this, two confirms
+      // can both pass the initial read, then serialize only on the student
+      // ledger and each attempt to allocate the same receipt.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT p."id" FROM "Payment" p
+        INNER JOIN "Student" s ON s."id" = p."studentId"
+        WHERE p."id" = ${id}
+          AND p."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR UPDATE OF p`;
+      if (!locked) throw new NotFoundException('Pending payment not found');
+
       const payment = await tx.payment.findFirst({
-        where: { id, status: PaymentStatus.PENDING },
+        where: { id, campusId, status: PaymentStatus.PENDING, student: { campusId } },
       });
       if (!payment) throw new NotFoundException('Pending payment not found');
+      if (payment.assessmentId) {
+        const assessment = await tx.assessment.findFirst({
+          where: { id: payment.assessmentId, campusId, studentId: payment.studentId, student: { campusId } },
+          select: { id: true },
+        });
+        if (!assessment) throw new NotFoundException('Pending payment not found');
+      }
 
       // Same serialisation as recordPayment — confirming is the second place
       // money settles, and two confirms in flight would both read the same
@@ -883,20 +1376,48 @@ export class FinanceController {
   ) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize refunds against duplicate refunds, voids, and confirms.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT p."id" FROM "Payment" p
+        INNER JOIN "Student" s ON s."id" = p."studentId"
+        WHERE p."id" = ${id}
+          AND p."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR UPDATE OF p`;
+      if (!locked) throw new NotFoundException('Confirmed payment not found');
+
       const payment = await tx.payment.findFirst({
-        where: { id, status: PaymentStatus.CONFIRMED },
+        where: { id, campusId, status: PaymentStatus.CONFIRMED, student: { campusId } },
       });
       if (!payment) throw new NotFoundException('Confirmed payment not found');
+      // A refund removes settled money from the student's ledger. Serialize it
+      // with confirmations and voids for other receipts belonging to the same
+      // learner, so concurrent balance checks cannot observe stale coverage.
+      await lockStudentLedger(tx, payment.studentId);
       const refunded = await tx.payment.update({
         where: { id },
         data: { status: PaymentStatus.REFUNDED, note: dto.note },
       });
+      const refundEvent = await tx.paymentRefund.create({
+        data: {
+          campusId,
+          paymentId: payment.id,
+          studentId: payment.studentId,
+          amount: round2(payment.amount),
+          refundedAt: new Date(),
+          actorId: req.user.sub,
+          actorName: req.user.name ?? req.user.sub,
+          reason: dto.note,
+        },
+      });
       await audit(tx, campusId, req.user, 'payment.refunded', 'Payment', id, {
+        refundId: refundEvent.id,
         orNumber: refunded.orNumber,
-        amount: refunded.amount,
+        amount: refundEvent.amount,
+        refundedAt: refundEvent.refundedAt.toISOString(),
         note: dto.note,
       });
-      return refunded;
+      return { ...refunded, refund: refundEvent };
     });
   }
 
@@ -921,7 +1442,18 @@ export class FinanceController {
   ) {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
-      const payment = await tx.payment.findFirst({ where: { id } });
+      // Lock and then re-read the receipt state so concurrent void/refund/
+      // confirm requests cannot all act on the same previously-read status.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT p."id" FROM "Payment" p
+        INNER JOIN "Student" s ON s."id" = p."studentId"
+        WHERE p."id" = ${id}
+          AND p."campusId" = ${campusId}
+          AND s."campusId" = ${campusId}
+        FOR UPDATE OF p`;
+      if (!locked) throw new NotFoundException('Payment not found');
+
+      const payment = await tx.payment.findFirst({ where: { id, campusId, student: { campusId } } });
       if (!payment) throw new NotFoundException('Payment not found');
       assertVoidable(payment.status);
 
@@ -964,6 +1496,48 @@ export class FinanceController {
    * read model for desk and portal, so a balance can never disagree with
    * itself across screens.
    */
+  @Get('students/:studentId/statement/payments')
+  @Roles(...FINANCE_ROLES, Role.STUDENT, Role.PARENT)
+  statementPaymentHistory(
+    @Param('studentId') studentId: string,
+    @Query() query: StatementPaymentHistoryQueryDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    const campusId = requireTenantCampusId();
+    const limit = query.limit ?? 50;
+    if ((query.cursorPaidAt && !query.cursorId) || (!query.cursorPaidAt && query.cursorId)) {
+      throw new BadRequestException('Both cursorPaidAt and cursorId are required together.');
+    }
+    const cursorDate = query.cursorPaidAt ? new Date(query.cursorPaidAt) : null;
+    if (cursorDate && !Number.isFinite(cursorDate.getTime())) {
+      throw new BadRequestException('cursorPaidAt must be a valid ISO date.');
+    }
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const exists = await tx.student.findFirst({
+        where: { id: studentId, campusId },
+        select: { id: true },
+      });
+      if (!exists) throw new NotFoundException('Student not found');
+      await assertStatementAccess(tx, studentId, campusId, req.user);
+      if (cursorDate && query.cursorId) {
+        const cursor = await tx.payment.findFirst({
+          where: { id: query.cursorId, studentId, campusId, student: { campusId } },
+          select: { paidAt: true },
+        });
+        if (!cursor || cursor.paidAt.getTime() !== cursorDate.getTime()) {
+          throw new BadRequestException('Payment history cursor is invalid for this student.');
+        }
+      }
+      const statement = await buildStudentStatement(tx, studentId, campusId, {
+        limit,
+        ...(cursorDate && query.cursorId
+          ? { cursorPaidAt: cursorDate.toISOString(), cursorId: query.cursorId }
+          : {}),
+      });
+      return { payments: statement.payments, page: statement.paymentPage };
+    });
+  }
+
   @Get('students/:studentId/statement')
   @Roles(...FINANCE_ROLES, Role.STUDENT, Role.PARENT)
   studentStatement(
@@ -975,12 +1549,12 @@ export class FinanceController {
       // 404 for a record that does not exist in this campus (RLS scopes the
       // lookup), then an explicit who-may-read check before any data is built.
       const exists = await tx.student.findFirst({
-        where: { id: studentId },
+        where: { id: studentId, campusId },
         select: { id: true },
       });
       if (!exists) throw new NotFoundException('Student not found');
-      await assertStatementAccess(tx, studentId, req.user);
-      return buildStudentStatement(tx, studentId);
+      await assertStatementAccess(tx, studentId, campusId, req.user);
+      return buildStudentStatement(tx, studentId, campusId);
     });
   }
 
@@ -990,36 +1564,55 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   collectionsReport(@Query() query: CollectionsReportQueryDto) {
     const campusId = requireTenantCampusId();
-    // Manila calendar day for the report heading and the paidAt window.
+    if (query.orFrom && query.orTo && query.orFrom > query.orTo) {
+      throw new BadRequestException('orFrom must be on or before orTo.');
+    }
+    // Manila calendar day for the report heading and all cash events.
+    if (query.day) assertFinanceCalendarDay(query.day);
     const ref = query.day ? dayOf(query.day) : manilaDayOf(new Date());
     const { start: dayStart, end: dayEnd } = manilaDayWindow(ref);
-    // OR range (H5) narrows the day's rows further — both bounds inclusive, so
-    // "2026-0007 … 2026-0012" shows both endpoint receipts. OR numbers sort
-    // lexicographically within a year because the numeric part is zero-padded.
-    const where: Prisma.PaymentWhereInput = {
-      status: PaymentStatus.CONFIRMED,
-      paidAt: { gte: dayStart, lt: dayEnd },
-    };
-    if (query.orFrom || query.orTo) {
-      where.orNumber = {
-        ...(query.orFrom ? { gte: query.orFrom } : {}),
-        ...(query.orTo ? { lte: query.orTo } : {}),
-      };
-    }
+    const orNumber = query.orFrom || query.orTo
+      ? {
+          ...(query.orFrom ? { gte: query.orFrom } : {}),
+          ...(query.orTo ? { lte: query.orTo } : {}),
+        }
+      : undefined;
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Gross receipts are attributed to their original paidAt business day.
+      // REFUNDED receipts remain visible here; VOIDED receipts never settled.
       const rows = await tx.payment.findMany({
-        where,
+        where: {
+          campusId,
+          student: { campusId },
+          status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] },
+          paidAt: { gte: dayStart, lt: dayEnd },
+          ...(orNumber ? { orNumber } : {}),
+        },
         include: {
           student: { select: { person: { select: { firstName: true, lastName: true } } } },
           receivedBy: { select: { name: true } },
         },
-        orderBy: { paidAt: 'asc' },
+        orderBy: [{ paidAt: 'asc' }, { orNumber: 'asc' }],
       });
-      const methodTotals: Record<string, number> = {};
-      for (const row of rows) {
-        methodTotals[row.method] =
-          Math.round(((methodTotals[row.method] ?? 0) + row.amount) * 100) / 100;
-      }
+      // Refunds are separate negative cash events, attributed to refundedAt,
+      // not the original receipt date.
+      const refunds = await tx.paymentRefund.findMany({
+        where: {
+          campusId,
+          student: { campusId },
+          refundedAt: { gte: dayStart, lt: dayEnd },
+          payment: { campusId, student: { campusId }, ...(orNumber ? { orNumber } : {}) },
+        },
+        include: {
+          payment: { select: { orNumber: true, method: true, studentId: true } },
+          student: { select: { person: { select: { firstName: true, lastName: true } } } },
+        },
+        orderBy: [{ refundedAt: 'asc' }, { id: 'asc' }],
+      });
+      // A refund event is only attributable to the learner on its receipt.
+      // Ignore malformed legacy rows that cross student ownership boundaries.
+      const ownedRefunds = refunds.filter((refund) => refund.studentId === refund.payment.studentId);
+      const cash = summarizeCollectionsCash(rows, ownedRefunds);
       return {
         date: isoDay(ref),
         rows: rows.map((r) => ({
@@ -1030,13 +1623,30 @@ export class FinanceController {
           method: r.method,
           reference: r.reference,
           amount: r.amount,
+          status: r.status,
           receivedByName: r.receivedBy?.name ?? null,
           note: r.note,
         })),
+        refundRows: ownedRefunds.map((refund) => ({
+          id: refund.id,
+          paymentId: refund.paymentId,
+          orNumber: refund.payment.orNumber,
+          refundedAt: refund.refundedAt.toISOString(),
+          studentName: `${refund.student.person.firstName} ${refund.student.person.lastName}`,
+          method: refund.payment.method,
+          amount: refund.amount,
+          actorName: refund.actorName,
+          reason: refund.reason,
+        })),
         totals: {
-          amount: Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100,
-          count: rows.length,
-          byMethod: methodTotals,
+          // Keep amount/count/byMethod as gross receipt fields for backwards
+          // compatibility; the explicit net fields expose cash returned.
+          amount: cash.grossAmount,
+          count: cash.receiptCount,
+          byMethod: cash.byMethod,
+          refundedAmount: cash.refundedAmount,
+          refundCount: cash.refundCount,
+          netAmount: cash.netAmount,
         },
       };
     });
@@ -1063,10 +1673,6 @@ export class FinanceController {
   @Roles(...FINANCE_ROLES)
   async agingCsv(@Res({ passthrough: true }) res: Response) {
     const report = await this.agingPayload(requireTenantCampusId());
-    const escape = (value: unknown): string => {
-      const text = value === null || value === undefined ? '' : String(value);
-      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-    };
     const lines = [
       [
         'Student',
@@ -1093,7 +1699,7 @@ export class FinanceController {
           row.paid.toFixed(2),
           row.balance.toFixed(2),
         ]
-          .map(escape)
+          .map(escapeCsvCell)
           .join(','),
       );
     }
@@ -1117,12 +1723,131 @@ export class FinanceController {
   private async agingPayload(campusId: string) {
     return withTenant(this.prisma, campusId, async (tx) => {
       const assessments = await tx.assessment.findMany({
+        where: { campusId, student: { campusId } },
         include: {
           student: { select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } } },
-          payments: { select: { amount: true, status: true } },
+          items: { where: { assessment: { campusId } }, orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
         },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
+
+      // Rebuild item-level coverage so legacy account credits can be
+      // applied FIFO across each student's own oldest assessment items.
+      // Grouping by student is essential: one learner's credit must never
+      // reduce another learner's aging balance.
+      const assessmentItemIds = assessments.flatMap((assessment) =>
+        assessment.items.map((item) => item.id),
+      );
+      const allocationRows = assessmentItemIds.length
+        ? await tx.paymentAllocation.findMany({
+            where: {
+              campusId,
+              assessmentItemId: { in: assessmentItemIds },
+              assessmentItem: { assessment: { campusId, student: { campusId } } },
+              payment: { campusId, student: { campusId }, status: PaymentStatus.CONFIRMED },
+            },
+            select: {
+              assessmentItemId: true,
+              amount: true,
+              assessmentItem: {
+                select: {
+                  assessmentId: true,
+                  assessment: { select: { studentId: true } },
+                },
+              },
+              payment: { select: { studentId: true, status: true } },
+            },
+          })
+        : [];
+      const allocatedCoverage = effectiveCoverageByItem(
+        allocationRows
+          .filter((allocation) =>
+            allocation.payment.studentId === allocation.assessmentItem.assessment.studentId,
+          )
+          .map((allocation) => ({
+            assessmentItemId: allocation.assessmentItemId,
+            amount: allocation.amount,
+            paymentStatus: allocation.payment.status,
+          })),
+      );
+
+      // Reconcile every confirmed receipt's remaining amount after persisted
+      // allocations. Linked credit stays in its assessment; unlinked credit is
+      // student-scoped account credit applied FIFO across assessment years.
+      const legacyPayments = assessments.length
+        ? await tx.payment.findMany({
+            where: {
+              campusId,
+              student: { campusId },
+              status: PaymentStatus.CONFIRMED,
+              OR: [
+                { assessmentId: { in: assessments.map((assessment) => assessment.id) }, assessment: { campusId, student: { campusId } } },
+                { assessmentId: null },
+              ],
+            },
+            select: {
+              id: true,
+              assessmentId: true,
+              studentId: true,
+              amount: true,
+              paidAt: true,
+              allocations: {
+                where: { campusId, assessmentItem: { assessment: { campusId, student: { campusId } } } },
+                select: {
+                  amount: true,
+                  assessmentItem: { select: { assessment: { select: { studentId: true } } } },
+                },
+              },
+            },
+          })
+        : [];
+
+      const statementItems = assessments.flatMap((assessment) =>
+        assessment.items.map((item) => ({
+          id: item.id,
+          assessmentId: assessment.id,
+          name: item.name,
+          amount: item.amount,
+          studentId: assessment.studentId,
+        })),
+      );
+      const outstandingByAssessmentId = new Map<string, number>();
+      const studentIds = [...new Set(assessments.map((assessment) => assessment.studentId))];
+      for (const studentId of studentIds) {
+        const studentItems = statementItems
+          .filter((item) => item.studentId === studentId)
+          .map(({ id, assessmentId, name, amount }) => ({ id, assessmentId, name, amount }));
+        const studentItemIds = new Set(studentItems.map((item) => item.id));
+        const initialCoverage = new Map(
+          [...allocatedCoverage].filter(([itemId]) => studentItemIds.has(itemId)),
+        );
+        const reconciled = applyLegacyPaymentsToStatementItems(
+          studentItems,
+          initialCoverage,
+          legacyPayments
+            .filter((payment) => payment.studentId === studentId)
+            .map((payment) => ({
+              id: payment.id,
+              assessmentId: payment.assessmentId,
+              amount: remainingPaymentCredit(
+                payment.amount,
+                ownedAllocationAmounts(payment.allocations, payment.studentId),
+              ),
+              paidAt: payment.paidAt,
+            })).filter((payment) => payment.amount > 0.005),
+        ).coverage;
+        const studentOutstanding = outstandingByAssessment(
+          studentItems,
+          reconciled,
+        );
+        for (const assessment of assessments) {
+          if (assessment.studentId !== studentId) continue;
+          outstandingByAssessmentId.set(
+            assessment.id,
+            studentOutstanding.get(assessment.id) ?? 0,
+          );
+        }
+      }
 
       // Assessment carries only academicYearId (no relation in the schema) —
       // join the codes in code, exactly as the portal finance payload does.
@@ -1130,7 +1855,7 @@ export class FinanceController {
       const ayCode = new Map(
         ayIds.length
           ? (
-              await tx.academicYear.findMany({ where: { id: { in: ayIds } }, select: { id: true, code: true } })
+              await tx.academicYear.findMany({ where: { id: { in: ayIds }, campusId }, select: { id: true, code: true } })
             ).map((y) => [y.id, y.code])
           : [],
       );
@@ -1158,11 +1883,13 @@ export class FinanceController {
       let receivables = 0;
 
       for (const assessment of assessments) {
-        // settledTotal() sums CONFIRMED only — PENDING is not money yet, and
-        // REFUNDED / VOIDED receipts are excluded exactly like outstandingBalance()
-        // excludes them, so a voided OR re-ages the balance it used to cover.
-        const paid = settledTotal(assessment.payments);
-        const balance = Math.round((assessment.total - paid) * 100) / 100;
+        // Only allocations from this student's CONFIRMED receipts count.
+        // VOIDED / REFUNDED / PENDING rows do not cover fee items.
+        const assessed = round2(
+          assessment.items.reduce((sum, item) => sum + item.amount, 0),
+        );
+        const balance = outstandingByAssessmentId.get(assessment.id) ?? 0;
+        const paid = round2(assessed - balance);
         // Only what is actually owed ages — settled and overpaid assessments
         // are not follow-up work, and a refund case shows as <= 0 here too.
         if (balance <= MONEY_EPSILON) continue;
@@ -1180,14 +1907,14 @@ export class FinanceController {
           issuedOn: isoDay(manilaDayOf(assessment.createdAt)),
           daysOutstanding,
           bucket,
-          assessed: assessment.total,
-          paid: Math.round(paid * 100) / 100,
+          assessed,
+          paid,
           balance,
         });
         const bucketTotal = totalsByBucket.get(bucket)!;
-        bucketTotal.amount = Math.round((bucketTotal.amount + balance) * 100) / 100;
+        bucketTotal.amount = round2(bucketTotal.amount + balance);
         bucketTotal.rows += 1;
-        receivables = Math.round((receivables + balance) * 100) / 100;
+        receivables = round2(receivables + balance);
       }
 
       return {
@@ -1220,7 +1947,7 @@ export class FinanceController {
     academicYearId: string,
     items: Array<{ id: string; name: string; amount: number }>,
   ) {
-    const total = Math.round(items.reduce((s, i) => s + i.amount, 0) * 100) / 100;
+    const total = round2(items.reduce((s, i) => s + i.amount, 0));
     return tx.assessment.create({
       data: {
         campusId,
@@ -1243,6 +1970,7 @@ export class FinanceController {
    */
   private async resolveBulkScope(
     tx: Prisma.TransactionClient,
+    campusId: string,
     scope: {
       scope: 'SECTION' | 'GRADE_LEVEL';
       sectionId?: string;
@@ -1251,18 +1979,38 @@ export class FinanceController {
     },
   ): Promise<{ enrolledIds: string[]; existingIds: string[] }> {
     assertBulkScopeFields(scope.scope, scope.sectionId, scope.gradeLevel);
+    const academicYear = await tx.academicYear.findFirst({
+      where: { id: scope.academicYearId, campusId },
+      select: { id: true },
+    });
+    if (!academicYear) throw new NotFoundException('Academic year not found');
     const enrollmentWhere: Prisma.EnrollmentWhereInput =
       scope.scope === 'SECTION'
-        ? { academicYearId: scope.academicYearId, sectionId: scope.sectionId!, status: EnrollmentStatus.ENROLLED }
+        ? {
+            campusId,
+            academicYearId: scope.academicYearId,
+            sectionId: scope.sectionId!,
+            status: EnrollmentStatus.ENROLLED,
+            student: { campusId },
+            section: { campusId, academicYearId: scope.academicYearId },
+            academicYear: { campusId },
+          }
         : {
+            campusId,
             academicYearId: scope.academicYearId,
             status: EnrollmentStatus.ENROLLED,
-            section: { gradeLevel: scope.gradeLevel! },
+            student: { campusId },
+            section: {
+              campusId,
+              academicYearId: scope.academicYearId,
+              gradeLevel: scope.gradeLevel!,
+            },
+            academicYear: { campusId },
           };
     const [enrollments, existing] = await Promise.all([
       tx.enrollment.findMany({ where: enrollmentWhere, select: { studentId: true } }),
       tx.assessment.findMany({
-        where: { academicYearId: scope.academicYearId },
+        where: { academicYearId: scope.academicYearId, campusId },
         select: { studentId: true },
       }),
     ]);

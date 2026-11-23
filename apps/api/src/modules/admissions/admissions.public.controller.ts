@@ -46,6 +46,7 @@ const RATE = {
   document: { limit: 30, windowMs: 60_000 },
   submit: { limit: 10, windowMs: 60_000 },
   claim: { limit: 30, windowMs: 60_000 },
+  documentServe: { limit: 120, windowMs: 60_000 },
 } as const;
 
 /**
@@ -238,8 +239,10 @@ export class AdmissionsPublicController {
   async serveDocument(
     @Param('assetId') assetId: string,
     @Query('token') token: string | undefined,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
+    this.limit('documentServe', req);
     const served = await this.admissions.serveDocument(assetId, token);
     const safeName = served.fileName.replace(/["\\\r\n]/g, '_');
     res.set({
@@ -263,15 +266,15 @@ export class AdmissionsPublicController {
   }
 
   /**
-   * The client IP as the service should see it: the FIRST address in
-   * `x-forwarded-for` (the original client, before any proxy appended its own),
-   * falling back to the socket peer. Never stored raw anywhere — the service
-   * HMACs it before it touches the database.
+   * Express-resolved client IP. Never parse x-forwarded-for here: that header
+   * is trustworthy only when Express has been configured with the exact
+   * trusted-proxy topology. The Vercel entrypoint trusts one platform hop;
+   * the ordinary Nest entrypoint trusts none by default, so a client cannot
+   * spoof this value by supplying its own forwarded header. Never stored raw —
+   * the service HMACs it before it touches the database.
    */
   private clientIp(req: Request): string | null {
-    const forwarded = req.headers['x-forwarded-for'];
-    const first = Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(',')[0];
-    const ip = first?.trim() || req.ip || req.socket?.remoteAddress || null;
+    const ip = req.ip || req.socket?.remoteAddress || null;
     return ip && ip.length > 0 ? ip : null;
   }
 }

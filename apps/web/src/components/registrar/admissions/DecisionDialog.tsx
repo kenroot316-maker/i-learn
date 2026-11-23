@@ -149,7 +149,7 @@ export function DecisionDialog({
           <Button
             variant={copy.danger ? 'danger' : 'primary'}
             loading={busy}
-            disabled={!ready}
+            disabled={!ready || busy || (action === 'REQUEST_DOCS' && Boolean(loading))}
             onClick={submit}
           >
             {copy.confirm}

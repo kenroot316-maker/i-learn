@@ -133,12 +133,16 @@ export default function ParentChildDetailPage() {
               Fees & payments
             </h2>
             {statement.error ? (
-              <ErrorNote>{statement.error}</ErrorNote>
+              <div className="space-y-3">
+                <ErrorNote>{statement.error}</ErrorNote>
+                <RetryButton onClick={statement.reload} loading={statement.loading} />
+              </div>
             ) : statement.loading ? (
               <Skeleton className="h-56 rounded-2xl" />
             ) : statement.data && name ? (
               <FeeStatement
                 statement={statement.data}
+                studentId={statement.data.student.id}
                 studentName={name}
                 onPaid={() => {
                   statement.reload();

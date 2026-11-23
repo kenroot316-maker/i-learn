@@ -51,15 +51,21 @@ interface AgingReport {
 }
 
 function todayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // Collections are keyed to the cashier's Manila business day, not device time.
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 }
 
 /** 'YYYY-NNNN' — the campus OR series shape the API mints and validates. */
 const OR_RE = /^\d{4}-\d{4,6}$/;
 
 function csvCell(value: string | number | null | undefined): string {
-  const s = value === null || value === undefined ? '' : String(value);
+  let s = value === null || value === undefined ? '' : String(value);
+  if (/^[\t\r ]*[=+\-@]/.test(s)) s = `'${s}`;
   return `"${s.replace(/"/g, '""')}"`;
 }
 
@@ -82,8 +88,14 @@ export default function FinanceReportsPage() {
   const [orFrom, setOrFrom] = useState('');
   const [orTo, setOrTo] = useState('');
 
+  const orRangeActive = OR_RE.test(orFrom.trim()) || OR_RE.test(orTo.trim());
+  const orRangeInvalid =
+    (!!orFrom.trim() && !OR_RE.test(orFrom.trim())) ||
+    (!!orTo.trim() && !OR_RE.test(orTo.trim())) ||
+    (OR_RE.test(orFrom.trim()) && OR_RE.test(orTo.trim()) && orFrom.trim() > orTo.trim());
+
   const collectionsPath = useMemo(() => {
-    if (tab !== 'collections') return null;
+    if (tab !== 'collections' || orRangeInvalid) return null;
     const params = new URLSearchParams({ day });
     // Half-typed ranges stay out of the query; the API re-validates the shape.
     if (OR_RE.test(orFrom.trim())) params.set('orFrom', orFrom.trim());
@@ -94,29 +106,44 @@ export default function FinanceReportsPage() {
   const collections = useApi<CollectionsReport>(collectionsPath);
   const arrears = useApi<AgingReport>(tab === 'arrears' ? '/finance/reports/aging' : null);
 
-  const orRangeActive = OR_RE.test(orFrom.trim()) || OR_RE.test(orTo.trim());
-  const orRangeInvalid =
-    (!!orFrom.trim() && !OR_RE.test(orFrom.trim())) || (!!orTo.trim() && !OR_RE.test(orTo.trim()));
-
   const data = collections.data;
   const methods = data ? Object.entries(data.totals.byMethod).sort((a, b) => b[1] - a[1]) : [];
 
   const csv = useMemo(() => {
     if (!data) return '';
-    const header = ['OR Number', 'Date', 'Student', 'Method', 'Reference', 'Amount', 'Received By', 'Note'];
-    const lines = data.rows.map((r) =>
+    const header = ['Event', 'OR Number', 'Date', 'Student', 'Method', 'Reference / Reason', 'Amount', 'Status', 'Actor'];
+    const receiptLines = data.rows.map((r) =>
       [
+        csvCell('RECEIPT'),
         csvCell(r.orNumber),
         csvCell(formatDate(r.paidAt)),
         csvCell(r.studentName),
         csvCell(methodLabel(r.method)),
         csvCell(r.reference),
         csvCell(r.amount.toFixed(2)),
+        csvCell(r.status),
         csvCell(r.receivedByName),
-        csvCell(r.note),
       ].join(','),
     );
-    return [header.join(','), ...lines].join('\r\n');
+    const refundLines = data.refundRows.map((r) =>
+      [
+        csvCell('REFUND'),
+        csvCell(r.orNumber),
+        csvCell(formatDate(r.refundedAt)),
+        csvCell(r.studentName),
+        csvCell(methodLabel(r.method)),
+        csvCell(r.reason),
+        csvCell((-r.amount).toFixed(2)),
+        csvCell('REFUNDED'),
+        csvCell(r.actorName),
+      ].join(','),
+    );
+    const summaryLines = [
+      ['TOTAL GROSS RECEIPTS', '', '', '', '', '', csvCell(data.totals.amount.toFixed(2)), '', ''].join(','),
+      ['TOTAL REFUNDS', '', '', '', '', '', csvCell((-data.totals.refundedAmount).toFixed(2)), '', ''].join(','),
+      ['NET CASH', '', '', '', '', '', csvCell(data.totals.netAmount.toFixed(2)), '', ''].join(','),
+    ];
+    return [header.join(','), ...receiptLines, ...refundLines, '', ...summaryLines].join('\r\n');
   }, [data]);
 
   function exportCsv() {
@@ -147,7 +174,7 @@ export default function FinanceReportsPage() {
         title="Collection reports"
         sub={
           tab === 'collections'
-            ? 'Confirmed collections for a given school day'
+            ? 'Gross receipts, refunds, and net cash by Manila business day'
             : 'Who owes how much, and for how long — the PTA follow-up list'
         }
         actions={
@@ -199,7 +226,7 @@ export default function FinanceReportsPage() {
                     Clear OR range
                   </Button>
                 )}
-                <Button variant="secondary" onClick={exportCsv} disabled={!data || !data.rows.length}>
+                <Button variant="secondary" onClick={exportCsv} disabled={!data || (!data.rows.length && !data.refundRows.length)}>
                   Export CSV
                 </Button>
                 <Button variant="secondary" onClick={() => window.print()} disabled={!data}>
@@ -224,8 +251,8 @@ export default function FinanceReportsPage() {
           {orRangeInvalid && (
             <div className="mb-6">
               <ErrorNote>
-                The OR range must look like 2026-0001 — it filters the day&apos;s rows to receipts
-                between the two numbers (inclusive).
+                Enter valid OR numbers in ascending order (for example, 2026-0001 to 2026-0500).
+                The range filters the day&apos;s receipts inclusively.
               </ErrorNote>
             </div>
           )}
@@ -239,21 +266,32 @@ export default function FinanceReportsPage() {
             </div>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
-              label="Collected"
-              value={collections.loading ? '—' : formatPeso(data?.totals.amount ?? 0)}
+              label="Gross receipts"
+              value={collections.loading || collections.error ? '—' : formatPeso(data?.totals.amount ?? 0)}
               icon="banknote"
               hint={data ? formatDate(data.date) : undefined}
             />
             <StatCard
-              label="Transactions"
-              value={collections.loading ? '—' : (data?.totals.count ?? 0)}
+              label="Refunded"
+              value={collections.loading || collections.error ? '—' : formatPeso(data?.totals.refundedAmount ?? 0)}
+              icon="refresh"
+              hint={data ? `${data.totals.refundCount} refund events` : undefined}
+            />
+            <StatCard
+              label="Net cash"
+              value={collections.loading || collections.error ? '—' : formatPeso(data?.totals.netAmount ?? 0)}
+              icon="wallet"
+            />
+            <StatCard
+              label="Receipts"
+              value={collections.loading || collections.error ? '—' : (data?.totals.count ?? 0)}
               icon="wallet"
             />
             <StatCard
               label="Methods used"
-              value={collections.loading ? '—' : methods.length}
+              value={collections.loading || collections.error ? '—' : methods.length}
               icon="creditCard"
             />
           </div>
@@ -283,8 +321,9 @@ export default function FinanceReportsPage() {
           <div className="mt-8">
             {collections.loading ? (
               <Skeleton className="h-64 rounded-2xl" />
-            ) : collections.error ? null : data && data.rows.length ? (
-              <TableWrap>
+            ) : collections.error ? null : data && (data.rows.length > 0 || data.refundRows.length > 0) ? (
+              <>
+                <TableWrap>
                 <Table>
                   <THead>
                     <TR>
@@ -293,6 +332,7 @@ export default function FinanceReportsPage() {
                       <TH>Student</TH>
                       <TH>Method</TH>
                       <TH>Reference</TH>
+                      <TH>Status</TH>
                       <TH align="right">Amount</TH>
                       <TH>Received by</TH>
                     </TR>
@@ -307,12 +347,14 @@ export default function FinanceReportsPage() {
                         <TD>{r.studentName}</TD>
                         <TD className="text-ink-2">{methodLabel(r.method)}</TD>
                         <TD className="tabular-nums text-ink-2">{r.reference ?? '—'}</TD>
+                        <TD className="text-ink-2">{r.status === 'REFUNDED' ? 'Refunded later' : 'Confirmed'}</TD>
                         <TD align="right">{formatPeso(r.amount)}</TD>
                         <TD className="text-ink-2">{r.receivedByName ?? '—'}</TD>
                       </TR>
                     ))}
                     <TR>
                       <TD className="font-medium">Total</TD>
+                      <TD />
                       <TD />
                       <TD />
                       <TD />
@@ -325,6 +367,48 @@ export default function FinanceReportsPage() {
                   </TBody>
                 </Table>
               </TableWrap>
+              {data.refundRows.length > 0 && (
+                <div className="mt-6">
+                  <Card>
+                    <CardHeader title="Refunds issued" sub={data ? formatDate(data.date) : undefined} />
+                    <div className="px-5 pb-5">
+                      <TableWrap className="rounded-none border-x-0 border-b-0">
+                        <Table>
+                          <THead>
+                            <TR>
+                              <TH>OR number</TH>
+                              <TH>Time</TH>
+                              <TH>Student</TH>
+                              <TH>Reason</TH>
+                              <TH align="right">Refunded</TH>
+                              <TH>Processed by</TH>
+                            </TR>
+                          </THead>
+                          <TBody>
+                            {data.refundRows.map((refund) => (
+                              <TR key={refund.id}>
+                                <TD className="font-medium tabular-nums">{refund.orNumber}</TD>
+                                <TD className="whitespace-nowrap tabular-nums text-ink-2">{timeManila(refund.refundedAt)}</TD>
+                                <TD>{refund.studentName}</TD>
+                                <TD>{refund.reason}</TD>
+                                <TD align="right">{formatPeso(refund.amount)}</TD>
+                                <TD className="text-ink-2">{refund.actorName}</TD>
+                              </TR>
+                            ))}
+                            <TR>
+                              <TD className="font-medium">Total refunded</TD>
+                              <TD /><TD /><TD />
+                              <TD align="right" className="font-medium">{formatPeso(data.totals.refundedAmount)}</TD>
+                              <TD />
+                            </TR>
+                          </TBody>
+                        </Table>
+                      </TableWrap>
+                    </div>
+                  </Card>
+                </div>
+              )}
+              </>
             ) : (
               <Card>
                 <EmptyState
@@ -363,9 +447,9 @@ export default function FinanceReportsPage() {
                 <StatCard
                   key={bucket}
                   label={`${bucket} days${index === 3 ? ' or more' : ''}`}
-                  value={arrears.loading ? '—' : formatPeso(cell?.amount ?? 0)}
+                  value={arrears.loading || agingError ? '—' : formatPeso(cell?.amount ?? 0)}
                   icon="hourglass"
-                  hint={`${cell?.rows ?? 0} fee charge${(cell?.rows ?? 0) === 1 ? '' : 's'}`}
+                  hint={agingError ? 'Report unavailable' : `${cell?.rows ?? 0} fee charge${(cell?.rows ?? 0) === 1 ? '' : 's'}`}
                 />
               );
             })}

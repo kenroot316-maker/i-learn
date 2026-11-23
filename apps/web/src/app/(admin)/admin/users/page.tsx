@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
+import { RetryButton } from '@/components/portal/retry';
 import {
   Avatar,
   Badge,
@@ -50,6 +51,7 @@ export default function UsersPage() {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebounced(query);
@@ -89,7 +91,7 @@ export default function UsersPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedQuery, roleFilter, campusFilter, activeFilter]);
+  }, [debouncedQuery, roleFilter, campusFilter, activeFilter, reloadKey]);
 
   const hasFilters =
     !!query.trim() || !!roleFilter || !!campusFilter || activeFilter !== 'all';
@@ -143,8 +145,9 @@ export default function UsersPage() {
       />
 
       {error && (
-        <div className="mb-6">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{error}</ErrorNote>
+          <RetryButton onClick={() => setReloadKey((key) => key + 1)} loading={loading} />
         </div>
       )}
       {actionError && (
@@ -200,7 +203,7 @@ export default function UsersPage() {
 
       {loading ? (
         <Skeleton className="h-64 rounded-2xl" />
-      ) : users.length === 0 ? (
+      ) : error ? null : users.length === 0 ? (
         <Card>
           <EmptyState
             icon="users"
@@ -244,7 +247,7 @@ export default function UsersPage() {
               <TR>
                 <TH>Account</TH>
                 <TH>Role</TH>
-                <TH>Campus</TH>
+                <TH>Campus / Organization</TH>
                 <TH>Status</TH>
                 <TH>Created</TH>
                 {showActions && (
@@ -308,8 +311,10 @@ export default function UsersPage() {
                       <Badge tone={roleTone(row.role)}>{shortRole(row.role)}</Badge>
                     </TD>
                     <TD className="text-ink-2">
-                      {isNetworkRole(row.role) && !row.campusName ? (
-                        <span className="text-ink-3">Network</span>
+                      {isNetworkRole(row.role) ? (
+                        <span className="text-ink-2">
+                          {row.organizationName ?? 'Network organization not assigned'}
+                        </span>
                       ) : (
                         row.campusName ?? '—'
                       )}

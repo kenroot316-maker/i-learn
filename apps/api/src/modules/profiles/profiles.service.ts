@@ -1,9 +1,10 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
+import { AuditService } from '../audit/audit.service';
 import { MEDIA_TOKEN_TTL_SECONDS, signMediaToken } from '../media/media-signing';
 
 /** Roles allowed to edit the official (registrar-managed) identity block. */
@@ -68,7 +69,43 @@ interface PersonRow {
 
 @Injectable()
 export class ProfilesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** Only fields actually supplied by the caller belong in the audit record. */
+  private changedFields(dto: object): string[] {
+    return Object.entries(dto)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key);
+  }
+
+  private async assertAvatarAsset(
+    tx: Prisma.TransactionClient,
+    campusId: string,
+    assetId: string,
+    uploadedById?: string,
+  ): Promise<void> {
+    // Coordinate assignment with MediaController.remove(), which takes FOR
+    // UPDATE on this same row before checking references and deleting it.
+    await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" = ${assetId} AND "campusId" = ${campusId} FOR KEY SHARE`;
+    return tx.mediaAsset.findFirst({
+      where: {
+        id: assetId,
+        campusId,
+        kind: 'AVATAR',
+        ...(uploadedById ? { uploadedById } : {}),
+      },
+      select: { id: true },
+    }).then((asset) => {
+      if (!asset) {
+        throw new BadRequestException(
+          'Profile photos must be valid AVATAR uploads belonging to this campus and, for self-service, uploaded by the account owner.',
+        );
+      }
+    });
+  }
 
   /* --------------------------------- read --------------------------------- */
 
@@ -112,7 +149,16 @@ export class ProfilesService {
         : await tx.guardian.findUnique({ where: { userId: user.id }, include: { person: true } });
 
       const person = student?.person ?? guardian?.person ?? null;
-      const photoAssetId = person?.photoAssetId ?? user.photoAssetId;
+      const candidatePhotoAssetId = person?.photoAssetId ?? user.photoAssetId;
+      // Validate on reads as well as writes so any legacy/bad reference cannot
+      // keep minting a signed URL after the authorization fix is deployed.
+      const validAvatar = candidatePhotoAssetId
+        ? await tx.mediaAsset.findFirst({
+            where: { id: candidatePhotoAssetId, campusId, kind: 'AVATAR' },
+            select: { id: true },
+          })
+        : null;
+      const photoAssetId = validAvatar?.id ?? null;
 
       return this.view({
         user,
@@ -155,17 +201,55 @@ export class ProfilesService {
       const user = student?.user ?? guardian?.user ?? null;
       const isSelf = !!user && user.id === caller.sub;
 
+      if (!isSelf && caller.role === Role.FACULTY) {
+        // Faculty may inspect only learners assigned through an active
+        // enrollment in a section they advise or a subject load they teach.
+        // They do not receive access to guardian profiles through this route.
+        const assignedEnrollment = student
+          ? await tx.enrollment.findFirst({
+              where: {
+                studentId: student.id,
+                campusId,
+                status: 'ENROLLED',
+                section: {
+                  OR: [
+                    { adviserId: caller.sub },
+                    { loads: { some: { facultyId: caller.sub } } },
+                  ],
+                },
+              },
+              select: { id: true },
+            })
+          : null;
+        if (!assignedEnrollment) throw new NotFoundException('Profile not found');
+      }
+
       if (!isSelf && !STAFF_READERS.includes(caller.role as Role)) {
         // A parent may read their own child's profile, and nobody else's.
-        const isParent =
-          caller.role === Role.PARENT &&
-          !!student &&
-          !!(await tx.guardianStudent.findFirst({
-            where: { studentId: student.id, guardian: { userId: caller.sub } },
-            select: { guardianId: true },
-          }));
+        let isParent = false;
+        if (caller.role === Role.PARENT && student) {
+          // GuardianStudent has no RLS policy. Verify the guardian's campus
+          // explicitly and keep the relationship locked until this profile
+          // read completes, so a concurrent unlink cannot race authorization.
+          const [link] = await tx.$queryRaw<Array<{ guardianId: string }>>`
+            SELECT gs."guardianId"
+            FROM "GuardianStudent" gs
+            INNER JOIN "Guardian" g ON g."id" = gs."guardianId"
+            WHERE gs."studentId" = ${student.id}
+              AND g."userId" = ${caller.sub}
+              AND g."campusId" = ${campusId}
+            FOR SHARE OF gs, g`;
+          isParent = Boolean(link);
+        }
         if (!isParent) throw new NotFoundException('Profile not found');
       }
+
+      const validAvatar = person.photoAssetId
+        ? await tx.mediaAsset.findFirst({
+            where: { id: person.photoAssetId, campusId, kind: 'AVATAR' },
+            select: { id: true },
+          })
+        : null;
 
       return this.view({
         user: user
@@ -183,7 +267,7 @@ export class ProfilesService {
         guardianId: guardian?.id ?? null,
         lrn: student?.lrn ?? null,
         status: student?.status ?? null,
-        photoAssetId: person.photoAssetId,
+        photoAssetId: validAvatar?.id ?? null,
         campusId,
         isSelf,
         caller,
@@ -207,31 +291,100 @@ export class ProfilesService {
     dto: { email?: string; phone?: string; address?: string; photoAssetId?: string | null },
   ): Promise<ProfileView> {
     const current = await this.findSelf(caller);
+    // Staff profiles only support photo changes; ignore contact fields that
+    // are not written by this endpoint so the audit trail never claims them.
+    const touched = current.personId
+      ? this.changedFields(dto)
+      : this.changedFields({ photoAssetId: dto.photoAssetId });
+    if (touched.length === 0) return current;
 
-    // Nothing to write. Returning early also spares a tenant-less caller (a
-    // network account with no campus selected) from a requireCampus() failure
-    // for a request that changes nothing.
-    const writable = [dto.email, dto.phone, dto.address, dto.photoAssetId];
-    if (writable.every((value) => value === undefined)) return current;
+    const auditEntry = {
+      campusId: current.campusId,
+      userId: caller.sub,
+      actorName: current.displayName,
+      action: 'profile.self.update',
+      entity: 'Person',
+      entityId: current.personId ?? caller.sub,
+      meta: { fields: touched },
+    };
 
     if (current.personId) {
-      const campusId = this.requireCampus();
-      await withTenant(this.prisma, campusId, (tx) =>
-        tx.person.update({
-          where: { id: current.personId! },
+      // Bind the write to the campus resolved from the caller's own account,
+      // never to a caller-controlled tenant header. Person has no campus RLS;
+      // verify the owning account and Student/Guardian relation inside the
+      // tenant transaction before updating it.
+      const campusId = current.campusId;
+      const personId = current.personId;
+      if (!campusId) throw new NotFoundException('Profile not found');
+
+      await withTenant(this.prisma, campusId, async (tx) => {
+        const account = await tx.user.findFirst({
+          where: { id: caller.sub, campusId, active: true },
+          select: { id: true },
+        });
+        if (!account) throw new NotFoundException('Profile not found');
+
+        const student = await tx.student.findFirst({
+          where: { userId: caller.sub, personId, campusId },
+          select: { id: true },
+        });
+        const guardian = student
+          ? null
+          : await tx.guardian.findFirst({
+              where: { userId: caller.sub, personId, campusId },
+              select: { id: true },
+            });
+        if (!student && !guardian) throw new NotFoundException('Profile not found');
+
+        if (dto.photoAssetId) {
+          await this.assertAvatarAsset(tx, campusId, dto.photoAssetId, caller.sub);
+        }
+        await tx.person.update({
+          where: { id: personId },
           data: {
             ...(dto.email !== undefined ? { email: dto.email } : {}),
             ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
             ...(dto.address !== undefined ? { address: dto.address } : {}),
             ...(dto.photoAssetId !== undefined ? { photoAssetId: dto.photoAssetId } : {}),
           },
-        }),
-      );
-    } else if (dto.photoAssetId !== undefined) {
-      await this.prisma.user.update({
-        where: { id: caller.sub },
-        data: { photoAssetId: dto.photoAssetId },
+        });
+        await this.audit.writeInTransaction(tx, auditEntry);
       });
+    } else if (dto.photoAssetId !== undefined) {
+      const campusId = current.campusId;
+      if (campusId) {
+        // Keep the asset lock, user reference write, and audit record in one
+        // transaction so neither the avatar reference nor its evidence can
+        // commit independently.
+        await withTenant(this.prisma, campusId, async (tx) => {
+          const account = await tx.user.findFirst({
+            where: { id: caller.sub, campusId, active: true },
+            select: { id: true },
+          });
+          if (!account) throw new NotFoundException('Profile not found');
+          if (dto.photoAssetId) {
+            await this.assertAvatarAsset(tx, campusId, dto.photoAssetId, caller.sub);
+          }
+          await tx.user.update({
+            where: { id: caller.sub },
+            data: { photoAssetId: dto.photoAssetId },
+          });
+          await this.audit.writeInTransaction(tx, auditEntry);
+        });
+      } else {
+        if (dto.photoAssetId) {
+          throw new BadRequestException('A campus-owned avatar is required for this profile.');
+        }
+        // Network-scoped accounts can only clear a legacy campus-owned photo.
+        // Keep the update and network audit append in the same transaction.
+        await this.prisma.$transaction(async (tx) => {
+          await tx.user.update({
+            where: { id: caller.sub },
+            data: { photoAssetId: null },
+          });
+          await this.audit.writeInTransaction(tx, auditEntry);
+        });
+      }
     }
 
     return this.findSelf(caller);
@@ -255,6 +408,8 @@ export class ProfilesService {
     },
   ): Promise<ProfileView> {
     const campusId = this.requireCampus();
+    const suppliedFields = this.changedFields(dto);
+    if (suppliedFields.length === 0) return this.findPerson(personId, caller);
 
     await withTenant(this.prisma, campusId, async (tx) => {
       const person = await tx.person.findUnique({ where: { id: personId } });
@@ -262,6 +417,9 @@ export class ProfilesService {
       const student = await tx.student.findUnique({ where: { personId } });
       const guardian = student ? null : await tx.guardian.findUnique({ where: { personId } });
       if (!student && !guardian) throw new NotFoundException('Profile not found');
+      if (dto.photoAssetId) {
+        await this.assertAvatarAsset(tx, campusId, dto.photoAssetId);
+      }
 
       await tx.person.update({
         where: { id: personId },
@@ -289,7 +447,43 @@ export class ProfilesService {
           });
           if (clash) throw new ConflictException('That LRN is already recorded for another student.');
         }
-        await tx.student.update({ where: { id: student.id }, data: { lrn: dto.lrn } });
+        try {
+          await tx.student.update({ where: { id: student.id }, data: { lrn: dto.lrn } });
+        } catch (error) {
+          // LRN is globally unique, while this transaction is campus-scoped.
+          // RLS can hide a conflicting learner in another campus, and a
+          // concurrent registrar can win after the preflight query. Treat the
+          // database constraint as authoritative and return a stable 409.
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2002'
+          ) {
+            throw new ConflictException('That LRN is already recorded for another student.');
+          }
+          throw error;
+        }
+      }
+
+      // LRN is not writable for a guardian record; do not claim it changed.
+      const auditedFields = this.changedFields({
+        ...dto,
+        ...(student ? {} : { lrn: undefined }),
+      });
+      if (auditedFields.length > 0) {
+        await this.audit.writeInTransaction(tx, {
+          campusId,
+          userId: caller.sub,
+          actorName: caller.name ?? caller.email,
+          action: 'profile.official.update',
+          entity: 'Person',
+          entityId: personId,
+          meta: {
+            fields: auditedFields,
+            subject: [dto.firstName ?? person.firstName, dto.lastName ?? person.lastName]
+              .filter(Boolean)
+              .join(' '),
+          },
+        });
       }
     });
 
@@ -326,8 +520,8 @@ export class ProfilesService {
       role: user.role,
       campusId: user.campusId,
       displayName: user.name,
-      photoAssetId,
-      photoUrl: this.photoUrl(photoAssetId, user.campusId),
+      photoAssetId: user.campusId ? photoAssetId : null,
+      photoUrl: this.photoUrl(user.campusId ? photoAssetId : null, user.campusId),
       contact: { email: user.email, phone: null, address: null },
       official: {
         firstName: null,

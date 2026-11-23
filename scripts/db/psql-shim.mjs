@@ -29,8 +29,8 @@ let host = process.env.PGHOST ?? 'localhost';
 let port = String(process.env.PGPORT ?? '5432');
 let user = process.env.PGUSER ?? 'aass_owner';
 let database = process.env.PGDATABASE ?? 'aass';
-let file: string | null = null;
-let command: string | null = null;
+let file = null;
+let command = null;
 
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
@@ -48,9 +48,7 @@ const sql = command ?? (file ? await Bun.file(file).text() : await Bun.stdin.tex
 if (!sql.trim()) process.exit(0);
 
 /* --------------------------- protocol primitives -------------------------- */
-type Msg = { type: string; body: Buffer };
-
-function startupBuffer(): Buffer {
+function startupBuffer() {
   const params = Buffer.from(`user\0${user}\0database\0${database}\0`, 'utf8');
   const body = Buffer.concat([Buffer.from([0, 3, 0, 0]), params, Buffer.from([0])]);
   const head = Buffer.alloc(4);
@@ -58,19 +56,19 @@ function startupBuffer(): Buffer {
   return Buffer.concat([head, body]);
 }
 
-function queryBuffer(text: string): Buffer {
+function queryBuffer(text) {
   const bytes = Buffer.byteLength(text, 'utf8');
   const body = Buffer.concat([Buffer.from('Q', 'ascii'), int32(bytes + 5), Buffer.from(text, 'utf8'), Buffer.from([0])]);
   return body;
 }
 
-function passwordBuffer(payload: string): Buffer {
+function passwordBuffer(payload) {
   const bytes = Buffer.byteLength(payload, 'utf8');
   const body = Buffer.concat([Buffer.from('p', 'ascii'), int32(bytes + 5), Buffer.from(payload, 'utf8'), Buffer.from([0])]);
   return body;
 }
 
-function int32(n: number): Buffer {
+function int32(n) {
   const b = Buffer.alloc(4);
   b.writeInt32BE(n, 0);
   return b;
@@ -80,12 +78,12 @@ function int32(n: number): Buffer {
 const conn = net.createConnection({ host, port: Number(port) });
 conn.setNoDelay(true);
 
-let stage: 'startup' | 'auth' | 'query' | 'done' = 'startup';
-let errorSeen: string | null = null;
+let stage = 'startup';
+let errorSeen = null;
 let pendingPassword = false;
 
-function readMessages(buf: Buffer): { msgs: Msg[]; rest: Buffer } {
-  const msgs: Msg[] = [];
+function readMessages(buf) {
+  const msgs = [];
   let off = 0;
   while (buf.length - off >= 5) {
     const type = String.fromCharCode(buf[off]);
@@ -97,11 +95,11 @@ function readMessages(buf: Buffer): { msgs: Msg[]; rest: Buffer } {
   return { msgs, rest: buf.subarray(off) };
 }
 
-function md5Hex(s: string): string {
+function md5Hex(s) {
   return crypto.createHash('md5').update(s, 'utf8').digest('hex');
 }
 
-function handle(msgs: Msg[]): boolean {
+function handle(msgs) {
   for (const m of msgs) {
     switch (m.type) {
       case 'R': { // Authentication
@@ -138,8 +136,8 @@ function handle(msgs: Msg[]): boolean {
   return false;
 }
 
-function parseError(body: Buffer): string {
-  const parts: string[] = [];
+function parseError(body) {
+  const parts = [];
   let off = 0;
   while (off < body.length && body[off] !== 0) {
     const code = String.fromCharCode(body[off]);
@@ -156,7 +154,7 @@ let buf = Buffer.alloc(0);
 conn.on('connect', () => {
   conn.write(startupBuffer());
 });
-conn.on('data', (chunk: Buffer) => {
+conn.on('data', (chunk) => {
   buf = Buffer.concat([buf, chunk]);
 
   if (pendingPassword) {

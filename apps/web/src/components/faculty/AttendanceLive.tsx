@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/components/icons';
 import {
@@ -79,6 +79,7 @@ export function AttendanceLive() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const listRequestRef = useRef(0);
 
   const [loads, setLoads] = useState<LoadsPayload | null>(null);
   const [opening, setOpening] = useState(false);
@@ -93,9 +94,12 @@ export function AttendanceLive() {
   /* ------------------------------ session list ------------------------------ */
 
   const loadList = useCallback(async () => {
+    const requestId = ++listRequestRef.current;
     setListLoading(true);
+    setError(null);
     try {
       const payload = await api<SessionListPayload>(`/attendance/sessions?date=${date}`);
+      if (requestId !== listRequestRef.current) return;
       setList(payload);
       setError(null);
       // Keep the selection if it is still there; otherwise fall on the first
@@ -105,13 +109,17 @@ export function AttendanceLive() {
         return payload.sessions.find((s) => s.status === 'OPEN')?.id ?? payload.sessions[0]?.id ?? null;
       });
     } catch (e) {
-      setError((e as Error).message);
+      if (requestId === listRequestRef.current) setError((e as Error).message);
     } finally {
-      setListLoading(false);
+      if (requestId === listRequestRef.current) setListLoading(false);
     }
   }, [date]);
 
   useEffect(() => {
+    // A date change is a new attendance context: do not leave the prior day's
+    // sessions selectable if the new day's request is slow or fails.
+    setList(null);
+    setSelected(null);
     void loadList();
   }, [loadList]);
 
@@ -291,7 +299,7 @@ export function AttendanceLive() {
 
       {listLoading && !list ? (
         <Skeleton className="h-64 w-full" />
-      ) : !list || list.sessions.length === 0 ? (
+      ) : error && !list ? null : !list || list.sessions.length === 0 ? (
         <Card>
           <EmptyState
             icon="radio"
@@ -490,7 +498,7 @@ function LiveBoard({
 }) {
   const { session, rows, scans, summary } = board;
   const open = session.status === 'OPEN';
-  const waiting = rows.filter((row) => !row.scanned);
+  const waiting = rows.filter((row) => !row.marked);
 
   return (
     <>
@@ -513,7 +521,12 @@ function LiveBoard({
         <div className="px-5 pb-5">
           <AttendanceCountStrip counts={summary} />
           <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-hairline pt-4">
-            <RosterProgress marked={summary.marked} total={summary.total} rate={summary.rate} />
+            <RosterProgress
+              marked={summary.marked}
+              total={summary.total}
+              rate={summary.rate}
+              coverageRate={summary.coverageRate}
+            />
             <span className="text-[12px] text-ink-3">
               Opened {formatDateTime(session.openedAt)}
               {session.openedByName ? ` by ${session.openedByName}` : ''}

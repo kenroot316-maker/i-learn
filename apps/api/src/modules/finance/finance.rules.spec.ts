@@ -2,11 +2,19 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PaymentStatus } from '@prisma/client';
 import {
   assertBulkCap,
+  assertFinanceCalendarDay,
   assertBulkScopeFields,
+  assertReissueScope,
   assertVoidable,
+  filterOwnedRefunds,
+  paymentHistoryCursorFilter,
+  ownedAllocationAmounts,
   BULK_ASSESSMENT_CAP,
   pickBulkTargets,
+  round2,
   settledTotal,
+  summarizeCollectionsCash,
+  summarizeCollectionsByMethod,
 } from './finance.rules';
 
 /**
@@ -14,6 +22,37 @@ import {
  * state machine (H5), the settled-money exclusion that every balance leans on,
  * and the bulk-assessment (H6) scope resolution, without touching Prisma.
  */
+
+describe('filterOwnedRefunds — receipt/student ownership', () => {
+  it('keeps only refunds belonging to the original receipt student', () => {
+    const owned = { id: 'r1', studentId: 'student_a', payment: { studentId: 'student_a' } };
+    const mismatched = { id: 'r2', studentId: 'student_b', payment: { studentId: 'student_a' } };
+    expect(filterOwnedRefunds([owned, mismatched])).toEqual([owned]);
+  });
+
+  it('is empty-safe', () => {
+    expect(filterOwnedRefunds([])).toEqual([]);
+  });
+});
+
+describe('summarizeCollectionsByMethod — net cash by tender', () => {
+  it('subtracts refunds from the original tender method without hiding gross receipts', () => {
+    expect(summarizeCollectionsByMethod(
+      [
+        { amount: 1000, method: 'CASH' },
+        { amount: 500, method: 'GCASH' },
+      ],
+      [
+        { amount: 300, method: 'CASH' },
+        { amount: 700, method: 'BANK_TRANSFER' },
+      ],
+    )).toEqual({
+      grossByMethod: { CASH: 1000, GCASH: 500 },
+      refundedByMethod: { CASH: 300, BANK_TRANSFER: 700 },
+      netByMethod: { CASH: 700, GCASH: 500, BANK_TRANSFER: -700 },
+    });
+  });
+});
 
 describe('assertVoidable — the void state machine (H5)', () => {
   it('lets a CONFIRMED payment void', () => {
@@ -42,6 +81,40 @@ describe('assertVoidable — the void state machine (H5)', () => {
 
   it('never re-voids a VOIDED payment', () => {
     expect(() => assertVoidable(PaymentStatus.VOIDED)).toThrow(/already|voided/i);
+  });
+});
+
+describe('assertReissueScope — replacement receipt ownership', () => {
+  it('allows a replacement to retain the original student and assessment scope', () => {
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: 'assessment_a' },
+      { studentId: 'student_a', assessmentId: 'assessment_a' },
+    )).not.toThrow();
+  });
+
+  it('allows account-level receipts to remain account-level', () => {
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: null },
+      { studentId: 'student_a', assessmentId: null },
+    )).not.toThrow();
+  });
+
+  it('rejects moving a voided receipt to a different student account', () => {
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: null },
+      { studentId: 'student_b', assessmentId: null },
+    )).toThrow(ConflictException);
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: null },
+      { studentId: 'student_b', assessmentId: null },
+    )).toThrow(/original student account/i);
+  });
+
+  it('rejects changing the original assessment allocation scope', () => {
+    expect(() => assertReissueScope(
+      { studentId: 'student_a', assessmentId: 'assessment_old' },
+      { studentId: 'student_a', assessmentId: 'assessment_new' },
+    )).toThrow(/original assessment scope/i);
   });
 });
 
@@ -155,5 +228,116 @@ describe('assertBulkScopeFields — scope-conditional payload validation', () =>
 
   it('rejects an unknown scope outright', () => {
     expect(() => assertBulkScopeFields('CAMPUS')).toThrow(BadRequestException);
+  });
+});
+
+
+describe('round2 — centavo-safe monetary rounding', () => {
+  it('rounds common binary floating-point half-cent values upward', () => {
+    expect(round2(1.005)).toBe(1.01);
+    expect(round2(2.675)).toBe(2.68);
+    expect(round2(10.105)).toBe(10.11);
+  });
+
+  it('does not round a value below the half-cent boundary upward', () => {
+    expect(round2(1.004)).toBe(1);
+    expect(round2(2.674)).toBe(2.67);
+  });
+});
+
+describe('summarizeCollectionsCash — dated gross receipts and refunds', () => {
+  it('keeps original receipts gross and subtracts refunds as separate cash outflows', () => {
+    const result = summarizeCollectionsCash(
+      [
+        { amount: 1000, method: 'CASH' },
+        { amount: 250.25, method: 'GCASH' },
+      ],
+      [{ amount: 1000 }],
+    );
+    expect(result).toEqual({
+      grossAmount: 1250.25,
+      refundedAmount: 1000,
+      netAmount: 250.25,
+      receiptCount: 2,
+      refundCount: 1,
+      byMethod: { CASH: 1000, GCASH: 250.25 },
+    });
+  });
+
+  it('keeps a later refund on its own business day instead of rewriting the receipt day', () => {
+    const receiptDay = summarizeCollectionsCash(
+      [{ amount: 5000, method: 'CASH' }],
+      [],
+    );
+    const refundDay = summarizeCollectionsCash(
+      [],
+      [{ amount: 5000 }],
+    );
+
+    expect(receiptDay).toMatchObject({ grossAmount: 5000, refundedAmount: 0, netAmount: 5000, receiptCount: 1 });
+    expect(refundDay).toMatchObject({ grossAmount: 0, refundedAmount: 5000, netAmount: -5000, receiptCount: 0, refundCount: 1 });
+  });
+
+  it('rounds each total to centavos and supports refund-only business days', () => {
+    expect(summarizeCollectionsCash([], [{ amount: 10.105 }])).toEqual({
+      grossAmount: 0,
+      refundedAmount: 10.11,
+      netAmount: -10.11,
+      receiptCount: 0,
+      refundCount: 1,
+      byMethod: {},
+    });
+  });
+});
+
+
+describe('paymentHistoryCursorFilter — stable descending keyset pagination', () => {
+  it('includes older timestamps and lower IDs at the exact timestamp boundary', () => {
+    const paidAt = new Date('2026-11-21T03:04:05.123Z');
+    expect(paymentHistoryCursorFilter(paidAt, 'receipt_20')).toEqual({
+      OR: [
+        { paidAt: { lt: paidAt } },
+        { paidAt, id: { lt: 'receipt_20' } },
+      ],
+    });
+  });
+
+  it('uses strict comparisons so the cursor row cannot repeat', () => {
+    const filter = paymentHistoryCursorFilter(new Date('2026-11-21T03:04:05.123Z'), 'receipt_20');
+    expect(filter.OR[0]).toHaveProperty('paidAt.lt');
+    expect(filter.OR[1]).toHaveProperty('id.lt', 'receipt_20');
+    expect(filter.OR[1]).not.toHaveProperty('id.lte');
+  });
+});
+
+
+describe('assertFinanceCalendarDay — strict report dates', () => {
+  it.each(['2026-02-28', '2024-02-29', '2000-01-01'])('accepts valid date %s', (value) => {
+    expect(() => assertFinanceCalendarDay(value)).not.toThrow();
+  });
+
+  it.each(['2026-02-29', '2026-02-31', '2026-13-01', '26-02-01', '2026-2-01'])(
+    'rejects impossible or malformed date %s',
+    (value) => {
+      expect(() => assertFinanceCalendarDay(value)).toThrow(BadRequestException);
+    },
+  );
+});
+
+
+describe('ownedAllocationAmounts — finance ledger ownership', () => {
+  it('counts only allocations against the receipt student own assessments', () => {
+    expect(ownedAllocationAmounts([
+      { amount: 100, assessmentItem: { assessment: { studentId: 'student_a' } } },
+      { amount: 250, assessmentItem: { assessment: { studentId: 'student_b' } } },
+      { amount: 50, assessmentItem: { assessment: { studentId: 'student_a' } } },
+    ], 'student_a')).toEqual([100, 50]);
+  });
+
+  it('returns no allocation credit for another student or an empty list', () => {
+    expect(ownedAllocationAmounts([
+      { amount: 100, assessmentItem: { assessment: { studentId: 'student_b' } } },
+    ], 'student_a')).toEqual([]);
+    expect(ownedAllocationAmounts([], 'student_a')).toEqual([]);
   });
 });

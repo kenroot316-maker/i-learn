@@ -6,6 +6,80 @@ block on every stop. Keep it short and factual.
 
 ## Last checkpoint
 
+- **2026-11-23 — PR #33 exact-head and Preview review.** Branch
+  `feat/whole-school-operating-system-upgrade`, head
+  `64dbb09378cb9a6f4b23bf8703c3b1262cf35f1f`; PR #33 remains draft/open,
+  unmerged, and based on PR #32's tenant-scope branch (189 changed files).
+  Production remains untouched.
+- **GitHub Actions remains blocked before execution.** Exact-head run
+  `45095785198` failed in the verification job with `runner_id: 0`,
+  blank runner name, and zero steps; seeded PostgreSQL/browser job skipped.
+  No typecheck, Jest, build, RLS matrix, or browser tests ran. Owner must check
+  GitHub personal-account Billing at `https://github.com/settings/billing`
+  for Actions included compute, budgets, and payment method. Push-trigger
+  reduction (push on main, PR on pull_request) avoids duplicate branch runs
+  but does not resolve this runner gate.
+- **Exact-head Preview deployed successfully.** Frontend READY:
+  `https://i-learn-ndgzku375-aass-3547.vercel.app`; API READY:
+  `https://i-learn-lh2dimhkg-aass-3547.vercel.app`. Both are for commit
+  `64dbb09378cb9a6f4b23bf8703c3b1262cf35f1f`. API `/v1/health` returned
+  HTTP 200 with `status: ok` and `db: up`. Prior same-head frontend `/`
+  and `/sign-in` checks returned HTTP 200. These are reachability checks,
+  not authenticated role or tenant/privacy verification.
+- **Preview environment-variable visibility hardened.** The branch-scoped
+  `DATABASE_URL` was converted in place from readable encrypted storage to
+  Vercel's non-readable `sensitive`/Secret type. Its value, Preview-only
+  target and feature-branch scope were preserved. `FIREBASE_SERVICE_ACCOUNT_JSON`
+  was already sensitive. Re-read metadata confirms both variables are Secret,
+  target only Preview, and have no remaining `readable-secret` issue. No
+  Production variable was read, created, or changed.
+- **Isolated DB and admissions status.** The Neon PR-test branch has the
+  missing model table/column schema repair; it remains sparse (no students,
+  sections, enrollments, payments, or refunds). The admissions upload fix wraps
+  the full tenant transaction and has regression specs for transactional
+  failure/commit rejection, successful file retention and DB-backed uploads.
+  CI has not executed those tests.
+- **Firebase push evidence remains qualified.** Preview registration and a real
+  desktop push were manually observed; inbox records were confirmed for Campus
+  Admin, Student, Parent and Faculty. Only one physical browser/device was
+  available, and its FID moved between test users, so simultaneous independent
+  device registrations remain unverified.
+- **Dependency/security follow-up.** Vercel's install output reported 18
+  moderate npm audit advisories but did not include advisory details in the
+  captured build output. Do not run a blind `npm audit fix --force`; inspect
+  the full audit report and dependency paths before selecting updates.
+  Vercel's Security Review findings endpoint returned 404 for this team, so
+  no findings result is available from that product.
+- **Build/security boundary.** Vercel Sandbox creation was previously blocked
+  by Hobby snapshot-storage quota (HTTP 402); no snapshots or billing settings
+  were changed. Historical development-host compromise/credential warning
+  still requires owner revalidation. No local build/test, shared or production
+  DB operation, merge, or Production deployment was performed.
+- **Next release gates.** Owner checks Actions usage/billing and endpoint
+  cleanup/credential rotation; obtain a complete npm audit report; run typecheck,
+  unit tests, builds, disposable PostgreSQL/RLS and browser checks on one exact
+  head; retest authenticated role workflows and cross-tenant privacy negatives;
+  reconcile audit/profile/family/welfare/retention policy decisions before
+  requesting release approval.
+
+- **Visual redesign foundation (2026-11-23).** The I-LEARN Campus identity
+  landed in source commit `c8d83bd`: deep navy structure, restrained teal
+  interaction, neutral app canvas, white work surfaces, tinted form controls,
+  stronger system typography, common portal shell, refined shared primitives,
+  and a redesigned landing page. The design guide and shared-shell text
+  contrast received a follow-up correction. Preview builds for the visual
+  refresh and role-shell checks are pending; do not describe the redesign as
+  fully validated until the exact latest frontend Preview is READY and
+  reviewed. All route/role/API behavior is intended to remain unchanged.
+
+- **Typography follow-up (2026-11-23).** Named typography tokens now
+  define page/section/card titles, body, labels, metadata, table text and KPI
+  numbers. Global numeric shaping defaults to lining/tabular figures so grades,
+  amounts, dates and counts align. The system sans-serif stack remains local;
+  no remote font is loaded. Exact-head Preview validation is pending.
+
+## Historical checkpoints
+
 - **2026-10-14 — the phone-overflow check was vacuous, and the corrected check then
   found two real overflows.** Both `shots.mjs` and `overflow.mjs` set the phone
   viewport with `Emulation.setDeviceMetricsOverride { width: 400, mobile: true }`.

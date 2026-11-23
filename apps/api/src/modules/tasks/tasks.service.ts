@@ -33,6 +33,7 @@ import {
   orderOptions,
   questionAnalytics,
   submissionTiming,
+  taskStudentOverrideKey,
   type AggregateRow,
   type GradableAnswer,
   type GradableQuestion,
@@ -245,7 +246,13 @@ export class TasksService {
           ...(filter.loadId ? { sectionSubjectId: filter.loadId } : {}),
           ...(filter.status ? { status: filter.status } : {}),
           ...(filter.kind ? { kind: filter.kind } : {}),
-          load: { facultyId: caller.sub },
+          // Campus and network administrators have an explicit read-only
+          // oversight role for task boards. withTenant keeps this directory
+          // bounded to the campus selected for the request; all other roles
+          // continue to see only the tasks they teach.
+          ...(!OVERSIGHT_ROLES.includes(caller.role)
+            ? { load: { facultyId: caller.sub } }
+            : {}),
         },
         include: {
           load: {
@@ -411,13 +418,12 @@ export class TasksService {
           rubric: jsonInput(dto.rubric),
         },
       });
+      await this.record(tx, campusId, caller, 'task.created', task.id, {
+        loadId: load.loadId,
+        kind: task.kind,
+        component: task.component,
+      });
       return { task, load };
-    });
-
-    await this.record(campusId, caller, 'task.created', result.task.id, {
-      loadId: result.load.loadId,
-      kind: result.task.kind,
-      component: result.task.component,
     });
     return { id: result.task.id, status: result.task.status };
   }
@@ -425,6 +431,7 @@ export class TasksService {
   async updateTask(campusId: string, caller: AuthUser, taskId: string, dto: UpdateTaskInput) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockTaskAndLoad(tx, taskId);
       const existing = await this.loadTask(tx, taskId);
       const load = await this.loadOf(tx, caller, existing.sectionSubjectId);
       if (existing.status === TaskStatus.ARCHIVED) {
@@ -485,12 +492,11 @@ export class TasksService {
           rubric: jsonInput(dto.rubric),
         },
       });
+      await this.record(tx, campusId, caller, 'task.updated', taskId, {
+        loadId: load.loadId,
+        answered,
+      });
       return { updated, load, answered };
-    });
-
-    await this.record(campusId, caller, 'task.updated', taskId, {
-      loadId: result.load.loadId,
-      answered: result.answered,
     });
     return { id: taskId, ok: true };
   }
@@ -502,6 +508,9 @@ export class TasksService {
   async publish(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize publication with edits so validation and the published
+      // transition apply to one stable task configuration.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       if (task.status === TaskStatus.PUBLISHED) {
@@ -525,39 +534,43 @@ export class TasksService {
         where: { id: taskId },
         data: { status: TaskStatus.PUBLISHED },
       });
+      await this.record(tx, campusId, caller, 'task.published', taskId, {
+        loadId: task.sectionSubjectId,
+      });
       return { updated, loadId: task.sectionSubjectId };
     });
-    await this.record(campusId, caller, 'task.published', taskId, { loadId: result.loadId });
     return { id: taskId, status: result.updated.status };
   }
 
   async archive(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       const updated = await tx.task.update({
         where: { id: taskId },
         data: { status: TaskStatus.ARCHIVED, archivedAt: new Date() },
       });
+      await this.record(tx, campusId, caller, 'task.archived', taskId, {});
       return { updated };
     });
-    await this.record(campusId, caller, 'task.archived', taskId, {});
     return { id: taskId, status: result.updated.status };
   }
 
   async unarchive(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await tx.task.update({
         where: { id: taskId },
         data: { status: TaskStatus.DRAFT, archivedAt: null },
       });
+      await this.record(tx, campusId, caller, 'task.unarchived', taskId, {});
       return true;
     });
-    await this.record(campusId, caller, 'task.unarchived', taskId, {});
     return { id: taskId, status: TaskStatus.DRAFT };
   }
 
@@ -570,6 +583,7 @@ export class TasksService {
   async removeTask(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       if (task.status !== TaskStatus.DRAFT) {
@@ -590,9 +604,11 @@ export class TasksService {
         );
       }
       await tx.task.delete({ where: { id: taskId } });
+      await this.record(tx, campusId, caller, 'task.deleted', taskId, {
+        loadId: task.sectionSubjectId,
+      });
       return { loadId: task.sectionSubjectId };
     });
-    await this.record(campusId, caller, 'task.deleted', taskId, { loadId: result.loadId });
     return { id: taskId, deleted: true };
   }
 
@@ -600,6 +616,8 @@ export class TasksService {
   async duplicate(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep the source stable while copying its questions and options.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       const load = await this.loadOf(tx, caller, task.sectionSubjectId);
       if (task.kind === TaskKind.QUIZ) {
@@ -655,11 +673,11 @@ export class TasksService {
           });
         }
       }
+      await this.record(tx, campusId, caller, 'task.duplicated', copy.id, {
+        from: taskId,
+        loadId: load.loadId,
+      });
       return { copy, load };
-    });
-    await this.record(campusId, caller, 'task.duplicated', result.copy.id, {
-      from: taskId,
-      loadId: result.load.loadId,
     });
     return { id: result.copy.id, status: result.copy.status };
   }
@@ -674,6 +692,9 @@ export class TasksService {
   async addQuestion(campusId: string, caller: AuthUser, taskId: string, dto: QuestionInput) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -711,11 +732,11 @@ export class TasksService {
         });
       }
       await this.recomputeMaxScore(tx, taskId);
+      await this.record(tx, campusId, caller, 'task.question_added', taskId, {
+        questionId: question.id,
+        loadId: task.sectionSubjectId,
+      });
       return { question, loadId: task.sectionSubjectId };
-    });
-    await this.record(campusId, caller, 'task.question_added', taskId, {
-      questionId: result.question.id,
-      loadId: result.loadId,
     });
     return { id: result.question.id };
   }
@@ -729,6 +750,9 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -754,15 +778,18 @@ export class TasksService {
         await tx.taskOption.deleteMany({ where: { questionId } });
       }
       await this.recomputeMaxScore(tx, taskId);
+      await this.record(tx, campusId, caller, 'task.question_updated', taskId, { questionId });
       return true;
     });
-    await this.record(campusId, caller, 'task.question_updated', taskId, { questionId });
     return { id: questionId, ok: true };
   }
 
   async removeQuestion(campusId: string, caller: AuthUser, taskId: string, questionId: string) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -780,9 +807,9 @@ export class TasksService {
         await tx.taskQuestion.update({ where: { id: row.id }, data: { order: index + 1 } });
       }
       await this.recomputeMaxScore(tx, taskId);
+      await this.record(tx, campusId, caller, 'task.question_removed', taskId, { questionId });
       return true;
     });
-    await this.record(campusId, caller, 'task.question_removed', taskId, { questionId });
     return { id: questionId, removed: true };
   }
 
@@ -795,6 +822,9 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -833,11 +863,11 @@ export class TasksService {
       });
       // A keyed question's points come from the question, not the option, so
       // adding an option never changes the task total. Nothing to recompute.
+      await this.record(tx, campusId, caller, 'task.option_added', taskId, {
+        questionId,
+        optionId: option.id,
+      });
       return { option };
-    });
-    await this.record(campusId, caller, 'task.option_added', taskId, {
-      questionId,
-      optionId: result.option.id,
     });
     return { id: result.option.id };
   }
@@ -852,6 +882,9 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -879,9 +912,9 @@ export class TasksService {
           order: dto.order ?? option.order,
         },
       });
+      await this.record(tx, campusId, caller, 'task.option_updated', taskId, { questionId, optionId });
       return true;
     });
-    await this.record(campusId, caller, 'task.option_updated', taskId, { questionId, optionId });
     return { id: optionId, ok: true };
   }
 
@@ -894,6 +927,9 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep question/option edits in the same serialization order as publish,
+      // archive, and task configuration changes.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await this.assertQuestionsEditable(tx, taskId);
@@ -912,9 +948,9 @@ export class TasksService {
       for (const [index, option] of remaining.entries()) {
         await tx.taskOption.update({ where: { id: option.id }, data: { order: index + 1 } });
       }
+      await this.record(tx, campusId, caller, 'task.option_removed', taskId, { questionId, optionId });
       return true;
     });
-    await this.record(campusId, caller, 'task.option_removed', taskId, { questionId, optionId });
     return { id: optionId, removed: true };
   }
 
@@ -1076,8 +1112,21 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Stabilize the question structure before applying question-level marks.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
+      // Serialize faculty grading and regrading for this attempt. Without a
+      // row lock, two graders can each read an old score, interleave question
+      // marks, and leave the submission total inconsistent with its answers.
+      const [locked] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "TaskSubmission"
+        WHERE "id" = ${submissionId} AND "taskId" = ${taskId}
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundException('Submission not found on this task');
+
+      // Re-read only after the lock: every subsequent score/feedback decision
+      // is based on the latest committed version of this submission.
       const submission = await tx.taskSubmission.findUnique({ where: { id: submissionId } });
       if (!submission || submission.taskId !== taskId) {
         throw new NotFoundException('Submission not found on this task');
@@ -1128,14 +1177,13 @@ export class TasksService {
           status: dto.return ? SubmissionStatus.RETURNED : SubmissionStatus.GRADED,
         },
       });
+      await this.record(tx, campusId, caller, 'task.submission_graded', taskId, {
+        submissionId,
+        loadId: task.sectionSubjectId,
+        score: updated.score,
+        penalty,
+      });
       return { updated, loadId: task.sectionSubjectId, penalty };
-    });
-
-    await this.record(campusId, caller, 'task.submission_graded', taskId, {
-      submissionId,
-      loadId: result.loadId,
-      score: result.updated.score,
-      penalty: result.penalty,
     });
     return { submissionId, score: result.updated.score, status: result.updated.status };
   }
@@ -1151,6 +1199,8 @@ export class TasksService {
   ) {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize individual accommodations with task lifecycle and bulk overrides.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       const enrolled = await tx.enrollment.findFirst({
@@ -1190,7 +1240,13 @@ export class TasksService {
       // gradebook aggregate agree without either having to join the override.
       if (dto.excused === true) {
         await tx.taskSubmission.updateMany({
-          where: { taskId, studentId },
+          // Preserve submitted/graded work. The override itself marks the learner
+          // excused for board and gradebook purposes without erasing a completed attempt.
+          where: {
+            taskId,
+            studentId,
+            status: { in: [SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS] },
+          },
           data: { status: SubmissionStatus.EXCUSED },
         });
       } else if (dto.excused === false) {
@@ -1205,15 +1261,17 @@ export class TasksService {
           },
         });
       }
+      await this.record(tx, campusId, caller, 'task.override_set', taskId, { studentId, ...dto });
       return { loadId: task.sectionSubjectId };
     });
-    await this.record(campusId, caller, 'task.override_set', taskId, { studentId, ...dto });
     return { studentId, ok: true };
   }
 
   async removeOverride(campusId: string, caller: AuthUser, taskId: string, studentId: string) {
     await this.assertTasksEnabled(campusId);
     await withTenant(this.prisma, campusId, async (tx) => {
+      // Keep override removal in the same lock order as setOverride and bulk actions.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       await tx.taskStudentOverride.deleteMany({ where: { taskId, studentId } });
@@ -1221,9 +1279,9 @@ export class TasksService {
         where: { taskId, studentId, status: SubmissionStatus.EXCUSED },
         data: { status: SubmissionStatus.NOT_STARTED, submittedAt: null },
       });
+      await this.record(tx, campusId, caller, 'task.override_removed', taskId, { studentId });
       return true;
     });
-    await this.record(campusId, caller, 'task.override_removed', taskId, { studentId });
     return { studentId, removed: true };
   }
 
@@ -1249,6 +1307,8 @@ export class TasksService {
   ): Promise<Record<string, unknown>> {
     await this.assertTasksEnabled(campusId);
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize bulk overrides/submission changes with the task lifecycle.
+      await this.lockTaskAndLoad(tx, taskId);
       const task = await this.loadTask(tx, taskId);
       await this.loadOf(tx, caller, task.sectionSubjectId);
       const loadId = task.sectionSubjectId;
@@ -1259,6 +1319,14 @@ export class TasksService {
       const targets = dto.studentIds?.length
         ? enrolled.filter((row) => dto.studentIds!.includes(row.studentId))
         : enrolled;
+      const recordBulkResult = async (value: Record<string, unknown>) => {
+        await this.record(tx, campusId, caller, 'task.bulk_action', taskId, {
+          action: dto.action,
+          students: dto.studentIds?.length ?? 0,
+          loadId: value.loadId ?? null,
+        });
+        return value;
+      };
       if (dto.studentIds?.length && targets.length !== dto.studentIds.length) {
         throw new BadRequestException('Some selected learners are not enrolled in this section.');
       }
@@ -1292,7 +1360,7 @@ export class TasksService {
             }
             applied += 1;
           }
-          return { action: 'extend', applied, extendedDueAt: when, loadId };
+          return recordBulkResult({ action: 'extend', applied, extendedDueAt: when, loadId });
         }
 
         case 'excuse': {
@@ -1318,12 +1386,17 @@ export class TasksService {
               });
             }
             await tx.taskSubmission.updateMany({
-              where: { taskId, studentId: row.studentId },
+              // Do not replace a submitted or graded attempt with an EXCUSED status.
+              where: {
+                taskId,
+                studentId: row.studentId,
+                status: { in: [SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS] },
+              },
               data: { status: SubmissionStatus.EXCUSED },
             });
             applied += 1;
           }
-          return { action: 'excuse', applied, loadId };
+          return recordBulkResult({ action: 'excuse', applied, loadId });
         }
 
         case 'record-paper': {
@@ -1368,7 +1441,7 @@ export class TasksService {
             }
             applied += 1;
           }
-          return { action: 'record-paper', applied, skipped, loadId };
+          return recordBulkResult({ action: 'record-paper', applied, skipped, loadId });
         }
 
         case 'remind': {
@@ -1401,18 +1474,12 @@ export class TasksService {
             });
             announcementId = announcement.id;
           }
-          return { action: 'remind', contact, announcementId, loadId };
+          return recordBulkResult({ action: 'remind', contact, announcementId, loadId });
         }
 
         default:
           throw new BadRequestException(`Unknown bulk action: ${String(dto.action)}`);
       }
-    });
-
-    await this.record(campusId, caller, 'task.bulk_action', taskId, {
-      action: dto.action,
-      students: dto.studentIds?.length ?? 0,
-      loadId: result.loadId ?? null,
     });
     return result;
   }
@@ -1453,53 +1520,38 @@ export class TasksService {
   }
 
   /**
-   * The push itself. The write and the lock check belong to
-   * `GradingService.pushComponentAggregate()` — this method only decides *what*
-   * to send, which is the part that needs the task data.
+   * Calculate and persist one component aggregate in a single tenant
+   * transaction. The gradebook service owns its existing term/MAPEH checks;
+   * this method establishes the task/submission snapshot before calling it.
    */
-  async pushToGradebook(
-    campusId: string,
-    caller: AuthUser,
-    taskId: string,
-    options: { dropLowest?: boolean; includeTaskIds?: string[] } = {},
-  ) {
+  async pushToGradebook(campusId: string, caller: AuthUser, taskId: string, options: { dropLowest?: boolean; includeTaskIds?: string[] } = {}) {
     await this.assertTasksEnabled(campusId);
     const prepared = await withTenant(this.prisma, campusId, async (tx) => {
-      const task = await this.loadTask(tx, taskId);
-      await this.loadOf(tx, caller, task.sectionSubjectId);
-      const computed = await this.computeComponent(tx, task.sectionSubjectId, task.component, options);
-      return { task, computed };
+      const initial = await this.loadTask(tx, taskId);
+      await this.loadOf(tx, caller, initial.sectionSubjectId);
+      await this.grading.lockComponentAggregateScope(tx, campusId, initial.sectionSubjectId, caller);
+      const candidates = await tx.task.findMany({
+        where: { sectionSubjectId: initial.sectionSubjectId, component: initial.component, status: TaskStatus.PUBLISHED, archivedAt: null, ...(options.includeTaskIds?.length ? { id: { in: options.includeTaskIds } } : {}) },
+        select: { id: true }, orderBy: { id: 'asc' },
+      });
+      if (!candidates.some((row) => row.id === taskId)) throw new ConflictException('This task is no longer part of the published component aggregate.');
+      for (const row of candidates) await tx.$queryRaw`SELECT "id" FROM "Task" WHERE "id" = ${row.id} FOR UPDATE`;
+      const stable = await tx.task.findMany({
+        where: { id: { in: candidates.map((row) => row.id) }, sectionSubjectId: initial.sectionSubjectId, component: initial.component, status: TaskStatus.PUBLISHED, archivedAt: null },
+        select: { id: true }, orderBy: { id: 'asc' },
+      });
+      const stableIds = stable.map((row) => row.id);
+      if (!stableIds.includes(taskId)) throw new ConflictException('This task is no longer part of the published component aggregate.');
+      const submissions = await tx.taskSubmission.findMany({ where: { taskId: { in: stableIds } }, select: { id: true }, orderBy: { id: 'asc' } });
+      for (const row of submissions) await tx.$queryRaw`SELECT "id" FROM "TaskSubmission" WHERE "id" = ${row.id} FOR UPDATE`;
+      const computed = await this.computeComponent(tx, initial.sectionSubjectId, initial.component, { ...options, includeTaskIds: stableIds });
+      const entries = computed.students.filter((student) => student.baseScore > 0).map((student) => ({ enrollmentId: student.enrollmentId, rawScore: student.rawScore, baseScore: student.baseScore }));
+      if (!entries.length) throw new BadRequestException('There is nothing to push yet — no learner has a graded score for this component.');
+      const input = { loadId: initial.sectionSubjectId, component: initial.component, entries, sourceTaskId: taskId };
+      const gradebook = await this.grading.pushComponentAggregateInTransaction(tx, campusId, input, caller);
+      return { ...gradebook, computed };
     });
-
-    const entries = prepared.computed.students
-      .filter((student) => student.baseScore > 0)
-      .map((student) => ({
-        enrollmentId: student.enrollmentId,
-        rawScore: student.rawScore,
-        baseScore: student.baseScore,
-      }));
-    if (!entries.length) {
-      throw new BadRequestException(
-        'There is nothing to push yet — no learner has a graded score for this component.',
-      );
-    }
-
-    const pushed = await this.grading.pushComponentAggregate(
-      campusId,
-      {
-        loadId: prepared.task.sectionSubjectId,
-        component: prepared.task.component,
-        entries,
-        sourceTaskId: taskId,
-      },
-      caller,
-    );
-
-    return {
-      ...pushed,
-      settled: prepared.computed.students.filter((student) => student.baseScore === 0).length,
-      includedTasks: prepared.computed.includedTasks,
-    };
+    return { ...prepared.value, settled: prepared.computed.students.filter((student) => student.baseScore === 0).length, includedTasks: prepared.computed.includedTasks };
   }
 
   private async computeComponent(
@@ -1537,21 +1589,32 @@ export class TasksService {
     });
     const changes = await tx.taskSubmission.findMany({
       where: { taskId: { in: included.map((task) => task.id) } },
-      select: { taskId: true, enrollmentId: true, score: true, status: true },
+      select: { taskId: true, enrollmentId: true, attempt: true, score: true, status: true },
     });
     const overrides = await tx.taskStudentOverride.findMany({
       where: { task: { sectionSubjectId: loadId } },
-      select: { studentId: true, excused: true },
+      select: { taskId: true, studentId: true, excused: true },
     });
-    const excused = new Set(overrides.filter((row) => row.excused).map((row) => row.studentId));
+    // An accommodation belongs to one task/learner pair, not every task in the load.
+    const excusedTaskStudents = new Set(
+      overrides
+        .filter((row) => row.excused)
+        .map((row) => taskStudentOverrideKey(row.taskId, row.studentId)),
+    );
+    const excusedStudentIds = new Set(
+      overrides.filter((row) => row.excused).map((row) => row.studentId),
+    );
     const studentByEnrollment = new Map(enrollments.map((row) => [row.id, row.studentId]));
 
     const rows: AggregateRow[] = changes.map((change) => ({
       taskId: change.taskId,
       enrollmentId: change.enrollmentId,
+      attempt: change.attempt,
       score: change.score,
       status: change.status,
-      excused: excused.has(studentByEnrollment.get(change.enrollmentId) ?? ''),
+      excused: excusedTaskStudents.has(
+        taskStudentOverrideKey(change.taskId, studentByEnrollment.get(change.enrollmentId) ?? ''),
+      ),
     }));
 
     const aggregated = aggregateAll(
@@ -1575,7 +1638,7 @@ export class TasksService {
           percent: result.percent,
           countedTasks: result.counted.length,
           excluded: result.excluded,
-          excused: excused.has(enrollment.studentId),
+          excused: excusedStudentIds.has(enrollment.studentId),
         };
       })
       .filter((row): row is NonNullable<typeof row> => row !== null);
@@ -1826,6 +1889,9 @@ export class TasksService {
   async startAttempt(campusId: string, caller: AuthUser, taskId: string) {
     await this.assertTasksEnabled(campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
+      // Serialize opening a learner attempt with publish/archive transitions.
+      // The learner must observe the committed lifecycle state before allocating.
+      await this.lockTaskAndLoad(tx, taskId);
       const student = await this.requireStudent(tx, caller);
       const task = await this.loadTask(tx, taskId);
       const enrolled = await tx.enrollment.findFirst({
@@ -1850,6 +1916,12 @@ export class TasksService {
       const now = new Date();
       const timing = this.timingFor(task, override, now);
       if (!timing.accepted) throw new ForbiddenException(timing.refusedReason);
+
+      // Serialize attempt allocation for this learner/task pair. The unique
+      // (taskId, studentId, attempt) index prevents duplicate attempt numbers,
+      // but without a transaction-scoped lock two concurrent starts can both
+      // count the same rows and race to create the same next attempt.
+      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`SELECT pg_advisory_xact_lock(hashtext(${taskId}), hashtext(${student.id}))`;
 
       const existing = await tx.taskSubmission.findFirst({
         where: { taskId, studentId: student.id, status: SubmissionStatus.IN_PROGRESS },
@@ -1898,15 +1970,35 @@ export class TasksService {
     return withTenant(this.prisma, campusId, async (tx) => {
       const student = await this.requireStudent(tx, caller);
       const task = await this.loadTask(tx, taskId);
-      const submission = await tx.taskSubmission.findFirst({
+      const candidate = await tx.taskSubmission.findFirst({
         where: { taskId, studentId: student.id, status: SubmissionStatus.IN_PROGRESS },
         orderBy: { attempt: 'desc' },
+        select: { id: true },
       });
-      if (!submission) throw new NotFoundException('There is no attempt in progress to save.');
+      if (!candidate) throw new NotFoundException('There is no attempt in progress to save.');
+
+      // Serialize autosave with submit. Without a row lock, a save that read
+      // IN_PROGRESS just before submit could finish afterward and mutate a
+      // completed attempt. Re-read status only after acquiring the lock.
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "TaskSubmission" WHERE "id" = ${candidate.id} FOR UPDATE`;
+      const submission = await tx.taskSubmission.findUnique({
+        where: { id: candidate.id },
+        select: { id: true, status: true, expiresAt: true },
+      });
+      if (!submission || submission.status !== SubmissionStatus.IN_PROGRESS) {
+        throw new ConflictException('This attempt has already been handed in.');
+      }
       this.assertNotExpired(submission.expiresAt);
 
+      await this.assertAssetsExist(
+        tx,
+        [
+          ...dto.answers.flatMap((answer) => answer.fileAssetIds ?? []),
+          ...(dto.attachmentIds ?? []),
+        ],
+        caller.sub,
+      );
       await this.writeAnswers(tx, campusId, task, submission.id, dto.answers);
-      await this.assertAssetsExist(tx, dto.attachmentIds ?? []);
       await tx.taskSubmission.update({
         where: { id: submission.id },
         data: {
@@ -1939,26 +2031,36 @@ export class TasksService {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const student = await this.requireStudent(tx, caller);
       const task = await this.loadTask(tx, taskId);
-      const submission = await tx.taskSubmission.findFirst({
+      const candidate = await tx.taskSubmission.findFirst({
         where: { taskId, studentId: student.id },
         orderBy: { attempt: 'desc' },
-        include: { answers: true },
+        select: { id: true },
       });
-      if (!submission) {
+      if (!candidate) {
         throw new NotFoundException('Start the task before submitting it.');
       }
-      if (
-        submission.status === SubmissionStatus.SUBMITTED ||
-        submission.status === SubmissionStatus.LATE ||
-        submission.status === SubmissionStatus.GRADED ||
-        submission.status === SubmissionStatus.RETURNED
-      ) {
-        if (!task.allowResubmit) {
-          throw new ConflictException('You have already submitted this task.');
-        }
-      }
+
+      // The same lock used by autosave makes the final status transition
+      // atomic relative to concurrent saves and duplicate submit requests.
+      await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "TaskSubmission" WHERE "id" = ${candidate.id} FOR UPDATE`;
+      const submission = await tx.taskSubmission.findUnique({
+        where: { id: candidate.id },
+        include: { answers: true },
+      });
+      if (!submission) throw new NotFoundException('Start the task before submitting it.');
       if (submission.status === SubmissionStatus.EXCUSED) {
         throw new ConflictException('This task has been excused for you.');
+      }
+      // A completed attempt is immutable. When retries are enabled, the learner
+      // must explicitly start the next numbered attempt; submitting again to
+      // the latest completed row would overwrite its answers, score, and audit
+      // history while bypassing maxAttempts.
+      if (submission.status !== SubmissionStatus.IN_PROGRESS) {
+        throw new ConflictException(
+          task.allowResubmit
+            ? 'This attempt has already been handed in. Start your next attempt before submitting again.'
+            : 'You have already submitted this task.',
+        );
       }
 
       const override = await tx.taskStudentOverride.findUnique({
@@ -1967,8 +2069,15 @@ export class TasksService {
 
       // Fold in any answers sent with the submit, then grade from stored state.
       if (dto.answers?.length) await this.writeAnswers(tx, campusId, task, submission.id, dto.answers);
-      await this.assertAssetsExist(tx, dto.attachmentIds ?? []);
       const answers = await tx.taskAnswer.findMany({ where: { submissionId: submission.id } });
+      await this.assertAssetsExist(
+        tx,
+        [
+          ...answers.flatMap((answer) => answer.fileAssetIds),
+          ...(dto.attachmentIds ?? []),
+        ],
+        caller.sub,
+      );
 
       const now = new Date();
       const expiry = submission.expiresAt;
@@ -2023,15 +2132,14 @@ export class TasksService {
         ...answers.flatMap((answer) => answer.fileAssetIds),
         ...(dto.attachmentIds ?? []),
       ]);
+      await this.record(tx, campusId, caller, 'task.submitted', taskId, {
+        submissionId: updated.id,
+        loadId: task.sectionSubjectId,
+        late: timing.late,
+        autoSubmitted,
+        autoScore: graded.autoScore,
+      });
       return { updated, graded, autoSubmitted, timing, loadId: task.sectionSubjectId, duplicateFiles };
-    });
-
-    await this.record(campusId, caller, 'task.submitted', taskId, {
-      submissionId: result.updated.id,
-      loadId: result.loadId,
-      late: result.timing.late,
-      autoSubmitted: result.autoSubmitted,
-      autoScore: result.graded.autoScore,
     });
 
     return {
@@ -2096,6 +2204,15 @@ export class TasksService {
 
   /* ------------------------------ internals ------------------------------ */
 
+  /** Canonical task mutation lock order: teaching load, then task. */
+  private async lockTaskAndLoad(tx: Tx, taskId: string): Promise<void> {
+    const task = await tx.task.findUnique({ where: { id: taskId }, select: { id: true, sectionSubjectId: true } });
+    if (!task) throw new NotFoundException('Task not found');
+    const load = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "SectionSubject" WHERE "id" = ${task.sectionSubjectId} FOR UPDATE`;
+    if (!load.length) throw new NotFoundException('Teaching load not found');
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Task" WHERE "id" = ${taskId} FOR UPDATE`;
+    if (!locked.length) throw new NotFoundException('Task not found');
+  }
   private async loadTask(tx: Tx, taskId: string) {
     const task = await tx.task.findUnique({
       where: { id: taskId },
@@ -2520,19 +2637,32 @@ export class TasksService {
   }
 
   /**
-   * Every referenced upload must exist in THIS campus.
-   *
-   * The check is the query: it runs inside `withTenant`, so MediaAsset's RLS
-   * policy applies and a cross-campus id simply is not found. Storing an id for
-   * a file the campus cannot serve would leave a submission permanently showing
-   * a broken attachment, which is worse than refusing the answer up front.
+   * Every referenced upload must be a TASK_SUBMISSION file created by the
+   * authenticated learner. The query runs inside withTenant(), so RLS also
+   * rejects cross-campus IDs; kind and uploader checks prevent reusing another
+   * learner's files or unrelated campus media as coursework.
    */
-  private async assertAssetsExist(tx: Tx, assetIds: string[]): Promise<void> {
-    const unique = [...new Set(assetIds)].filter(Boolean);
+  private async assertAssetsExist(
+    tx: Tx,
+    assetIds: string[],
+    uploaderId: string,
+  ): Promise<void> {
+    const unique = [...new Set(assetIds)].filter(Boolean).sort();
     if (!unique.length) return;
-    const found = await tx.mediaAsset.count({ where: { id: { in: unique } } });
+    // Match MediaController.remove's row lock so an upload cannot be deleted
+    // between this validation and the transaction that records its reference.
+    await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MediaAsset" WHERE "id" IN (${Prisma.join(unique)}) ORDER BY "id" FOR UPDATE`;
+    const found = await tx.mediaAsset.count({
+      where: {
+        id: { in: unique },
+        kind: 'TASK_SUBMISSION',
+        uploadedById: uploaderId,
+      },
+    });
     if (found !== unique.length) {
-      throw new BadRequestException('An attached file could not be found on this campus.');
+      throw new BadRequestException(
+        'Each attached file must be a TASK_SUBMISSION upload created by your own account.',
+      );
     }
   }
 
@@ -2544,10 +2674,6 @@ export class TasksService {
     answers: TaskAnswersPayload[],
   ): Promise<void> {
     const questionById = new Map(task.questions.map((question) => [question.id, question]));
-    await this.assertAssetsExist(
-      tx,
-      answers.flatMap((entry) => entry.fileAssetIds ?? []),
-    );
     for (const entry of answers) {
       const question = questionById.get(entry.questionId);
       if (!question) throw new BadRequestException('An answer refers to a question not on this task.');
@@ -2693,13 +2819,14 @@ export class TasksService {
   }
 
   private async record(
+    tx: Tx,
     campusId: string,
     caller: AuthUser,
     action: string,
     entityId: string,
     meta: Record<string, unknown>,
   ): Promise<void> {
-    await this.audit.write({
+    await this.audit.writeInTransaction(tx, {
       campusId,
       userId: caller.sub,
       actorName: caller.name ?? caller.email,

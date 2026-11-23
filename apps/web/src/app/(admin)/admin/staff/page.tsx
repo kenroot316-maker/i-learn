@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
+import { RetryButton } from '@/components/portal/retry';
 import {
   Avatar,
   Badge,
@@ -45,8 +46,11 @@ export default function StaffDirectoryPage() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<StaffTab>('all');
   const [query, setQuery] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    setLoading(true);
+    setError(null);
     let cancelled = false;
     (async () => {
       try {
@@ -61,7 +65,7 @@ export default function StaffDirectoryPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   const staff = useMemo(
     () => users.filter((u) => (STAFF_GROUP.all as readonly string[]).includes(u.role)),
@@ -88,12 +92,13 @@ export default function StaffDirectoryPage() {
     <>
       <PageHeader
         title="Faculty & Staff"
-        sub={`${staff.length} staff · ${facultyCount} faculty across the network`}
+        sub={error ? 'Staff directory unavailable' : `${staff.length} staff · ${facultyCount} faculty across the network`}
       />
 
       {error && (
-        <div className="mb-6">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <ErrorNote>{error}</ErrorNote>
+          <RetryButton onClick={() => setReloadKey((key) => key + 1)} loading={loading} />
         </div>
       )}
 
@@ -115,7 +120,7 @@ export default function StaffDirectoryPage() {
 
       {loading ? (
         <Skeleton className="h-64 rounded-2xl" />
-      ) : filtered.length === 0 ? (
+      ) : error ? null : filtered.length === 0 ? (
         <Card>
           <EmptyState
             icon="idCard"
