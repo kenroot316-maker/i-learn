@@ -38,16 +38,59 @@ The visual identity is institutional, clear, and human: deep school navy for str
 
 Text contrast must remain comfortable on both white panels and tinted surfaces. Never use the accent color as decoration on every heading or card.
 
-## 3. Typography
+## 3. Typography and number treatment
 
-- Use the shared system sans stack (`ui-sans-serif`, `system-ui`, Segoe UI, SF/system fallbacks). Do not load remote font CDNs or add a second font family.
-- Body text: 14px with 1.5 line-height; long descriptions use 14–16px with generous line-height.
-- Page titles: 26–30px, weight 700, tight tracking.
-- Section titles: 16–18px, weight 600 or 700.
-- Card and row titles: 14–15px, weight 600 or 700.
-- Form labels: 13px, weight 600; field text: 14–15px; mobile fields remain at least 16px to avoid iOS zoom.
-- Metadata: 12–13px. Do not use text smaller than 11px for meaningful content.
-- Tables and financial values use tabular numbers. Use sentence case for labels and controls.
+Use one local system sans-serif family everywhere: `ui-sans-serif`, `system-ui`,
+`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, then `sans-serif`. The browser
+selects its platform-native system face; do not introduce page-specific fonts,
+remote font CDNs, decorative display faces, or monospace for ordinary numbers.
+
+### Shared size scale
+
+| Token | Size | Weight | Use |
+|---|---:|---:|---|
+| `text-page-title` | 28px | 700 | Main page heading |
+| `text-section-title` | 18px | 700 | Section and major panel heading |
+| `text-card-title` | 15px | 600 | Card, record, and row title |
+| `text-body-lg` | 15px | 400–500 | Important body text and field values |
+| `text-body` | 14px | 400–500 | Standard interface copy and controls |
+| `text-table` | 13px | 400–500 | Dense table cell content |
+| `text-label` | 13px | 600 | Field labels, tabs, action labels |
+| `text-meta` | 12px | 400–600 | Secondary metadata, timestamps, quiet status text |
+| `text-kpi` | 30px | 700 | Dashboard totals and primary numeric indicators |
+
+Named tokens are defined in `apps/web/tailwind.config.ts`. Shared primitives
+must use these tokens rather than inventing arbitrary sizes. The public landing
+page may use a larger headline; the scan kiosk may use large task-specific type
+because it is read at a distance. Those are intentional exceptions.
+
+### Weights and hierarchy
+
+- Use 400 for normal reading copy, 500 for emphasis inside body text, 600 for
+  labels and card/row titles, and 700 for page/section titles and KPI totals.
+- Use sentence case. Do not make all text bold; contrast is created by a small
+  number of deliberate hierarchy levels.
+- Keep body line-height at 1.5 or above; do not compress paragraphs to fit.
+- Meaningful text should not fall below 12px, except tiny initials or explicitly
+  approved dense/at-distance controls.
+
+### Numbers, grades, dates, and money
+
+- The global UI uses **lining figures and tabular (fixed-width) numerals**.
+  All numbers therefore align consistently by default, not only when a page
+  author remembers a utility class.
+- Tables and financial columns remain right-aligned where numeric comparison
+  matters, with tabular figures retained.
+- Use 30px bold for primary dashboard totals; use normal table/body scale for
+  row-level grades, fees, student counts, dates, and balances.
+- Do not enlarge every number indiscriminately. Hierarchy follows meaning:
+  KPI totals are prominent; grades and transaction values remain easy to scan
+  beside their labels and row context.
+- Dates, currency, decimal precision, and percentages must retain their
+  domain-specific formatting. Typography changes must never change values or
+  rounding.
+
+Mobile fields remain at least 16px to avoid iOS Safari input zoom.
 
 ## 4. Spacing and layout
 

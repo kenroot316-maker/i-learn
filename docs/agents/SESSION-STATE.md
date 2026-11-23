@@ -72,6 +72,12 @@ block on every stop. Keep it short and factual.
   fully validated until the exact latest frontend Preview is READY and
   reviewed. All route/role/API behavior is intended to remain unchanged.
 
+- **Typography follow-up (2026-11-23).** Named typography tokens now
+  define page/section/card titles, body, labels, metadata, table text and KPI
+  numbers. Global numeric shaping defaults to lining/tabular figures so grades,
+  amounts, dates and counts align. The system sans-serif stack remains local;
+  no remote font is loaded. Exact-head Preview validation is pending.
+
 ## Historical checkpoints
 
 - **2026-10-14 — the phone-overflow check was vacuous, and the corrected check then

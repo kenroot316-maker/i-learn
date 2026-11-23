@@ -36,9 +36,9 @@ const buttonVariants: Record<ButtonVariant, string> = {
 };
 
 const buttonSizes: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-[13px] gap-1.5 rounded-lg',
-  md: 'h-10 px-4 text-sm gap-2 rounded-apple',
-  lg: 'h-12 px-6 text-[15px] gap-2 rounded-apple',
+  sm: 'h-8 px-3 text-label gap-1.5 rounded-lg',
+  md: 'h-10 px-4 text-body gap-2 rounded-apple',
+  lg: 'h-12 px-6 text-body-lg gap-2 rounded-apple',
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -111,7 +111,7 @@ export function IconButton({
  * unchanged.
  */
 const fieldBase =
-  'w-full rounded-apple border border-hairline bg-field text-[15px] max-sm:text-[16px] font-medium text-ink ' +
+  'w-full rounded-apple border border-hairline bg-field text-body-lg max-sm:text-[16px] font-medium text-ink ' +
   'placeholder:text-ink-3 transition-all duration-apple ease-apple ' +
   'focus:border-accent focus:ring-[3px] focus:ring-accent/15 focus:outline-none ' +
   'disabled:cursor-not-allowed disabled:bg-surface disabled:text-ink-3';
@@ -162,15 +162,15 @@ export function Field({
 }) {
   return (
     <div className={className}>
-      <label className="mb-1.5 block text-[13px] font-semibold text-ink-2">
+      <label className="mb-1.5 block text-label font-semibold text-ink-2">
         {label}
         {required && <span className="ml-0.5 text-danger">*</span>}
       </label>
       {children}
       {error ? (
-        <p className="mt-1.5 text-[13px] text-danger">{error}</p>
+        <p className="mt-1.5 text-label text-danger">{error}</p>
       ) : hint ? (
-        <p className="mt-1.5 text-[13px] text-ink-3">{hint}</p>
+        <p className="mt-1.5 text-label text-ink-3">{hint}</p>
       ) : null}
     </div>
   );
@@ -248,7 +248,7 @@ export function CardHeader({
       )}
     >
       <div className="min-w-0">
-        <h2 className="text-[17px] font-semibold tracking-tight text-ink">{title}</h2>
+        <h2 className="text-section-title tracking-tight text-ink">{title}</h2>
         {sub && <p className="mt-0.5 text-[13px] text-ink-2">{sub}</p>}
       </div>
       {action && <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">{action}</div>}
@@ -282,7 +282,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        'inline-flex items-center text-[11px] font-semibold whitespace-nowrap',
+        'inline-flex items-center text-meta font-semibold whitespace-nowrap',
         badgeTones[tone],
         className,
       )}
@@ -394,7 +394,7 @@ export function TD({
     <td
       colSpan={colSpan}
       className={cn(
-        'px-4 py-3.5 text-[14px] text-ink',
+        'px-4 py-3.5 text-table text-ink',
         align === 'right' && 'text-right tabular-nums',
         align === 'center' && 'text-center',
         className,
@@ -461,7 +461,7 @@ export function Modal({
         >
           <div className="flex shrink-0 items-start justify-between gap-4 px-6 pt-6">
             <div>
-              <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
+              <h2 className="text-section-title tracking-tight">{title}</h2>
               {sub && <p className="mt-1 text-[13px] text-ink-2">{sub}</p>}
             </div>
             <IconButton icon="x" label="Close" onClick={onClose} />
@@ -579,7 +579,7 @@ export function Tabs<T extends string>({
           aria-selected={value === t.value}
           onClick={() => onChange(t.value)}
           className={cn(
-            'h-8 rounded-[7px] px-3.5 text-[13px] font-medium',
+            'h-8 rounded-[7px] px-3.5 text-label font-semibold',
             'transition-all duration-apple ease-apple',
             value === t.value
               ? 'bg-white text-ink shadow-apple-sm'
@@ -611,8 +611,8 @@ export function EmptyState({
       <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-surface text-ink-3">
         <Icon name={icon} className="h-6 w-6" />
       </div>
-      <h3 className="mt-4 text-[15px] font-semibold tracking-tight">{title}</h3>
-      {body && <p className="mt-1 max-w-sm text-[13px] text-ink-2">{body}</p>}
+      <h3 className="mt-4 text-card-title font-semibold tracking-tight">{title}</h3>
+      {body && <p className="mt-1 max-w-sm text-label text-ink-2">{body}</p>}
       {action && <div className="mt-5">{action}</div>}
     </div>
   );
@@ -662,9 +662,9 @@ export function Avatar({
   className?: string;
 }) {
   const sizes = {
-    sm: 'h-7 w-7 text-[11px]',
-    md: 'h-9 w-9 text-[13px]',
-    lg: 'h-12 w-12 text-[16px]',
+    sm: 'h-7 w-7 text-meta',
+    md: 'h-9 w-9 text-label',
+    lg: 'h-12 w-12 text-body-lg',
   };
   const initials = name
     .split(/\s+/)
@@ -700,11 +700,11 @@ export function StatCard({
     <Card className="p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[13px] font-semibold text-ink-2">{label}</p>
-          <p className="mt-1.5 text-[28px] leading-none font-bold tracking-tight text-ink tabular-nums">
+          <p className="text-label font-semibold text-ink-2">{label}</p>
+          <p className="mt-1.5 text-kpi font-bold tracking-tight text-ink tabular-nums">
             {value}
           </p>
-          {hint && <p className="mt-2 text-[12px] text-ink-3">{hint}</p>}
+          {hint && <p className="mt-2 text-meta text-ink-3">{hint}</p>}
         </div>
         {icon && (
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface text-ink-2">
