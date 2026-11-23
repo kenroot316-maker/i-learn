@@ -13,7 +13,7 @@ import {
 import { Icon, type IconName } from '@/components/icons';
 
 /**
- * I-LEARN UI primitives — "Lucerne" design system.
+ * I-LEARN UI primitives — Campus visual system.
  * Contract: docs/agents/DESIGN-SYSTEM.md. Extend via the orchestrator.
  */
 
@@ -27,7 +27,7 @@ type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent';
 type ButtonSize = 'sm' | 'md' | 'lg';
 
 const buttonVariants: Record<ButtonVariant, string> = {
-  primary: 'bg-ink text-white hover:bg-black active:bg-black',
+  primary: 'bg-brand text-white hover:bg-brand-strong active:bg-brand-strong',
   secondary:
     'bg-white text-ink border border-hairline shadow-apple-sm hover:bg-surface active:bg-surface',
   ghost: 'text-ink-2 hover:bg-surface hover:text-ink active:bg-surface',

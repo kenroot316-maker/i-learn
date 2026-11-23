@@ -128,7 +128,7 @@ function SidebarContent({
     <>
       <div className="flex h-14 shrink-0 items-center px-5">
         <span className="text-[15px] font-bold tracking-tight text-white">I-LEARN</span>
-        <span className="ml-2 truncate text-[11px] text-ink-3">{PORTAL_NAME[portal]}</span>
+        <span className="ml-2 truncate text-[11px] text-white/65">{PORTAL_NAME[portal]}</span>
       </div>
       <nav className="flex-1 space-y-6 overflow-y-auto px-4 pt-3 pb-6">
         {sections.map((section, si) => (

@@ -19,3 +19,10 @@
 - Preview build and browser smoke checks must be inspected for the exact resulting head.
 - GitHub Actions has been failing before runner assignment; do not claim its unit, typecheck, RLS, or browser suites passed.
 - Do not merge, deploy to Production, or change any production data/configuration without explicit approval.
+
+
+[ORCHESTRATOR DONE 2026-11-23] Central visual-system foundation committed on
+PR #33. Follow-up corrected design-guide line endings, dark-sidebar label
+contrast, and the primary-button hover token. Landing/sign-in and shared
+role chrome now use the Campus palette. Exact-head Preview and browser
+validation remain pending; no Production changes or workflow behavior edits.

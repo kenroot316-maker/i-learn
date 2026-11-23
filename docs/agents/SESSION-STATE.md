@@ -62,6 +62,16 @@ block on every stop. Keep it short and factual.
   reconcile audit/profile/family/welfare/retention policy decisions before
   requesting release approval.
 
+- **Visual redesign foundation (2026-11-23).** The I-LEARN Campus identity
+  landed in source commit `c8d83bd`: deep navy structure, restrained teal
+  interaction, neutral app canvas, white work surfaces, tinted form controls,
+  stronger system typography, common portal shell, refined shared primitives,
+  and a redesigned landing page. The design guide and shared-shell text
+  contrast received a follow-up correction. Preview builds for the visual
+  refresh and role-shell checks are pending; do not describe the redesign as
+  fully validated until the exact latest frontend Preview is READY and
+  reviewed. All route/role/API behavior is intended to remain unchanged.
+
 ## Historical checkpoints
 
 - **2026-10-14 — the phone-overflow check was vacuous, and the corrected check then
