@@ -82,10 +82,10 @@ export default function SignInPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface">
+    <div className="flex min-h-screen flex-col bg-canvas">
       <header className="border-b border-hairline bg-white">
         <nav className="mx-auto flex h-11 max-w-[1024px] items-center px-6">
-          <Link href="/" className="text-[15px] font-semibold tracking-tight">
+          <Link href="/" className="text-[17px] font-bold tracking-tight text-brand">
             I-LEARN
           </Link>
         </nav>
@@ -94,7 +94,7 @@ export default function SignInPage() {
       <div className="flex flex-1 items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
           <div className="text-center">
-            <h1 className="text-[28px] font-semibold tracking-tight">Sign in to I-LEARN</h1>
+            <h1 className="text-[28px] font-bold tracking-tight text-brand">Sign in to I-LEARN</h1>
             <p className="mt-1.5 text-[15px] text-ink-2">
               I-LEARN School Management System
             </p>
@@ -106,7 +106,7 @@ export default function SignInPage() {
             </div>
           )}
 
-          <div className="mt-8 rounded-2xl border border-hairline bg-white p-6 shadow-apple">
+          <div className="mt-8 rounded-2xl border border-hairline bg-white p-6 shadow-panel sm:p-7">
             <form onSubmit={onSubmit} className="space-y-4">
               <Field label="Email" required>
                 <Input
@@ -177,7 +177,7 @@ export default function SignInPage() {
                     setPassword('ChangeMe_123');
                     setError(null);
                   }}
-                  className="rounded-lg border border-hairline bg-white px-3 py-2 text-[12px] font-medium text-ink-2 shadow-apple-sm transition-colors hover:bg-surface hover:text-ink"
+                  className="rounded-lg border border-hairline bg-field px-3 py-2.5 text-[12px] font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-brand"
                 >
                   {a.label}
                 </button>

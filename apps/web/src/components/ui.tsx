@@ -61,7 +61,7 @@ export function Button({
       {...props}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex select-none items-center justify-center whitespace-nowrap font-medium',
+        'inline-flex select-none items-center justify-center whitespace-nowrap font-semibold',
         'transition-all duration-apple ease-apple',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2',
         'disabled:cursor-not-allowed disabled:opacity-40',
@@ -111,7 +111,7 @@ export function IconButton({
  * unchanged.
  */
 const fieldBase =
-  'w-full rounded-apple border border-hairline bg-white text-[15px] max-sm:text-[16px] text-ink ' +
+  'w-full rounded-apple border border-hairline bg-field text-[15px] max-sm:text-[16px] font-medium text-ink ' +
   'placeholder:text-ink-3 transition-all duration-apple ease-apple ' +
   'focus:border-accent focus:ring-[3px] focus:ring-accent/15 focus:outline-none ' +
   'disabled:cursor-not-allowed disabled:bg-surface disabled:text-ink-3';
@@ -162,7 +162,7 @@ export function Field({
 }) {
   return (
     <div className={className}>
-      <label className="mb-1.5 block text-[13px] font-medium text-ink">
+      <label className="mb-1.5 block text-[13px] font-semibold text-ink-2">
         {label}
         {required && <span className="ml-0.5 text-danger">*</span>}
       </label>
@@ -218,7 +218,7 @@ export function Toggle({
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn('rounded-2xl border border-hairline bg-white', className)}>{children}</div>
+    <div className={cn('rounded-2xl border border-hairline bg-white shadow-panel', className)}>{children}</div>
   );
 }
 
@@ -323,7 +323,7 @@ export function Table({ children, className }: { children: ReactNode; className?
 
 export function THead({ children }: { children: ReactNode }) {
   return (
-    <thead className="border-b border-hairline text-left text-xs tracking-[0.06em] text-ink-3 uppercase">
+    <thead className="border-b border-hairline bg-surface text-left text-[11px] font-semibold tracking-[0.06em] text-ink-2 uppercase">
       {children}
     </thead>
   );
@@ -700,8 +700,8 @@ export function StatCard({
     <Card className="p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[13px] text-ink-2">{label}</p>
-          <p className="mt-1.5 text-[28px] leading-none font-semibold tracking-tight text-ink tabular-nums">
+          <p className="text-[13px] font-semibold text-ink-2">{label}</p>
+          <p className="mt-1.5 text-[28px] leading-none font-bold tracking-tight text-ink tabular-nums">
             {value}
           </p>
           {hint && <p className="mt-2 text-[12px] text-ink-3">{hint}</p>}

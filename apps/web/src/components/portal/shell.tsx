@@ -44,9 +44,9 @@ export function AppShell({ portal, children }: { portal: PortalKey; children: Re
     .filter((section) => section.items.length > 0);
 
   return (
-    <div className="flex min-h-screen bg-[#f6f7fb] text-ink">
+    <div className="flex min-h-screen bg-canvas text-ink">
       {/* Sidebar (desktop) */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-hairline bg-white md:flex">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-white/10 bg-brand text-white md:flex">
         <SidebarContent portal={portal} sections={sections} />
       </aside>
 
@@ -58,7 +58,7 @@ export function AppShell({ portal, children }: { portal: PortalKey; children: Re
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
-          <aside className="absolute inset-y-0 left-0 w-[280px] animate-fade-rise border-r border-hairline bg-white shadow-apple-lg">
+          <aside className="absolute inset-y-0 left-0 w-[280px] animate-fade-rise border-r border-white/10 bg-brand text-white shadow-apple-lg">
             <SidebarContent
               portal={portal}
               sections={sections}
@@ -83,7 +83,7 @@ export function AppShell({ portal, children }: { portal: PortalKey; children: Re
             </button>
 
             <Link href="/" className="flex items-baseline gap-2">
-              <span className="text-[15px] font-semibold tracking-tight">I-LEARN</span>
+              <span className="text-[15px] font-bold tracking-tight text-brand">I-LEARN</span>
               <span className="hidden text-[12px] text-ink-3 sm:inline">
                 {PORTAL_NAME[portal]}
               </span>
@@ -127,14 +127,14 @@ function SidebarContent({
   return (
     <>
       <div className="flex h-14 shrink-0 items-center px-5">
-        <span className="text-[15px] font-semibold tracking-tight">I-LEARN</span>
+        <span className="text-[15px] font-bold tracking-tight text-white">I-LEARN</span>
         <span className="ml-2 truncate text-[11px] text-ink-3">{PORTAL_NAME[portal]}</span>
       </div>
       <nav className="flex-1 space-y-6 overflow-y-auto px-4 pt-3 pb-6">
         {sections.map((section, si) => (
           <div key={si}>
             {section.heading && (
-              <p className="mb-2 px-3 text-[11px] font-semibold tracking-[0.1em] text-ink-3 uppercase">
+              <p className="mb-2 px-3 text-[11px] font-semibold tracking-[0.1em] text-white/50 uppercase">
                 {section.heading}
               </p>
             )}
@@ -148,8 +148,8 @@ function SidebarContent({
           </div>
         ))}
       </nav>
-      <div className="border-t border-hairline px-5 py-3">
-        <p className="text-[11px] text-ink-3">
+      <div className="border-t border-white/10 px-5 py-3">
+        <p className="text-[11px] text-white/55">
           I-LEARN · School operations
         </p>
       </div>
@@ -178,7 +178,7 @@ function SidebarLink({
       className={cn(
         'flex h-10 items-center gap-3 rounded-[10px] px-3 text-sm',
         'transition-colors duration-apple ease-apple',
-        active ? 'bg-surface font-semibold text-ink' : 'text-ink-2 hover:bg-surface hover:text-ink',
+        active ? 'bg-white/10 font-semibold text-white ring-1 ring-inset ring-white/10' : 'text-white/75 hover:bg-white/5 hover:text-white',
       )}
     >
       <Icon name={icon} className="h-[18px] w-[18px] shrink-0" />
