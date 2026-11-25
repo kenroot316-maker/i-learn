@@ -1643,7 +1643,12 @@ async function main() {
       : {};
     return prisma.user.upsert({
       where: { email },
-      update: { ...common, ...staff },
+      update: {
+        ...common,
+        ...staff,
+        // One-time Android QA credential repair; never alter seeded passwords outside preview seeding.
+        ...(process.env.NODE_ENV === 'preview' && email === 'maria@aass.local' ? { passwordHash } : {}),
+      },
       create: { email, passwordHash, ...common, ...staff },
     });
   }
