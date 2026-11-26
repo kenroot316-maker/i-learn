@@ -507,11 +507,12 @@ export async function buildChildDetail(tx: Tx, studentId: string) {
     select: { id: true, lrn: true, campusId: true, person: { select: { firstName: true, lastName: true } } },
   });
   if (!student) return null;
-  const [profile, grades, attendance, finance] = await Promise.all([
+  const [profile, schedule, grades, attendance, finance] = await Promise.all([
     buildStudentProfile(tx, student),
+    buildSchedulePayload(tx, student),
     buildGradesPayload(tx, studentId),
     buildAttendancePayload(tx, studentId),
     buildFinancePayload(tx, studentId),
   ]);
-  return { ...profile, grades, attendance, finance };
+  return { ...profile, schedule, grades, attendance, finance };
 }
