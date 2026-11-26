@@ -92,9 +92,13 @@ export class EnrollmentController {
   async sf1Csv(@Query() query: Sf1QueryDto, @Res({ passthrough: true }) res: Response) {
     const report = await this.enrollment.sf1(requireTenantCampusId(), query.sectionId);
     const escape = (value: unknown): string => {
-      const text = value === null || value === undefined ? '' : String(value);
+      const raw = value === null || value === undefined ? '' : String(value);
+      // Neutralize spreadsheet formulas in user-controlled learner/guardian fields.
+      // Prefix an apostrophe before values whose first non-whitespace character is
+      // a formula trigger; CSV quoting alone does not prevent formula evaluation.
+      const text = /^[\\t\\r\\n ]*[=+\\-@]/.test(raw) ? `'${raw}` : raw;
       // Quote anything that could break the grid: comma, quote, newline.
-      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      return /[",\\n\\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
     const header = [
       'No',
