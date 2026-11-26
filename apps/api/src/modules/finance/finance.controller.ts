@@ -159,6 +159,11 @@ export class CreateAssessmentDto {
   @ArrayNotEmpty()
   @IsString({ each: true })
   feeItemIds!: string[];
+
+  /** Explicit campus academic year for clients that let staff choose a year. */
+  @IsOptional()
+  @IsString()
+  academicYearId?: string;
 }
 
 /** 'YYYY-NNNN' — the campus OR series shape minted by nextOrNumber(). */
@@ -522,8 +527,13 @@ export class FinanceController {
       const student = await tx.student.findFirst({ where: { id: dto.studentId } });
       if (!student) throw new NotFoundException('Student not found');
 
-      const year = await tx.academicYear.findFirst({ orderBy: { startsAt: 'desc' } });
-      if (!year) throw new ConflictException('No academic year is configured for this campus');
+      const year = dto.academicYearId
+        ? await tx.academicYear.findFirst({ where: { id: dto.academicYearId } })
+        : await tx.academicYear.findFirst({ orderBy: { startsAt: 'desc' } });
+      if (!year) {
+        if (dto.academicYearId) throw new NotFoundException('Academic year not found for this campus');
+        throw new ConflictException('No academic year is configured for this campus');
+      }
 
       const existing = await tx.assessment.findFirst({
         where: { studentId: dto.studentId, academicYearId: year.id },
@@ -551,6 +561,8 @@ export class FinanceController {
       );
       await audit(tx, campusId, req.user, 'assessment.created', 'Assessment', assessment.id, {
         studentId: dto.studentId,
+        academicYearId: year.id,
+        academicYearCode: year.code,
         total: assessment.total,
         items: items.length,
       });
