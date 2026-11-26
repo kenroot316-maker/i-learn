@@ -96,9 +96,9 @@ export class EnrollmentController {
       // Neutralize spreadsheet formulas in user-controlled learner/guardian fields.
       // Prefix an apostrophe before values whose first non-whitespace character is
       // a formula trigger; CSV quoting alone does not prevent formula evaluation.
-      const text = /^[\\t\\r\\n ]*[=+\\-@]/.test(raw) ? `'${raw}` : raw;
+      const text = /^[\t\r\n ]*[=+\-@]/.test(raw) ? `'${raw}` : raw;
       // Quote anything that could break the grid: comma, quote, newline.
-      return /[",\\n\\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
     const header = [
       'No',
