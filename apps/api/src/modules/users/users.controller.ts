@@ -22,10 +22,13 @@ import {
   IsBoolean,
   IsEmail,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 import { PrismaService } from '../../common/prisma.service';
@@ -64,6 +67,22 @@ export class ListUsersDto {
   )
   @IsBoolean()
   active?: boolean;
+
+  /** Maximum page size; capped server-side to keep queries bounded. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(300)
+  take?: number;
+
+  /** Stable offset for paged directory browsing. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  skip?: number;
 }
 
 export class CreateUserDto {
@@ -180,8 +199,9 @@ export class UsersController {
     const rows = await this.prisma.user.findMany({
       where,
       include: { campus: { select: { name: true } } },
-      orderBy: [{ active: 'desc' }, { createdAt: 'desc' }],
-      take: 300,
+      orderBy: [{ active: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      take: query.take ?? 300,
+      skip: query.skip ?? 0,
     });
     return rows.map((row) => ({
       id: row.id,
