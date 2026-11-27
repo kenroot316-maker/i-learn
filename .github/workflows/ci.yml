@@ -124,10 +124,8 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Install PostgreSQL client
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+      - name: Install user-space PostgreSQL 17 binaries
+        run: python3 -m pip install --user --break-system-packages celerp-postgres==17.10.0
 
       - name: Prepare schema in disposable CI database
         run: npm run db:push --workspace apps/api
