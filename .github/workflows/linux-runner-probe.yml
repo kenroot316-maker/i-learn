@@ -11,12 +11,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-runner-capability-probe-\${{ github.ref }}
+  group: linux-runner-capability-probe-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   probe:
-    name: Probe Linux runner slot \${{ matrix.slot }}
+    name: Probe Linux runner slot ${{ matrix.slot }}
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -30,7 +30,7 @@ jobs:
         run: |
           set -uo pipefail
           {
-            echo "## Runner slot \${{ matrix.slot }}"
+            echo "## Runner slot ${{ matrix.slot }}"
             echo
             echo "- Runner name: $RUNNER_NAME"
             echo "- OS/architecture: $RUNNER_OS / $RUNNER_ARCH"
@@ -55,11 +55,11 @@ jobs:
             echo "### Privilege checks"
             id
             if sudo -n true 2>/dev/null; then echo "sudo_noninteractive=true"; else echo "sudo_noninteractive=false"; fi
-          } | tee runner-probe-slot-\${{ matrix.slot }}.txt
+          } | tee runner-probe-slot-${{ matrix.slot }}.txt
           {
-            echo "### Slot \${{ matrix.slot }}: $RUNNER_NAME"
+            echo "### Slot ${{ matrix.slot }}: $RUNNER_NAME"
             echo
-            cat runner-probe-slot-\${{ matrix.slot }}.txt
+            cat runner-probe-slot-${{ matrix.slot }}.txt
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test Docker and disposable PostgreSQL service capability
@@ -67,8 +67,8 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          CONTAINER="ilearn-runner-probe-\${GITHUB_RUN_ID}-\${{ matrix.slot }}"
-          PORT="$((55430 + \${{ matrix.slot }}))"
+          CONTAINER="ilearn-runner-probe-${GITHUB_RUN_ID}-${{ matrix.slot }}"
+          PORT="$((55430 + ${{ matrix.slot }}))"
           cleanup() {
             docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
           }
@@ -117,12 +117,12 @@ jobs:
         if: always()
         shell: bash
         env:
-          DOCKER_AVAILABLE: \${{ steps.docker.outputs.docker_available || 'not-tested' }}
+          DOCKER_AVAILABLE: ${{ steps.docker.outputs.docker_available || 'not-tested' }}
         run: |
           {
             echo "## Runner capability result"
             echo
             echo "- Name: $RUNNER_NAME"
             echo "- Docker + PostgreSQL 17: $DOCKER_AVAILABLE"
-            echo "- Slot: \${{ matrix.slot }}"
+            echo "- Slot: ${{ matrix.slot }}"
           } >> "$GITHUB_STEP_SUMMARY"
