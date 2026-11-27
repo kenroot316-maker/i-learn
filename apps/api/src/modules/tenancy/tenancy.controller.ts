@@ -75,6 +75,7 @@ export class TenancyController {
   }
 
   @Get('campuses')
+  @Roles(Role.SUPER_ADMIN, Role.HR_OFFICER)
   listCampuses() {
     return this.prisma.campus.findMany({ orderBy: { name: 'asc' } });
   }
