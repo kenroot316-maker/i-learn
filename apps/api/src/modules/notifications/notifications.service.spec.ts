@@ -119,7 +119,7 @@ describe('NotificationsService.listMine — page shape and ordering', () => {
 
     expect(findMany).toHaveBeenCalledWith({
       where: { campusId: CAMPUS, userId: ME },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 8,
       skip: 0,
     });
@@ -128,6 +128,21 @@ describe('NotificationsService.listMine — page shape and ordering', () => {
     expect(payload.items.map((n) => n.id)).toEqual(['n-2', 'n-1']); // newest first, as prisma was asked
     expect(payload.items[0].readAt).toBeNull();
     expect(payload.items[1].readAt).toBe('2026-10-15T09:00:00.000Z'); // wire dates are ISO strings
+  });
+
+  it('clamps a negative offset and uses the id as a stable tie-breaker', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const count = jest.fn().mockResolvedValue(0);
+    const tx = { notification: { count, findMany } };
+
+    await service(tx).listMine(CAMPUS, ME, { limit: 20, offset: -4 });
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: { campusId: CAMPUS, userId: ME },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 20,
+      skip: 0,
+    });
   });
 
   it('honours unreadOnly and clamps an oversized limit to the ceiling', async () => {
