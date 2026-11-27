@@ -12,8 +12,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ilearn-ci-${{ github.ref }}
-  cancel-in-progress: false
+  # Use the source branch for both push and pull_request events so a fresh
+  # PR validation replaces a stale push run for the same branch, not other work.
+  group: ilearn-ci-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
