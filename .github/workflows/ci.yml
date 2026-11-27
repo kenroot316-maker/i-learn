@@ -78,7 +78,7 @@ jobs:
   browser-and-feature-integration:
     name: Seeded PostgreSQL, API feature matrices, and real-browser checks
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 60
     services:
       postgres:
