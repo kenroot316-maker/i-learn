@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: ilearn-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -194,14 +194,24 @@ jobs:
           mkdir -p "$UPLOAD_DIR"
           npm run start --workspace apps/api > /tmp/ilearn-api.log 2>&1 &
           echo $! > /tmp/ilearn-api.pid
-          for attempt in $(seq 1 90); do
-            if curl --fail --silent http://127.0.0.1:4000/v1/health/ready; then
+          API_PID="$(cat /tmp/ilearn-api.pid)"
+          for attempt in $(seq 1 30); do
+            if curl --connect-timeout 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:4000/v1/health/ready; then
               echo
+              echo "API readiness succeeded on attempt $attempt."
               exit 0
+            fi
+            if ! kill -0 "$API_PID" 2>/dev/null; then
+              echo "API process exited before readiness became healthy."
+              break
             fi
             sleep 2
           done
-          cat /tmp/ilearn-api.log
+          echo "API readiness did not succeed within the bounded startup window."
+          echo "===== API startup log ====="
+          tail -n 300 /tmp/ilearn-api.log || true
+          echo "===== API process status ====="
+          ps -fp "$API_PID" || true
           exit 1
 
       - name: Start Next.js production server
@@ -211,14 +221,21 @@ jobs:
         run: |
           npm run start --workspace apps/web > /tmp/ilearn-web.log 2>&1 &
           echo $! > /tmp/ilearn-web.pid
-          for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:3000/sign-in > /dev/null; then
+          WEB_PID="$(cat /tmp/ilearn-web.pid)"
+          for attempt in $(seq 1 30); do
+            if curl --connect-timeout 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:3000/sign-in > /dev/null; then
               echo "Next.js is serving the production build."
               exit 0
             fi
+            if ! kill -0 "$WEB_PID" 2>/dev/null; then
+              echo "Next.js process exited before it became ready."
+              break
+            fi
             sleep 2
           done
-          cat /tmp/ilearn-web.log
+          echo "Next.js readiness did not succeed within the bounded startup window."
+          tail -n 300 /tmp/ilearn-web.log || true
+          ps -fp "$WEB_PID" || true
           exit 1
 
       - name: Install Chrome for real client-render and interaction checks
