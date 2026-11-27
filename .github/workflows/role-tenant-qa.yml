@@ -1,0 +1,152 @@
+name: Isolated Role and Tenant QA
+
+on:
+  push:
+    branches: [test/11-role-tenant-qa]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: role-tenant-qa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  isolated-api-role-tenant:
+    name: RBAC, tenant RLS and academic-level verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ilearn_role_qa
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ilearn_role_qa"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_role_qa?schema=public
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGDATABASE: ilearn_role_qa
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PSQL: /usr/bin/psql
+      DB: ilearn_role_qa
+      DB_USER: postgres
+      DB_HOST: localhost
+      APP_DB_USER: aass_app
+      APP_DB_PASSWORD: aass_app_pw
+      API_BASE: http://127.0.0.1:4000/v1
+      UPLOAD_DIR: /tmp/ilearn-role-qa-uploads
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build shared workspace
+        run: node scripts/build-shared.js
+
+      - name: Typecheck workspaces and API specs
+        run: npm run typecheck
+
+      - name: Run API unit tests, including role and tenant context matrix
+        run: npm run test --workspace apps/api -- --runInBand
+
+      - name: Build the API
+        run: npm run build --workspace apps/api
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated disposable database
+        run: npm run db:push --workspace apps/api
+
+      - name: Seed synthetic campus and role identities
+        run: npm run db:seed --workspace apps/api
+
+      - name: Create least-privilege runtime database role
+        run: |
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
+              CREATE ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            END IF;
+          END $$;
+          ALTER ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE ilearn_role_qa TO aass_app;
+          GRANT USAGE ON SCHEMA public TO aass_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO aass_app;
+          GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
+          SQL
+
+      - name: Apply and verify tenant RLS policies
+        run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+
+      - name: Start API with non-owner RLS enforcement
+        env:
+          NODE_ENV: production
+          PORT: "4000"
+          DATABASE_URL: postgresql://aass_app:aass_app_pw@127.0.0.1:5432/ilearn_role_qa?schema=public
+          JWT_SECRET: ci-only-role-qa-secret-never-used-in-deployments
+          MEDIA_SIGNING_SECRET: ci-only-role-qa-media-secret-never-used-in-deployments
+          ADMISSIONS_IP_SECRET: ci-only-role-qa-admissions-secret-never-used-in-deployments
+          CORS_ORIGIN: http://localhost:3000
+          PAYMENTS_MOCK: "true"
+          STORAGE_DRIVER: disk
+          UPLOAD_DIR: /tmp/ilearn-role-qa-uploads
+        run: |
+          mkdir -p "$UPLOAD_DIR"
+          npm run start --workspace apps/api > /tmp/ilearn-role-qa-api.log 2>&1 &
+          echo $! > /tmp/ilearn-role-qa-api.pid
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:4000/v1/health/ready; then
+              echo
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/ilearn-role-qa-api.log
+          exit 1
+
+      - name: Verify all 11 roles, campus isolation and JHS/SHS/College flows
+        env:
+          NODE_ENV: test
+        run: node scripts/verify/roles-tenancy-levels.mjs
+
+      - name: Upload isolated API log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: role-tenant-qa-api-log
+          path: /tmp/ilearn-role-qa-api.log
+          if-no-files-found: ignore
+          retention-days: 3
