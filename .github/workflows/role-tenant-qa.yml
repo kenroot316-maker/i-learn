@@ -22,12 +22,12 @@ jobs:
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_role_qa?schema=public
-      PGHOST: localhost
+      PGHOST: 127.0.0.1
+
       PGPORT: "5432"
       PGDATABASE: ilearn_role_qa
       PGUSER: postgres
       PGPASSWORD: postgres
-      PSQL: /usr/bin/psql
       DB: ilearn_role_qa
       DB_USER: postgres
       DB_HOST: localhost
@@ -61,10 +61,30 @@ jobs:
       - name: Build the API
         run: npm run build --workspace apps/api
 
-      - name: Install PostgreSQL client
+      - name: Install user-space PostgreSQL 17 binaries
+        run: python3 -m pip install --user --break-system-packages celerp-postgres==17.10.0
+
+      - name: Initialize disposable PostgreSQL 17
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          set -euo pipefail
+          PG_BIN_DIR="$(python3 -c 'from celerp_postgres import bin_dir; print(bin_dir())')"
+          PG_INSTALL_DIR="$(dirname "$PG_BIN_DIR")"
+          export LD_LIBRARY_PATH="$PG_INSTALL_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          DATA_DIR="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "$PG_BIN_DIR/initdb" --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
+          "$PG_BIN_DIR/pg_ctl" --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-role-qa-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
+          "$PG_BIN_DIR/createdb" --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
+          "$PG_BIN_DIR/pg_isready" --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
+          {
+            echo "PG_BIN_DIR=$PG_BIN_DIR"
+            echo "PG_INSTALL_DIR=$PG_INSTALL_DIR"
+            echo "PSQL_BIN=$PG_BIN_DIR/psql"
+            echo "PSQL=$PG_BIN_DIR/psql"
+            echo "PGDATA=$DATA_DIR"
+            echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
+          } >> "$GITHUB_ENV"
+          echo "$PG_BIN_DIR" >> "$GITHUB_PATH"
 
       - name: Prepare isolated disposable database
         run: npm run db:push --workspace apps/api
