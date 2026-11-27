@@ -12,6 +12,7 @@ import { FinanceController } from '../finance/finance.controller';
 import { NetworkController } from '../network/network.controller';
 import { PortalController } from '../portal/portal.controller';
 import { StudentsController } from '../students/students.controller';
+import { TenancyController } from '../tenancy/tenancy.controller';
 import { RolesGuard } from './roles.guard';
 import { ROLES_KEY } from './roles.decorator';
 
@@ -135,6 +136,7 @@ describe('Roles decorators on actual API controllers', () => {
       Role.FFC, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN,
     ]);
     assertActualMatrix(NetworkController, 'summary', [Role.SUPER_ADMIN, Role.HR_OFFICER]);
+    assertActualMatrix(TenancyController, 'listCampuses', [Role.SUPER_ADMIN, Role.HR_OFFICER]);
   });
 
   it('keeps governance audit and academic leadership read-only boundaries', () => {
