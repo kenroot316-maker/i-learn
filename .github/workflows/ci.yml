@@ -338,17 +338,21 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
           NODE_ENV: test
 
-      - name: Upload browser screenshots and server logs
+      - name: Print browser and server diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          for file in /tmp/ilearn-api.log /tmp/ilearn-web.log .browser-pass/results.json .browser-pass/browser.log; do
+            if [ -f "$file" ]; then
+              echo "===== $file ====="
+              tail -n 250 "$file" || true
+            fi
+          done
+
+      - name: Stop disposable PostgreSQL
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ilearn-browser-integration
-          path: |
-            .browser-pass/*.png
-            .browser-pass/results.json
-            .browser-pass/browser.log
-            /tmp/ilearn-api.log
-            /tmp/ilearn-web.log
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 3
+        shell: bash
+        run: |
+          if [ -n "${PGDATA:-}" ] && [ -n "${PG_BIN_DIR:-}" ] && [ -x "$PG_BIN_DIR/pg_ctl" ]; then
+            "$PG_BIN_DIR/pg_ctl" --pgdata="$PGDATA" --mode=fast --wait stop || true
+          fi
