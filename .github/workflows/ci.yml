@@ -80,10 +80,7 @@ jobs:
     needs: verify
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 60
-    services:
-      postgres:
-        image: postgres:17
-        env:
+    env:
           POSTGRES_DB: ilearn_test
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
