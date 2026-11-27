@@ -1,8 +1,6 @@
 name: Isolated Role and Tenant QA
 
 on:
-  push:
-    branches: [test/11-role-tenant-qa]
   pull_request:
     branches: [main]
   workflow_dispatch:
