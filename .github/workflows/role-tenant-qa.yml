@@ -148,11 +148,21 @@ jobs:
           NODE_ENV: test
         run: node scripts/verify/roles-tenancy-levels.mjs
 
-      - name: Upload isolated API log on failure
+      - name: Print API diagnostics on failure
         if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: role-tenant-qa-api-log
-          path: /tmp/ilearn-role-qa-api.log
-          if-no-files-found: ignore
-          retention-days: 3
+        shell: bash
+        run: |
+          if [ -f /tmp/ilearn-role-qa-api.log ]; then
+            tail -n 300 /tmp/ilearn-role-qa-api.log || true
+          fi
+
+      - name: Stop API and disposable PostgreSQL
+        if: always()
+        shell: bash
+        run: |
+          if [ -f /tmp/ilearn-role-qa-api.pid ]; then
+            kill "$(cat /tmp/ilearn-role-qa-api.pid)" 2>/dev/null || true
+          fi
+          if [ -n "${PGDATA:-}" ] && [ -n "${PG_BIN_DIR:-}" ] && [ -x "$PG_BIN_DIR/pg_ctl" ]; then
+            "$PG_BIN_DIR/pg_ctl" --pgdata="$PGDATA" --mode=fast --wait stop || true
+          fi
