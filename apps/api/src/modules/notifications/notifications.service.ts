@@ -106,7 +106,7 @@ export class NotificationsService {
       const [total, unreadCount, rows] = await Promise.all([
         tx.notification.count({ where }),
         tx.notification.count({ where: { campusId, userId, readAt: null } }),
-        tx.notification.findMany({ where, orderBy: { createdAt: 'desc' }, take, skip }),
+        tx.notification.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take, skip }),
       ]);
 
       return { items: rows.map(toView), total, unreadCount };
