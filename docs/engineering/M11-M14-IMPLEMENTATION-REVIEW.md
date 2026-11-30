@@ -103,7 +103,7 @@ Sacramental information is explicitly classified as highly sensitive in the orig
 
 - `apps/api/src/modules/network/network.controller.ts` and `network.service.ts`: per-campus metrics and network totals.
 - `apps/api/src/modules/network/network.metrics.ts`: explicit at-risk formula and metric definitions.
-- `apps/web/src/components/admin/NetworkDashboard.tsx` is not present at the expected path; the actual dashboard component path should be confirmed from the current tree before further UI claims.
+- The actual dashboard route is `apps/web/src/app/(admin)/admin/network/page.tsx`.
 - Current API module inventory has no dedicated analytics/warehouse/AI module or dedicated analytics verification suite.
 
 ## 5. M15 — Extended Campus Suite: deferred by roadmap

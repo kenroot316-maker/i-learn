@@ -118,7 +118,7 @@ At commit `5a0bfa782e54a083d78f3b787af9ea1e631b91e1`, the repository tree contai
 - 22 API module directories.
 - Dedicated verification scripts for academic/grading, admissions/RLS, attendance, browser route/modal/mobile checks, elections, Faith Formation, family communications, finance, network/tenancy, role/tenant/academic-level coverage, tasks, and account/profile security.
 
-These counts are inventory signals only. They do not equal completed features, unique user workflows, or production-ready pages. The current source tree contains no native Android project directory; SFC Connect must be reconciled against its actual separate source repository and APK/build artifacts.
+These counts are inventory signals only. They do not equal completed features, unique user workflows, or production-ready pages. The I-LEARN repository itself contains no native Android project. The separate private repository [kenroot316-maker/sfc-connect-android](https://github.com/kenroot316-maker/sfc-connect-android) is the current mobile source of truth; its baseline and parity findings are recorded in [SFC Connect Android Implementation Review](engineering/SFC-CONNECT-ANDROID-IMPLEMENTATION-REVIEW.md).
 
 ### 3.1 Existing verification evidence to reconcile
 
@@ -222,9 +222,9 @@ Do not put confidential welfare case evidence into the general-purpose media pip
 
 ## 6. SFC Connect companion app audit
 
-The accepted product direction is one native Android app for students, teachers and administrators, with role-based dashboards and permissions after sign-in, sharing the I-LEARN backend and central data model.
+The accepted product direction is one native Android app for students, teachers and administrators, with role-based dashboards and permissions after sign-in, sharing the I-LEARN backend and central data model. A separate native Kotlin/Compose project exists in [kenroot316-maker/sfc-connect-android](https://github.com/kenroot316-maker/sfc-connect-android), main baseline commit `0e835755a95d1ef1fdf319e947f49708fd0dc2c4` (2026-11-26).
 
-Audit against the separate Android source and build artifacts; do not infer completion from a successful APK build alone.
+Audit against the separate Android source and build artifacts; do not infer completion from a successful APK build alone. The current source has live/QA API wiring, but only three roles have distinct workspaces; eight administrative roles share one generic destination. The current API surface omits Finance, Faith Formation, HR, network/tenancy/user administration, real-time chat and FCM. See the mobile review for the full endpoint/role matrix.
 
 - [ ] Native Android project structure and reproducible build.
 - [ ] Sign-in, secure token storage, logout, session expiry and role-aware routing.
@@ -301,3 +301,4 @@ A requirement counts as implemented only when its code path is identified. It co
 | 2026-11-30 | Completed initial code-level review of M5–M7. Updated 38 feature statuses and flagged a critical grade-visibility gap: the student portal grade payload does not gate saved scores on review/lock state. No application code or production resources changed. |
 | 2026-11-30 | Completed initial code-level review of M8–M10. Updated 35 feature statuses, documenting task/LMS coverage, finance workflow gaps and the absence of a dedicated HR subsystem. No application code or production resources changed. |
 | 2026-11-30 | Completed initial code-level review of M11–M14 and classified all six M15 items as Deferred by roadmap. Updated the remaining 54 feature statuses. Flagged sacramental-record encryption/access controls and grade-publication/reporting gaps. No application code or production resources changed. |
+| 2026-11-30 | Added separate SFC Connect Android source review and add-on/governance review. Verified native repository baseline, role/API parity, CI/build limits, saved APK flavor contents and runner reliability warnings. No application code, Android code or production resources changed. |
