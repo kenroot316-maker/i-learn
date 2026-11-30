@@ -15,7 +15,7 @@ concurrency:
 jobs:
   isolated-api-role-tenant:
     name: RBAC, tenant RLS and academic-level verification
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 45
     env:
       NODE_ENV: test
