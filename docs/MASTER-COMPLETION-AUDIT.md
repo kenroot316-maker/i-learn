@@ -45,7 +45,7 @@ The original planning package is the source of intended product scope:
 - `docs/05-security-compliance-and-integrations.md`
 - `docs/06-roadmap-phases-and-delivery-plan.md`
 
-The original feature catalog declares **15 canonical modules and 174 prioritized feature requirements**: 82 Must, 69 Should, and 23 Could. It uses P1–P4 delivery phases. The business-process document defines 12 canonical end-to-end processes. The canonical role model has 11 roles.
+The original feature catalog defines **15 canonical modules**. Its summary declares **174 prioritized feature requirements** (82 Must, 69 Should, 23 Could), but counting all numbered M1–M14 Core Features and M15 Future Scope Bullets yields **176 entries** (84 Must, 69 Should, 23 Could). The discrepancy is two Must entries: the detailed P3 section contains 11 Must entries while the summary reports nine. Preserve all 176 numbered entries pending owner correction; see [the feature traceability matrix](FEATURE-TRACEABILITY-MATRIX.md). The business-process document defines 12 canonical end-to-end processes. The canonical role model has 11 roles.
 
 The original catalog's feature IDs/wording and MoSCoW/phase tags must be preserved when building the detailed line-by-line traceability matrix. Do not replace the catalog with a newly invented scope list.
 
@@ -270,7 +270,7 @@ Maintain separate percentages; do not collapse them into one misleading number.
 
 | Measure | Denominator | Current value |
 |---|---|---|
-| Requirements implemented | 174 original feature requirements, plus explicitly approved later additions | Not yet measured |
+| Requirements implemented | 176 enumerated catalog entries pending resolution of the catalog's declared-174 discrepancy, plus explicitly approved later additions | Not yet measured |
 | Must-have requirements implemented | 82 original Must requirements, phase-aware | Not yet measured |
 | End-to-end workflows verified | 12 original business processes plus approved add-on workflows | Not yet measured |
 | Role coverage verified | 11 canonical roles × applicable workflows/actions | Not yet measured |
@@ -281,7 +281,7 @@ A requirement counts as implemented only when its code path is identified. It co
 
 ## 10. Immediate audit work queue
 
-1. Extract all 174 feature entries from the original catalog without changing their IDs, priority or phase.
+1. Preserve and reconcile all 176 enumerated feature entries against the catalog's declared 174 total; do not change IDs, priority or phase without owner approval.
 2. Create a line-by-line requirement matrix with implementation paths and evidence links.
 3. Reconcile the 11-role permission matrix against controllers, service ownership checks and UI actions.
 4. Map each of the 12 business processes to API, UI, schema, tests and browser workflows.
@@ -294,4 +294,5 @@ A requirement counts as implemented only when its code path is identified. It co
 
 | Date | Change |
 |---|---|
-| 2026-11-30 | Initial master audit baseline created from the original six-document planning package, current PR source tree, permission matrix, process blueprints, production-readiness notes and historical security records. No application code, production data, production settings or deployment changed. |
+| 2026-11-30 | Initial master audit baseline created from the original six-document planning package, current PR source tree, permission matrix, process blueprints, production-readiness notes and historical security records. No application code, production data, production settings or deployment changed.
+| 2026-11-30 | Added 176-row feature traceability matrix and corrected API module directory count to 22. Documented the source catalog's 174-vs-176 and Must-count discrepancy without deleting or reclassifying requirements. | |
