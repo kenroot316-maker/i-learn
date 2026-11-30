@@ -1056,3 +1056,15 @@ requires the class **adviser** for homeroom attendance.
 2. `docs/agents/SHARED-MEMORY.md` — protocol + per-agent scope
 3. `docs/agents/DESIGN-SYSTEM.md` — binding visual contract
 4. `README.md` — repo layout + conventions
+
+## Current runner operating state — November 30, 2026
+
+The older laptop/WSL handoff notes above describe an earlier setup stage and are
+superseded by the observed current run: I-LEARN CI #1499 completed on the
+self-hosted runner `i-learn-wsl-laptop` (host `WIN-64P48Q7CKGJ`) using the
+`sfc-laptop-backend` label. The repository owner explicitly confirmed on
+2026-11-30 that this current runner is trusted and authorized continued use for
+development and functional verification. Keep its existing registration;
+do not re-register or replace it. Use targeted verification when appropriate
+and avoid repeating the full lengthy test/build cycle without a meaningful
+code change. This is an owner assurance, not an independent forensic scan.
