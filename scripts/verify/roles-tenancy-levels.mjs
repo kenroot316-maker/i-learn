@@ -88,6 +88,30 @@ async function main() {
     throw new Error('Seed must provide two distinct campus-bound administrator identities.');
   }
 
+  // Every signed-in role resolves only the campus already bound to its verified
+  // tenant context. Network-scoped roles explicitly select Main Campus; campus
+  // roles cannot use this endpoint to switch to North Campus.
+  for (const [role] of identitySpecs) {
+    const networkScoped = role === 'SUPER_ADMIN' || role === 'HR_OFFICER';
+    const expectedCampusId = identities[role].user.campusId ?? mainCampusId;
+    const currentCampus = await call(identities[role].token, '/tenancy/my-campus', {
+      tenantId: networkScoped ? mainCampusId : undefined,
+    });
+    check(
+      `${role} resolves only its authenticated current campus`,
+      currentCampus.status === 200 && currentCampus.body?.id === expectedCampusId,
+      `expected campus ${expectedCampusId}, received HTTP ${currentCampus.status}: ${explain(currentCampus)}`,
+    );
+  }
+  const switchedOwnCampus = await call(identities.REGISTRAR.token, '/tenancy/my-campus', {
+    tenantId: northCampusId,
+  });
+  check(
+    'REGISTRAR cannot switch my-campus to North Campus',
+    switchedOwnCampus.status === 403,
+    `expected HTTP 403, received ${switchedOwnCampus.status}: ${explain(switchedOwnCampus)}`,
+  );
+
   const roleMatrix = [
     { name: 'Finance office overview', path: '/finance/overview', allowed: ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'ACCOUNTING'] },
     { name: 'Faith Formation overview', path: '/faith/overview', allowed: ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'FFC'] },
