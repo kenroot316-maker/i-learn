@@ -241,7 +241,9 @@ jobs:
         uses: browser-actions/setup-chrome@v2
         with:
           chrome-version: stable
-          install-dependencies: true
+          # Chrome runtime libraries are installed once on the WSL host; Actions
+          # cannot authenticate to interactive sudo for apt on this self-hosted runner.
+          install-dependencies: false
 
       - name: Ensure browser route coverage list is complete
         run: node scripts/verify/browser-pass/coverage.mjs
