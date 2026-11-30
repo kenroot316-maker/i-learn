@@ -999,11 +999,16 @@ requires the class **adviser** for homeroom attendance.
 
 ## Known risks
 
-- **Machine compromise — the reason not to release from here.** An active
-  NetSupport RAT was found on this laptop 2026-10-13 and is *not* cleaned. Build
-  artifacts produced here are not trustworthy for release; move the build to a
-  clean host before shipping. Credentials entered on this machine since
-  2026-09-28 must be treated as disclosed.
+- **Historical host-security warning and current owner direction (2026-11-30).**
+  A NetSupport RAT was reported on this laptop on 2026-10-13; this file contains
+  no independent forensic cleanup/rebuild report. On 2026-11-30, the repository
+  owner explicitly confirmed that the current I-LEARN self-hosted runner is
+  trusted and authorized continued use for development and functional
+  verification. Follow that direction for routine work, avoid repeating the
+  lengthy full test/build cycle when targeted checks are sufficient, and do not
+  re-register or replace the runner. This records the owner's assurance; it is
+  not a claim that a new forensic scan or rebuild was performed. No credential
+  rotation is claimed by this entry.
 - **Local Postgres is development-grade.** `trust` for `aass_owner` on loopback,
   `JWT_SECRET=dev-secret-change-me`, and the seeded `ChangeMe_123` password are
   all fine locally and must not survive to production.
