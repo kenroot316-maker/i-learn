@@ -1,3 +1,20 @@
+## 2026-11-30 current runner status
+
+The earlier hosted-runner provisioning failures below are historical diagnostics. The current I-LEARN workflows have since been switched to a self-hosted Linux/WSL runner:
+
+- Runner label in both workflows: `[self-hosted, Linux, X64, sfc-laptop-backend]`.
+- Latest full CI: [#1499](https://github.com/kenroot316-maker/i-learn/actions/runs/46446965384), application head `f3314a8f0666be62726e1e0d7bcba65d17401cb6`, green.
+- Focused role/tenant QA: [#58](https://github.com/kenroot316-maker/i-learn/actions/runs/46446965279), same application head, green.
+- The full CI log identifies runner `i-learn-wsl-laptop` and host `WIN-64P48Q7CKGJ`.
+
+**Release-trust hold:** `docs/agents/SESSION-STATE.md` contains an unresolved known-risk note that a NetSupport RAT had been found on the laptop and not cleaned (2026-10-13). No subsequent host-cleanance/remediation evidence was found in the repository. Unless the owner independently confirms remediation, treat this self-hosted runner as untrusted for release. Successful tests on it are useful functional signals, but not an independent verification of the build or supply chain. Do not deploy its outputs or enter/rotate production credentials on it.
+
+**Do not silently switch this private repository to GitHub-hosted runners:** private-repository hosted compute draws from the account's included monthly compute allowance and can be billed after it is exhausted. Current account balance/budget is not visible through the connected GitHub tools. Confirm the budget/stop-usage setting before changing runner type. A clean, isolated self-hosted Linux host is also an option, provided its credentials and lifecycle are controlled separately.
+
+No production database, deployment, environment variable, runner registration, or credential was modified as part of this checkpoint.
+
+---
+
 # GitHub Actions runner provisioning diagnostics
 
 ## What the observed failure means
