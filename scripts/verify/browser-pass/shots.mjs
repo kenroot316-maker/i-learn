@@ -279,7 +279,7 @@ async function main() {
       role: 'superadmin',
       path: '/admin/campuses/' + ids.campus,
       label: 'superadmin-campus-operational-controls',
-      expect: /Operational controls[\\s\\S]*Pause new public admissions/,
+      expect: /Operational controls[\s\S]*Pause new public admissions/,
     },
     {
       role: 'superadmin',
