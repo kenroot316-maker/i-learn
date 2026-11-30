@@ -20,7 +20,7 @@ concurrency:
 jobs:
   verify:
     name: Typecheck, API tests, and production builds
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 30
     steps:
       - name: Check out source
@@ -80,7 +80,7 @@ jobs:
   browser-and-feature-integration:
     name: Seeded PostgreSQL, API feature matrices, and real-browser checks
     needs: verify
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 60
     env:
       NODE_ENV: test
