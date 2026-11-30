@@ -1,6 +1,6 @@
 # I-LEARN + SFC Connect Master Completion Audit
 
-**Status:** Baseline established; M1–M10 initial implementation review completed; M11–M15 and add-on reconciliation in progress  
+**Status:** Baseline established; M1–M14 initial implementation review completed; M15 explicitly deferred by roadmap; add-on reconciliation in progress  
 **Audit owner:** Product/engineering project record  
 **Baseline branch:** `test/11-role-tenant-qa`  
 **Baseline commit:** `5a0bfa782e54a083d78f3b787af9ea1e631b91e1`  
@@ -300,3 +300,4 @@ A requirement counts as implemented only when its code path is identified. It co
 | 2026-11-30 | Completed initial code-level review of M3 and M4. Updated 27 feature statuses, including SIS data-model gaps and explicit admissions limitations; no application code or production resources changed. |
 | 2026-11-30 | Completed initial code-level review of M5–M7. Updated 38 feature statuses and flagged a critical grade-visibility gap: the student portal grade payload does not gate saved scores on review/lock state. No application code or production resources changed. |
 | 2026-11-30 | Completed initial code-level review of M8–M10. Updated 35 feature statuses, documenting task/LMS coverage, finance workflow gaps and the absence of a dedicated HR subsystem. No application code or production resources changed. |
+| 2026-11-30 | Completed initial code-level review of M11–M14 and classified all six M15 items as Deferred by roadmap. Updated the remaining 54 feature statuses. Flagged sacramental-record encryption/access controls and grade-publication/reporting gaps. No application code or production resources changed. |
