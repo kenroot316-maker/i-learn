@@ -241,7 +241,7 @@ jobs:
         uses: browser-actions/setup-chrome@v2
         with:
           chrome-version: stable
-          install-dependencies: false
+          install-dependencies: true
 
       - name: Ensure browser route coverage list is complete
         run: node scripts/verify/browser-pass/coverage.mjs
