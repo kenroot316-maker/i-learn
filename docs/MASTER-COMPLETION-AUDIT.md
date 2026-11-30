@@ -115,7 +115,7 @@ Each workflow needs a successful path, authorization/tenant negative paths, vali
 At commit `5a0bfa782e54a083d78f3b787af9ea1e631b91e1`, the repository tree contained:
 
 - 71 Next.js `page.tsx` files.
-- 23 API module directories.
+- 22 API module directories.
 - Dedicated verification scripts for academic/grading, admissions/RLS, attendance, browser route/modal/mobile checks, elections, Faith Formation, family communications, finance, network/tenancy, role/tenant/academic-level coverage, tasks, and account/profile security.
 
 These counts are inventory signals only. They do not equal completed features, unique user workflows, or production-ready pages. The current source tree contains no native Android project directory; SFC Connect must be reconciled against its actual separate source repository and APK/build artifacts.
