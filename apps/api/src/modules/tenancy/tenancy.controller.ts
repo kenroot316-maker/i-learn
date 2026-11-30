@@ -13,7 +13,7 @@ import {
 import { AcademicLevelType, Prisma, Role } from '@prisma/client';
 import { IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString } from 'class-validator';
 import { PrismaService } from '../../common/prisma.service';
-import { tenantStorage } from '../../common/tenant-context';
+import { requireTenantCampusId, tenantStorage } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -78,6 +78,23 @@ export class TenancyController {
   @Roles(Role.SUPER_ADMIN, Role.HR_OFFICER)
   listCampuses() {
     return this.prisma.campus.findMany({ orderBy: { name: 'asc' } });
+  }
+
+  /**
+   * Returns the one campus already bound to the verified request context.
+   *
+   * Campus-scoped roles must not enumerate the network campus directory, but
+   * every authenticated portal needs its own campus configuration. The
+   * JwtAuthGuard binds this request to the user's database campus (or, for
+   * network roles, the explicitly selected x-tenant-id); requireTenantCampusId
+   * reads only that reconciled value, never a caller-supplied campus path.
+   */
+  @Get('my-campus')
+  async myCampus() {
+    const campusId = requireTenantCampusId();
+    const campus = await this.prisma.campus.findUnique({ where: { id: campusId } });
+    if (!campus) throw new NotFoundException('Campus not found');
+    return campus;
   }
 
   /**
