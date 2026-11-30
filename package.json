@@ -30,6 +30,6 @@
     "@nestjs/core"
   ],
   "dependencies": {
-    "@nestjs/common": "^11.2.10"
+    "@nestjs/common": "^11.2.12"
   }
 }
