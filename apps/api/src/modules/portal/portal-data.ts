@@ -161,16 +161,13 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
   // The student and parent portals share this builder, so enforce release
   // here rather than relying on client-side hiding. REVIEWED alone is not
   // publication: every component must also carry the final lock stamp.
-  const loadPairs = [
-    ...new Map(
-      grades
-        .filter((grade) => grade.sectionSubjectId)
-        .map((grade) => [
-          gradeLoadKey(grade.sectionSubjectId!, grade.termId),
-          { sectionSubjectId: grade.sectionSubjectId!, termId: grade.termId },
-        ]),
-    ).values(),
-  ];
+  const loadPairByKey = new Map<string, { sectionSubjectId: string; termId: string }>();
+  for (const grade of grades) {
+    if (!grade.sectionSubjectId) continue;
+    const key = gradeLoadKey(grade.sectionSubjectId, grade.termId);
+    loadPairByKey.set(key, { sectionSubjectId: grade.sectionSubjectId, termId: grade.termId });
+  }
+  const loadPairs = [...loadPairByKey.values()];
   const reviews = loadPairs.length
     ? await tx.classRecordReview.findMany({
         where: {
