@@ -212,17 +212,19 @@ async function main() {
     console.log(`elections visible to student: ${list.length} [${list.map((e) => e.status).join(',')}]`);
   }
   {
-    // Resolve an actual campus row as SUPER_ADMIN so the new campus settings
-    // page is rendered with its real feature flags and Operational controls.
-    const response = await api('/tenancy/campuses', roles.superadmin.token, roles.superadmin.tenant);
-    const campuses = pickList(response.body);
-    const campus = campuses.find((item) => item.name === 'Main Campus') ??
-      campuses.find((item) => item.admissionCode && item.id);
-    if (response.status !== 200 || !campus?.id) {
-      throw new Error(`could not resolve a campus detail route for Super Admin (HTTP ${response.status})`);
+    // Use the campus ID already bound to the seeded campus-admin account.
+    // A network Super Admin must explicitly select this real tenant in the
+    // browser session; the synthetic "hr-main" fallback is not a campus ID.
+    const campusId = roles.admin.user.campusId;
+    if (!campusId) {
+      throw new Error('the seeded campus administrator has no campus ID for the campus-detail browser route');
     }
-    ids.campus = campus.id;
-    console.log(`campuses visible to superadmin: ${campuses.length} — picking ${campus.name} ${ids.campus}`);
+    const detail = await api(`/tenancy/campuses/${campusId}`, roles.superadmin.token, campusId);
+    if (detail.status !== 200 || detail.body?.id !== campusId) {
+      throw new Error(`Super Admin cannot load the seeded campus detail API (HTTP ${detail.status})`);
+    }
+    ids.campus = campusId;
+    console.log(`campus detail browser target: ${detail.body.name} ${ids.campus}`);
   }
   {
     // A parent sees only their own children, so the id has to come from their
@@ -277,6 +279,7 @@ async function main() {
     },
     {
       role: 'superadmin',
+      tenant: ids.campus,
       path: '/admin/campuses/' + ids.campus,
       label: 'superadmin-campus-operational-controls',
       expect: /Operational controls[\s\S]*Pause new public admissions/,
@@ -480,7 +483,10 @@ async function main() {
   const results = [];
 
   for (const step of plan) {
-    const { token, tenant } = roles[step.role];
+    const { token } = roles[step.role];
+    // Network roles have no own campus. Campus detail routes must select the
+    // same real tenant whose ID appears in the route, not a placeholder.
+    const tenant = step.tenant ?? roles[step.role].tenant;
     await nav(`${WEB}/`);
     await evaluate(
       `localStorage.setItem('aass.token', ${JSON.stringify(token)});
@@ -560,6 +566,8 @@ async function main() {
   );
   console.log(`\n${results.length - bad.length}/${results.length} routes clean`);
   if (bad.length) {
+    // A printed FAIL is not a passing test. Make route errors fail CI.
+    process.exitCode = 1;
     console.log('\nfailing routes:');
     for (const r of bad) {
       console.log(`\n--- ${r.label} (${r.path}) ---`);
