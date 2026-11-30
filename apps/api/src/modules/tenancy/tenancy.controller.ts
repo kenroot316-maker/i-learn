@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AcademicLevelType, Prisma, Role } from '@prisma/client';
+import { campusAdmissionsIntakeControl } from '@aass/shared';
 import { IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString } from 'class-validator';
 import { PrismaService } from '../../common/prisma.service';
 import { requireTenantCampusId, tenantStorage } from '../../common/tenant-context';
@@ -140,6 +141,14 @@ export class TenancyController {
     const campus = await this.prisma.campus.findUnique({ where: { id } });
     if (!campus) throw new NotFoundException('Campus not found');
 
+    const intakeBefore = campusAdmissionsIntakeControl(campus.featureFlags);
+    const intakeAfter =
+      dto.featureFlags !== undefined
+        ? campusAdmissionsIntakeControl(dto.featureFlags)
+        : intakeBefore;
+    const intakeControlChanged =
+      intakeBefore.paused !== intakeAfter.paused || intakeBefore.message !== intakeAfter.message;
+
     const data: Prisma.CampusUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.faithFormationEnabled !== undefined) {
@@ -167,6 +176,9 @@ export class TenancyController {
             ? { faithFormationEnabled: dto.faithFormationEnabled }
             : {}),
           ...(dto.featureFlags !== undefined ? { featureFlags: 'edited' } : {}),
+          ...(intakeControlChanged
+            ? { admissionsIntake: { before: intakeBefore, after: intakeAfter } }
+            : {}),
           ...(dto.levelTypes !== undefined ? { levelTypes: dto.levelTypes } : {}),
         },
       },

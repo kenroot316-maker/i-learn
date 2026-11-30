@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { campusAdmissionsIntakeControl, isFlagRecord } from '@aass/shared';
 import { FormEvent, useEffect, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
@@ -43,6 +44,7 @@ export default function CampusDetailPage() {
   const [levelTypes, setLevelTypes] = useState<LevelType[]>([]);
   const [faithFormationEnabled, setFaithFormationEnabled] = useState(false);
   const [featureFlags, setFeatureFlags] = useState<Record<string, unknown>>({});
+  const intakeControl = campusAdmissionsIntakeControl(featureFlags);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -76,6 +78,20 @@ export default function CampusDetailPage() {
     setLevelTypes((prev) =>
       prev.includes(level) ? prev.filter((l) => l !== level) : [...prev, level],
     );
+  }
+
+  function updateAdmissionsControl(patch: {
+    intakePaused?: boolean;
+    intakePauseMessage?: string;
+  }) {
+    setFeatureFlags((previous) => {
+      const operations = isFlagRecord(previous.operations) ? previous.operations : {};
+      const admissions = isFlagRecord(operations.admissions) ? operations.admissions : {};
+      return {
+        ...previous,
+        operations: { ...operations, admissions: { ...admissions, ...patch } },
+      };
+    });
   }
 
   async function onSubmit(e: FormEvent) {
@@ -244,13 +260,48 @@ export default function CampusDetailPage() {
 
       <Card className="mt-4">
         <CardHeader
+          title="Operational controls"
+          sub="Pause a campus process without disabling registrar tools or existing records."
+        />
+        <div className="space-y-4 px-5 pb-5">
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-hairline px-4 py-3">
+            <div className="min-w-0 pr-3">
+              <p className="text-[14px] font-medium text-ink">Pause new public admissions</p>
+              <p className="mt-0.5 text-[12px] leading-5 text-ink-3">
+                Stops new draft creation and final submission for this campus. Existing applications,
+                status checks and the registrar review desk remain available.
+              </p>
+            </div>
+            <Toggle
+              checked={intakeControl.paused}
+              onChange={(paused) => updateAdmissionsControl({ intakePaused: paused })}
+              disabled={!isSuperAdmin}
+              label="Pause new public admissions"
+            />
+          </div>
+          {intakeControl.paused && (
+            <Field label="Message shown to applicants" hint="Optional, up to 240 characters.">
+              <Input
+                value={intakeControl.message ?? ''}
+                onChange={(event) => updateAdmissionsControl({ intakePauseMessage: event.target.value.slice(0, 240) })}
+                disabled={!isSuperAdmin}
+                maxLength={240}
+                placeholder="New applications are temporarily paused. Please check back later."
+              />
+            </Field>
+          )}
+        </div>
+      </Card>
+
+      <Card className="mt-4">
+        <CardHeader
           title="Feature flags"
           sub="Runtime configuration resolved per campus (config-over-fork)."
         />
         <div className="px-5 pb-5">
           <FeatureFlagsEditor
             key={campus.id}
-            flags={campus.featureFlags}
+            flags={featureFlags}
             onChange={setFeatureFlags}
             disabled={!isSuperAdmin}
           />

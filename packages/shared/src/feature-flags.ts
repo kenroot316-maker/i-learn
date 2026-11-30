@@ -25,6 +25,8 @@ export interface CampusFeatureFlags {
   tasks?: { enabled?: boolean; onlineQuizzes?: boolean; analytics?: boolean };
   /** Kiosk attendance scanning (USB scanner primary, camera backup). */
   attendance?: { idScan?: boolean };
+  /** Emergency campus process overrides. Missing settings preserve current behaviour. */
+  operations?: { admissions?: { intakePaused?: boolean; intakePauseMessage?: string } };
 }
 
 /**
@@ -120,6 +122,23 @@ export function campusFeatures(raw: unknown): CampusFeatureFlags {
     out.attendance = { idScan: isOn(attendance.idScan) };
   }
 
+  const operations = raw.operations;
+  if (isFlagRecord(operations)) {
+    const admissions = operations.admissions;
+    if (isFlagRecord(admissions)) {
+      const message =
+        typeof admissions.intakePauseMessage === 'string'
+          ? admissions.intakePauseMessage.trim().slice(0, 240)
+          : '';
+      out.operations = {
+        admissions: {
+          intakePaused: isOn(admissions.intakePaused),
+          ...(message ? { intakePauseMessage: message } : {}),
+        },
+      };
+    }
+  }
+
   return out;
 }
 
@@ -147,4 +166,14 @@ export function campusHasFeature(
   key: FeatureKey,
 ): boolean {
   return hasFeature(campusFeatures(campus?.featureFlags), key);
+}
+
+
+/** Resolved state of the campus's public admissions intake override. */
+export interface AdmissionsIntakeControl { paused: boolean; message: string | null }
+
+/** Missing settings default to unpaused for backwards compatibility. */
+export function campusAdmissionsIntakeControl(raw: unknown): AdmissionsIntakeControl {
+  const control = campusFeatures(raw).operations?.admissions;
+  return { paused: control?.intakePaused === true, message: control?.intakePauseMessage ?? null };
 }
