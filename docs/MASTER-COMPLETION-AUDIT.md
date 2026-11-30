@@ -1,6 +1,6 @@
 # I-LEARN + SFC Connect Master Completion Audit
 
-**Status:** Baseline established; M1–M4 initial implementation review completed; M5–M15 and add-on reconciliation in progress  
+**Status:** Baseline established; M1–M7 initial implementation review completed; M8–M15 and add-on reconciliation in progress  
 **Audit owner:** Product/engineering project record  
 **Baseline branch:** `test/11-role-tenant-qa`  
 **Baseline commit:** `5a0bfa782e54a083d78f3b787af9ea1e631b91e1`  
@@ -298,3 +298,4 @@ A requirement counts as implemented only when its code path is identified. It co
 | 2026-11-30 | Added 176-row feature traceability matrix and corrected API module directory count to 22. Documented the source catalog's 174-vs-176 and Must-count discrepancy without deleting or reclassifying requirements. |
 | 2026-11-30 | Completed initial code-level review of M1 and M2. Updated 22 feature statuses with concrete implementation gaps and evidence pointers; no application code or production resources changed. |
 | 2026-11-30 | Completed initial code-level review of M3 and M4. Updated 27 feature statuses, including SIS data-model gaps and explicit admissions limitations; no application code or production resources changed. |
+| 2026-11-30 | Completed initial code-level review of M5–M7. Updated 38 feature statuses and flagged a critical grade-visibility gap: the student portal grade payload does not gate saved scores on review/lock state. No application code or production resources changed. |
