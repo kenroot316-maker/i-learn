@@ -212,6 +212,19 @@ async function main() {
     console.log(`elections visible to student: ${list.length} [${list.map((e) => e.status).join(',')}]`);
   }
   {
+    // Resolve an actual campus row as SUPER_ADMIN so the new campus settings
+    // page is rendered with its real feature flags and Operational controls.
+    const response = await api('/tenancy/campuses', roles.superadmin.token, roles.superadmin.tenant);
+    const campuses = pickList(response.body);
+    const campus = campuses.find((item) => item.name === 'Main Campus') ??
+      campuses.find((item) => item.admissionCode && item.id);
+    if (response.status !== 200 || !campus?.id) {
+      throw new Error(`could not resolve a campus detail route for Super Admin (HTTP ${response.status})`);
+    }
+    ids.campus = campus.id;
+    console.log(`campuses visible to superadmin: ${campuses.length} — picking ${campus.name} ${ids.campus}`);
+  }
+  {
     // A parent sees only their own children, so the id has to come from their
     // own /portal/children — the admin-visible student list is not the same set.
     const p = roles.parent;
@@ -261,6 +274,12 @@ async function main() {
       path: '/admin/network',
       label: 'superadmin-network-control',
       expect: /Network Overview/,
+    },
+    {
+      role: 'superadmin',
+      path: '/admin/campuses/' + ids.campus,
+      label: 'superadmin-campus-operational-controls',
+      expect: /Operational controls[\\s\\S]*Pause new public admissions/,
     },
     {
       role: 'superadmin',
