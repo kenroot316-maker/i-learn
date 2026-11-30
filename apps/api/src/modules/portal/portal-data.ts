@@ -1,5 +1,6 @@
 import { AttendanceStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { manilaDayOf, manilaMonthWindow } from '../academic/academic.util';
+import { gradeLoadKey, publishedGradeLoadKeys } from './grade-visibility';
 
 type Tx = Prisma.TransactionClient;
 
@@ -157,6 +158,36 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
     },
   });
 
+  // The student and parent portals share this builder, so enforce release
+  // here rather than relying on client-side hiding. REVIEWED alone is not
+  // publication: every component must also carry the final lock stamp.
+  const loadPairs = [
+    ...new Map(
+      grades
+        .filter((grade) => grade.sectionSubjectId)
+        .map((grade) => [
+          gradeLoadKey(grade.sectionSubjectId!, grade.termId),
+          { sectionSubjectId: grade.sectionSubjectId!, termId: grade.termId },
+        ]),
+    ).values(),
+  ];
+  const reviews = loadPairs.length
+    ? await tx.classRecordReview.findMany({
+        where: {
+          status: 'REVIEWED',
+          reviewedAt: { not: null },
+          OR: loadPairs,
+        },
+        select: { sectionSubjectId: true, termId: true, status: true, reviewedAt: true },
+      })
+    : [];
+  const publishedLoadKeys = publishedGradeLoadKeys(grades, reviews);
+  const publishedGrades = grades.filter(
+    (grade) =>
+      grade.sectionSubjectId &&
+      publishedLoadKeys.has(gradeLoadKey(grade.sectionSubjectId, grade.termId)),
+  );
+
   interface SubjectRow {
     subjectId: string;
     code: string;
@@ -177,7 +208,7 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
   }
 
   const terms = new Map<string, TermRow>();
-  for (const g of grades) {
+  for (const g of publishedGrades) {
     let term = terms.get(g.termId);
     if (!term) {
       term = {
