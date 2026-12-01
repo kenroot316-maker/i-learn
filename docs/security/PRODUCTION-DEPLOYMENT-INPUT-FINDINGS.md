@@ -15,7 +15,7 @@ The existing `docs/production-payment-incident.md` identifies `db_payment_nullab
 
 The deployment is a Vercel CLI upload rather than a Git-linked build. Its file tree is partial: 486 of 2,767 files were returned, so an unlisted path cannot be treated as absent. The separate `aass-api` deployment file-tree endpoint returned 404; no conclusion is made about its source files.
 
-A read-only Vercel environment inventory (decrypt=false) confirmed the names/targets of frontend `DATABASE_URL`, `NEON_DB_URL`, `PAYMENTS_WEBHOOK_SECRET` and API `DATABASE_URL`, `JWT_SECRET` variables. Their values and exact Neon branch/role mappings were not retrieved. Current 24-hour runtime-error queries found no payment-route error groups, but this does not resolve the historical webhook duplicate-reference and missing-OR incidents from 2026-11-16.
+A read-only Vercel environment inventory (decrypt=false) confirmed the names/targets of frontend `DATABASE_URL`, `NEON_DB_URL`, `SESSION_SECRET`, `GATE_SECRET`, `PAYMENTS_WEBHOOK_SECRET` and API `DATABASE_URL`, `JWT_SECRET`, `CRON_SECRET`, `GATE_LICENSE_SECRET` variables. Vercel metadata returned the `readable-secret` security issue marker on some DB/JWT/session/gate secret entries. This is a platform metadata warning, not proof that a value was publicly disclosed. No values were retrieved or decoded; exact Neon branch/role mappings remain unverified. Current seven-day runtime-error queries found no payment-route error groups, but this does not resolve the historical webhook duplicate-reference and missing-OR incidents from 2026-11-16, which fall outside that window.
 
 ## Required release actions
 
