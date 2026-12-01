@@ -880,6 +880,12 @@ export class GradingService {
           lockedById: caller.sub,
         },
       });
+      // Also repair any rows already locked by an earlier/partial legacy
+      // operation. Preserve their original lock timestamp and actor.
+      await tx.grade.updateMany({
+        where: { ...where, lockedAt: { not: null } },
+        data: { sectionSubjectId: scope.loadId },
+      });
       return {
         scope,
         locked: updated.count,
