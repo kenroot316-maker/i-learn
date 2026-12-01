@@ -384,3 +384,23 @@ Because the dependent records generally carry their own campus key and forced te
 This is not evidence that the full legacy application transfer flow is broken: a caller may wrap the function in a larger transaction and perform companion operations. However, the database function alone is not a safe or complete transfer workflow. Recover and inspect the exact legacy caller before implementing a replacement. Required acceptance cases include same-organization authorization, cross-organization rejection, active/archived source and destination, transaction rollback on any dependent-record failure, enrollment lineage, guardian and login continuity, finance balance reconciliation, historic record access, notification routing, complete audit actor/trace, session invalidation/reissue, and idempotent retries.
 
 **Decision:** I-LEARN has network-level dashboard and campus administration parity in part, but student inter-campus transfer parity is **not yet verified and no equivalent transfer API was found**. Do not mark this feature complete or implement a one-column Student update as a substitute. The exact legacy transfer caller and intended data-history semantics are required before implementing the destination workflow.
+
+
+## 3.10 Connected GitHub source inventory (additional recovery check)
+
+The connected GitHub account's repository listing for owner `kenroot316-maker` returned four repositories:
+
+| Repository | Visibility | Observed purpose / relevant tree evidence |
+|---|---|---|
+| `kenroot316-maker/aass` | Public | The inspected default branch is an AASS/game backend repository; the Vercel ignored-build guard identifies `aass-api` as its intended Vercel project. This is not proven to be the live legacy school source. |
+| `kenroot316-maker/i-learn` | Private | Current I-LEARN web/API monorepo and integration branch. |
+| `kenroot316-maker/sfc-connect-android` | Private | Native Android client repository; its source tree includes the school-data repository/client layer, not the legacy web application archive. |
+| `kenroot316-maker/kids-dance-video` | Private | Small runner/network-test repository; its inspected tree has no school source archive paths. |
+
+The connected repository listing did not expose a separate original legacy-school repository. The exact archive names `AASS_Web_Source_2026-11-09.zip`, `AASS_Hub_V3.1_Source.zip`, and `v250_Recovered_Source` did not appear in the inspected GitHub search responses or the recovered sandbox ZIP inventory.
+
+**Search-index limitation:** GitHub reported `is_code_search_indexed=false` for all four connected repositories. Therefore, empty GitHub code-search results are not evidence that matching text is absent from every repository file. This report does not claim that code search exhaustively scanned those repositories. The repository list and the inspected repository trees are the grounded evidence; source recovery remains blocked until the exact archive is materialized or its original repository/source location is supplied.
+
+The Vercel production deployment still contains filenames for the two legacy ZIP archives, but its available deployment-file response truncates their binary content. The 44 MB recovered redesign sandbox ZIP is a different monorepo snapshot and includes an `.env` filename; it must not be deployed or committed as-is.
+
+**Conclusion:** no exact source file or original repository has been recovered in this pass. Preserve the current legacy production deployment and database while pursuing a way to export the two original ZIPs from their existing source location or from a complete deployment artifact.
