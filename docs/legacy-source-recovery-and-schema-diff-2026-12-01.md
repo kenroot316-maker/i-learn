@@ -139,15 +139,17 @@ These observations are migration blockers and review inputs only. No policy, rol
 
 ## 7. CI checkpoint for this report
 
-The I-LEARN CI workflow for the report commit `2d42c7b7ea0dd22d0d4aaff4be35da765cb0532d` reached these successful steps on the first job:
+The latest I-LEARN CI workflow for this report's current commit completed successfully:
 
-- Locked dependency installation.
-- High/critical production dependency advisory gate.
-- Shared package build for type resolution.
-- Typecheck across workspaces.
-- API unit tests.
+- Branch: `integration/preservation-baseline-2026-12-01`
+- Commit: `890f020f1ace047f1a40737df54614288f3ed3e6`
+- Run: #1519, ID `46637953582`
+- Conclusion: `success`
+- Run URL: https://github.com/kenroot316-maker/i-learn/actions/runs/46637953582
 
-At the time of this update, the final shared/API/web production build step was still running. Do not treat the workflow as fully passed until its final conclusion is `success`.
+Both jobs completed successfully. The first job passed locked dependency installation, the high/critical production dependency advisory gate, all-workspace typechecking, API unit tests, and shared/API/web production builds. The second job passed disposable PostgreSQL setup and seed, least-privilege runtime role and forced tenant-RLS checks, browser route rendering, desktop/mobile modal reachability, mobile horizontal-overflow checks, and the Elections, Tasks, Attendance, Admissions, Finance, Academics, Faith Formation, family portal, account/session, network, and tenancy test matrices. It also restored a clean seeded CI fixture and uploaded browser screenshots/server logs.
+
+This is CI verification of the I-LEARN branch and disposable test database. It is not a production deployment, a legacy source equivalence test, or proof that legacy production records have been migrated.
 
 ## 3.4 Academic, guardian, and assessment schema differences (additional pass)
 
@@ -162,3 +164,54 @@ At the time of this update, the final shared/API/web production build step was s
 | `AssessmentItem` | Same columns and FK shape in the inspected metadata. | Still reconcile fee item identities and financial totals. |
 
 This expands the migration mapping scope beyond raw row counts: it must preserve grading-policy choices, departmental ownership, communication consent, and installment/payment-plan semantics.
+
+
+## 3.5 Admissions, elections, attendance, task, and enum comparison (additional read-only pass)
+
+Additional catalog comparison of six tables found:
+
+| Table | Result | Detail / migration implication |
+|---|---|---|
+| `AdmissionWindow` | Same inspected schema | Columns, nullability, defaults, indexes, and foreign keys matched in the two Production databases. |
+| `Application` | Legacy-only relationships | Legacy has nullable `assessmentId`, `enrollmentPeriodId`, and `intendedSectionId`, with FKs to `Assessment`, legacy-only `EnrollmentPeriod`, and `Section`. These three columns/FKs do not exist in I-LEARN. Preserve admission-fee assessment, enrollment-period, and intended-section links explicitly. |
+| `ElectionBallot` | Same inspected schema | Columns, nullability, defaults, indexes, and constraints matched in the inspected metadata; election lifecycle and privacy still require full data/replay validation. |
+| `AttendanceSession` | Same inspected schema | Columns, nullability, defaults, indexes, and constraints matched in the inspected metadata. |
+| `AttendanceRecord` | Same inspected schema | Columns, nullability, defaults, indexes, and constraints matched in the inspected metadata. Reconcile records, scan provenance, late minutes, and session references during any rehearsal. |
+| `Task` | Same inspected schema | Columns, nullability, defaults, indexes, and constraints matched in the inspected metadata. The related task submission/question/answer tables still require full dependency and data reconciliation. |
+
+The six checked enum types and their ordered values matched exactly in both databases: `AdmissionStatus`, `AdmissionWindowStatus`, `AttendanceMode`, `AttendanceStatus`, `ElectionStatus`, and `TaskStatus`. A match in these enum values does not establish that every enum in the two databases is equal.
+
+For the following 13 shared tables, both databases had RLS enabled and forced, with one `ALL` policy for `public` and an identical USING/WITH CHECK tenant predicate (`campusId = NULLIF(current_setting('app.tenant_id', true), '')`):
+
+- `AdmissionWindow`, `Application`, `ApplicationDocument`
+- `AttendanceRecord`, `AttendanceScan`, `AttendanceSession`
+- `Election`, `ElectionBallot`
+- `Notification`, `Payment`, `PaymentAllocation`
+- `Task`, `TaskSubmission`
+
+This is a positive alignment for the sampled tenant policy, not a complete all-table RLS audit. It does not supersede the previously recorded `Person`, `Campus`, `User`, and `CourseSubject` differences or establish that every request sets tenant context correctly.
+
+### Complete table-name delta from the current catalog listing
+
+The table-list comparison returned **34 objects present in legacy Production but absent from I-LEARN Production**, and no object present only in I-LEARN Production:
+
+- Legacy `neon_auth` schema: `account`, `invitation`, `jwks`, `member`, `organization`, `project_config`, `session`, `user`, `verification`.
+- Legacy `public` schema: `AssessmentDiscount`, `AssessmentInstallment`, `ClassOfficer`, `Course`, `CourseSubject`, `CrashReport`, `Department`, `DeviceReport`, `Discount`, `EnrollmentEvent`, `EnrollmentPeriod`, `IdCard`, `LearningMaterial`, `NotificationTemplate`, `OutboundBatch`, `OutboundMessage`, `PaymentPlan`, `PushSubscription`, `RateLimitWindow`, `RefreshToken`, `SmsGatewayState`, `achievements`, `login_attempts`, `players`, and `scores`.
+
+The absence of the nine legacy `neon_auth` tables in I-LEARN means the two databases do not have the same authentication-storage layout. Authentication, sessions, account linking, keys, and refresh-token handling must be mapped deliberately; do not assume that a matching `User` table means equivalent auth behavior. The legacy-only public tables above include active school workflows (course/department, discounts/installments, admissions lineage, IDs, learning materials, notifications/outbound messaging, push subscriptions, and refresh tokens) alongside diagnostics/game infrastructure. Their business criticality must be established before classifying or excluding them from the migration.
+
+The catalog list is a name-level inventory. It does not replace a full diff of every shared table's columns, indexes, constraints, triggers, policies, ownership/grants, enum values, or application-level semantics.
+
+## 8. Vercel deployment cancellation: ignored-build guard confirmed (read-only)
+
+The canceled deployment `dpl_96ZAzD2qRbaiNuTFNs9NjgUYdMi5` was inspected using its build events and the repository file at the exact deployed commit.
+
+- The build log says it cloned `github.com/kenroot316-maker/aass`, branch `main`, commit `8ba018329f09b4db3e441822b3ad4f9ad789f56e`.
+- The logged commit message is Android-related (`v3.0.0: gradle version bump, MainActivity music teardown, LocalStore avatar/music prefs)); this is not the recovered legacy school source.
+- The build executed `bash .vercel-ignore.sh`.
+- At that commit, `.vercel-ignore.sh` explicitly allows a build only when `VERCEL_PROJECT_NAME=aass-api` or `VERCEL_PROJECT_ID=prj_z6b1BN0D9fat3NQ5Bbj0GKFeOOnL`. For every other project it exits 0, which tells Vercel to skip the build.
+- The file comment explicitly describes the repository as shared by multiple Vercel projects and says the guard prevents other projects, including `sfc-csr`, from being replaced by the game backend.
+
+Therefore, the cancellation was caused by the repository's intentional ignored-build guard, not by a TypeScript/Next.js build error or a failed school-app health check. Do not remove or bypass this guard for `sfc-csr`: this repository/commit is not established as the exact school application source. The project-level latest-deployment pointer refers to the canceled Git attempt, while the previously verified CLI deployment `dpl_9jvnBNts4L8oe6E5oVmUqp3hSPRa` remains the READY deployment aliased to `sfc-csr.vercel.app`.
+
+No Vercel project setting, Git connection, ignored-build command, alias, environment variable, deployment, or production service was changed. The safe next step is to recover and verify the school source, then establish a separate correctly linked school project/release path rather than repurposing the shared `aass` repository guard.
