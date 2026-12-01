@@ -10,7 +10,7 @@ import {
   Skeleton,
   StatCard,
 } from '@/components/ui';
-import { formatDateTime } from '@/lib/format';
+import { formatDate, formatDateTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/components/student/use-api';
 import { RetryButton } from '@/components/portal/retry';
