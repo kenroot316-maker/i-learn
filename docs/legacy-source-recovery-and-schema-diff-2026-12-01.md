@@ -148,3 +148,17 @@ The I-LEARN CI workflow for the report commit `2d42c7b7ea0dd22d0d4aaff4be35da765
 - API unit tests.
 
 At the time of this update, the final shared/API/web production build step was still running. Do not treat the workflow as fully passed until its final conclusion is `success`.
+
+## 3.4 Academic, guardian, and assessment schema differences (additional pass)
+
+| Table | Additional legacy-only detail | Required treatment |
+|---|---|---|
+| `AcademicYear` | `isActive` (boolean, default false) and `gradingScheme` (text, default `DO8`) are absent in I-LEARN. | Preserve the active-year decision and the exact grading scheme used for the school's records; do not infer them solely from dates. |
+| `Term` | Columns match in the inspected pass, but the legacy campus/year uniqueness index is `(campusId, academicYearId, code)`; I-LEARN instead has `(campusId, code)` plus `(academicYearId, code)`. | Reconcile actual duplicate semantics per campus and academic year; target index definitions can reject or permit different records. |
+| `Subject` | Legacy has `departmentId`, a FK to legacy-only `Department`, and `Subject_departmentId_idx`; I-LEARN lacks these. | Map department structure and preserve subject-to-department ownership, particularly for College. |
+| `Guardian` | Legacy adds `consentUpdatedAt`, `consentUpdatedById`, `emailConsent` (default true), and `smsConsent` (default true); I-LEARN lacks them. | Preserve the recorded communications consent and its audit trail; do not assume all guardians still consent after migration. |
+| `Assessment` | Legacy adds nullable `paymentPlanId` and FK to legacy-only `PaymentPlan`; I-LEARN lacks it. | Map installment/payment-plan configuration and any outstanding schedule obligations. |
+| `GuardianStudent` | Same composite primary key and guardian/student relationship columns in the inspected metadata. | Still reconcile all guardian links and ensure each link is tenant-safe. |
+| `AssessmentItem` | Same columns and FK shape in the inspected metadata. | Still reconcile fee item identities and financial totals. |
+
+This expands the migration mapping scope beyond raw row counts: it must preserve grading-policy choices, departmental ownership, communication consent, and installment/payment-plan semantics.
