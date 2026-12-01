@@ -108,3 +108,43 @@ Do not point the school system at the I-LEARN database as a shortcut. The legacy
 - No draft PR was merged and no preview deployment was created.
 
 **Current blocker:** the exact source archive or original repository behind the live `sfc-csr` production deployment is still not recovered. Treat all older monorepo snapshots as related predecessors until they are proven byte-for-byte or functionally equivalent to the live release.
+
+## 3.3 RLS policy-expression comparison (additional read-only pass)
+
+The actual policy expressions were queried from `pg_policies` on both Production branches. The following checked core policy expressions are textually equivalent on both sides:
+
+- `Student_tenant_isolation`
+- `Enrollment_tenant_isolation`
+- `Grade_tenant_isolation`
+- `Payment_tenant_isolation`
+- `PaymentAllocation_tenant_isolation`
+- `Section_tenant_isolation`
+- `user_tenant_isolation`
+
+The common campus-scoped policy predicate is:
+
+```sql
+"campusId" = NULLIF(current_setting('app.tenant_id'::text, true), ''::text)
+```
+
+Important differences and caveats:
+
+1. **Person is not equivalent.** Legacy Production has RLS enabled but not forced. Its `person_tenant_isolation` policy admits every Person row when `app.tenant_id` is NULL or empty, and otherwise admits rows associated with Students or Guardians in the current campus. I-LEARN Production has RLS disabled and no `Person` policy. This requires a dedicated privacy/authorization migration design. Do not copy the legacy permissive no-tenant behavior into the target, and do not force a new policy without validating sign-in, guardian, registrar, HR, and network-admin flows.
+2. **User global-account behavior is permissive in both.** Its SELECT/USING expression allows rows with NULL `campusId` or no tenant context; its WITH CHECK expression allows a NULL tenant context or rows in the current campus. These semantics must be mapped to explicit global-admin and authentication workflows rather than copied blindly.
+3. **Campus has no RLS in either database.** Its visibility is therefore determined by database grants and application authorization; this is a shared risk, not a reason to enable RLS without a global-admin read/write plan.
+4. **CourseSubject exists only in legacy.** It has forced RLS using the same campus predicate; there is no I-LEARN target table/policy to compare.
+5. The remaining checked tenant policies (`Student`, `Enrollment`, `Grade`, `Payment`, `PaymentAllocation`, and `Section`) were equivalent in USING and WITH CHECK expressions in this catalog query. Full verification still needs all tables, policy roles/commands, grants, ownership, bypass attributes, and app tenant-context setup.
+
+These observations are migration blockers and review inputs only. No policy, role, grant, table, or production row was changed in this additional pass.
+
+## 7. CI checkpoint for this report
+
+The I-LEARN CI workflow for the report commit `2d42c7b7ea0dd22d0d4aaff4be35da765cb0532d` reached these successful steps on the first job:
+
+- Locked dependency installation.
+- High/critical production dependency advisory gate.
+- Shared package build for type resolution.
+- Typecheck across workspaces.
+- API unit tests.
+
+At the time of this update, the final shared/API/web production build step was still running. Do not treat the workflow as fully passed until its final conclusion is `success`.
