@@ -870,7 +870,15 @@ export class GradingService {
       const lockedBefore = await tx.grade.count({ where: { ...where, lockedAt: { not: null } } });
       const updated = await tx.grade.updateMany({
         where: { ...where, lockedAt: null },
-        data: { lockedAt: new Date(), lockedById: caller.sub },
+        // Backfill the load link as part of the authoritative class-record
+        // lock. Older imported/seeded grade rows may predate sectionSubjectId;
+        // associating them here makes the whole locked load publishable and
+        // prevents legacy rows from being silently omitted from portal views.
+        data: {
+          sectionSubjectId: scope.loadId,
+          lockedAt: new Date(),
+          lockedById: caller.sub,
+        },
       });
       return {
         scope,
