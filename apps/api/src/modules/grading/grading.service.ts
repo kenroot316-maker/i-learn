@@ -1258,7 +1258,9 @@ export class GradingService {
       }
 
       const scope = await this.resolveScope(tx, caller, request.sectionSubjectId);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // An approved unlock must reopen the complete load, including historical
+      // enrollment rows, matching lock() and the portal's all-row publication gate.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
 
       let unlocked = 0;
       if (dto.decision === 'APPROVED') {
