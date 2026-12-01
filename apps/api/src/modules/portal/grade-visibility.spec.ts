@@ -37,6 +37,18 @@ describe('publishedGradeLoadKeys', () => {
     expect(publishedGradeLoadKeys(grades, reviews).size).toBe(0);
   });
 
+  it('keeps the entire class load hidden while another learner has an unlocked component', () => {
+    // Rows from every enrollment in the section/load are supplied to the
+    // publication gate, not just the current portal user's enrollment.
+    const allClassRows = [
+      { sectionSubjectId: 'load-1', termId: 'term-1', lockedAt },
+      { sectionSubjectId: 'load-1', termId: 'term-1', lockedAt },
+      { sectionSubjectId: 'load-1', termId: 'term-1', lockedAt: null },
+    ];
+    const reviews = [{ sectionSubjectId: 'load-1', termId: 'term-1', status: 'REVIEWED', reviewedAt }];
+    expect(publishedGradeLoadKeys(allClassRows, reviews).size).toBe(0);
+  });
+
   it('does not trust a REVIEWED label without a review timestamp', () => {
     const grades = [{ sectionSubjectId: 'load-1', termId: 'term-1', lockedAt }];
     const reviews = [{ sectionSubjectId: 'load-1', termId: 'term-1', status: 'REVIEWED', reviewedAt: null }];
