@@ -141,11 +141,10 @@ These observations are migration blockers and review inputs only. No policy, rol
 
 The application-code verification baseline is I-LEARN CI run #1519 (ID `46637953582`) for commit `890f020f1ace047f1a40737df54614288f3ed3e6`. It completed successfully: both the build/typecheck/API-test job and the seeded PostgreSQL plus real-browser integration job passed.
 
-Documentation follow-up run #1520 (ID `46642759771`, commit `ec0591f5ae1a97fd1ffb8b182f9807f4e1bc09cb`) was cancelled after a newer report commit superseded it. Run #1521 (ID `46643087763`, commit `37f667b996fcffd67cf8db234eee5439a688b6af`) was still in progress at the time of this catalog-wide update. The present report revision will trigger another workflow; verify that run's final conclusion before describing this exact report commit as CI-passed.
+Documentation-only follow-up runs #1520 (`46642759771`) and #1521 (`46643087763`) were cancelled after newer report commits superseded them. Run #1522 (ID `46643736891`) targets report commit `b4f228c728fe5d3ab241da91415327fd5f621de2`; its first build/typecheck/API-test job passed, while the seeded PostgreSQL/browser integration job was still in progress at the time of this update. This report revision will trigger a subsequent CI run. Verify its final conclusion before describing the exact latest report commit as CI-passed.
 
-- Successful application-code verification: https://github.com/kenroot316-maker/i-learn/actions/runs/46637953582
-- Superseded documentation run: https://github.com/kenroot316-maker/i-learn/actions/runs/46642759771
-- Previous report revision run: https://github.com/kenroot316-maker/i-learn/actions/runs/46643087763
+- Successful application-code verification baseline: https://github.com/kenroot316-maker/i-learn/actions/runs/46637953582
+- Current catalog-report CI at this update: https://github.com/kenroot316-maker/i-learn/actions/runs/46643736891
 
 CI #1519 is verification of the I-LEARN branch against a disposable PostgreSQL fixture. It is not a production deployment, a legacy source equivalence test, or proof that legacy production records have been migrated.
 
@@ -297,3 +296,40 @@ The complete RLS catalog comparison surfaced two shared tables with different po
 The previously sampled matching tenant policies remain aligned. `Campus` still has RLS disabled in both databases, so the shared Campus visibility model remains a separate global-admin/network-admin authorization risk. No RLS setting or policy was changed.
 
 **Overall interpretation:** the catalog-wide comparison materially improves the compatibility map, but it still does not inspect every runtime route, every role permission, every row relationship, all grant/ownership/bypass attributes, or external payment/media/notification provider behavior. Keep legacy Production authoritative and continue to require a disposable-branch migration rehearsal before any target data or production cutover.
+
+
+## 3.8 Database roles, grants, and network-transfer routine (additional read-only pass)
+
+The role, membership, schema ACL, table-grant, routine-grant, and default-privilege catalogs were inspected on both Production databases. No grant, role, password, function, or application row was changed.
+
+### Runtime and owner role posture
+
+**Legacy Production:**
+
+- `aass_app` has privileges recorded across 77 public tables. Its aggregate grant set includes `DELETE`, `INSERT`, `REFERENCES`, `SELECT`, `TRIGGER`, `TRUNCATE`, and `UPDATE`; at least one grant is grantable. Its public-schema ACL also includes `CREATE`. This is materially broader than the restricted app role and should not be the intended long-term runtime identity.
+- `aass_school_runtime` exists as a login role. Catalog flags show it is not superuser, cannot create roles or databases, cannot replicate, and does not bypass RLS. It has `DELETE`, `INSERT`, `SELECT`, and `UPDATE` on 74 public tables, without grant options, `TRUNCATE`, `TRIGGER`, or `REFERENCES`. Its public-schema grant is USAGE only (no CREATE). This is a safer baseline, but table-level DML is still broad and should be narrowed by actual service responsibilities when source wiring is verified.
+- `neondb_owner` is not a superuser, but has `CREATEROLE`, `CREATEDB`, replication, and `BYPASSRLS` attributes plus owner-level object privileges. The active legacy deployment's previously inspected environment snapshot still uses the owner connection. The safer school runtime credential has not been activated in the live application; do not rotate or replace the current connection until a verified source release and rollback path exist.
+- The legacy public-schema default privileges also grant future tables/sequences to `aass_app`, `aass_game_runtime`, and `aass_school_runtime`; this should be narrowed deliberately in a future reviewed release.
+
+**I-LEARN Production:**
+
+- `i_learn_app` is a login role without superuser, role/database creation, replication, or RLS-bypass attributes. Its table grants are DML-only (`DELETE`, `INSERT`, `SELECT`, `UPDATE`) on the 52 listed public tables, without grant options; the public-schema grant is USAGE only.
+- `i_learn_owner` retains the privileged owner posture (including role/database creation, replication, and RLS bypass). Its default privileges grant DML on new tables/sequences to `i_learn_app`.
+- Both databases list only the `plpgsql` extension (version 1.0) in the extension catalog.
+
+These are grant/catalog findings for the inspected roles, not a complete assessment of credentials deployed in every application or serverless function. The owner-level role in the legacy runtime is a security concern, but changing live environment variables now would risk disconnecting the school system.
+
+### Legacy-only SECURITY DEFINER student network-transfer function
+
+Legacy Production contains a routine absent from I-LEARN:
+
+`public.aass_network_transfer_student(p_student_id text, p_target_campus_id text) RETURNS text`
+
+- It is a PL/pgSQL `SECURITY DEFINER` function owned by `neondb_owner`, with a fixed function search path of `pg_catalog, public, pg_temp`.
+- It checks that the student exists, the target campus exists and is not archived, the source/target campuses belong to the same organization, and the target campus is not the source campus.
+- It then updates only `Student.campusId` to the target campus and returns the source campus ID.
+- Catalog grants give EXECUTE to `aass_api` and `aass_app` (not grantable); I-LEARN has no corresponding routine.
+
+This routine is a migration-critical network/registrar capability. The database function itself does not move dependent enrollments, payments, grades, guardian links, attendance, or other student-linked records, and the function body does not itself write an audit entry or identify/authorize the calling human actor. Those behaviors may be orchestrated in application code, so the function alone is insufficient to conclude the full transfer flow is broken or unsafe. Recover and review the exact caller/source, transaction boundary, authorization checks, dependent-record handling, and audit behavior before replacing or porting it.
+
+**Safety:** this function was inspected but never invoked. No role attributes, grants, default privileges, credentials, functions, production data, or production schema were changed.
