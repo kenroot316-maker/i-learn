@@ -139,17 +139,12 @@ These observations are migration blockers and review inputs only. No policy, rol
 
 ## 7. CI checkpoint for this report
 
-The latest I-LEARN CI workflow for this report's current commit completed successfully:
+The latest completed application-code verification is I-LEARN CI run #1519 (ID `46637953582`) for commit `890f020f1ace047f1a40737df54614288f3ed3e6`. It completed successfully: both the build/typecheck/API-test job and the seeded PostgreSQL plus real-browser integration job passed.
 
-- Branch: `integration/preservation-baseline-2026-12-01`
-- Commit: `890f020f1ace047f1a40737df54614288f3ed3e6`
-- Run: #1519, ID `46637953582`
-- Conclusion: `success`
-- Run URL: https://github.com/kenroot316-maker/i-learn/actions/runs/46637953582
+A documentation-only follow-up commit `ec0591f5ae1a97fd1ffb8b182f9807f4e1bc09cb` triggered run #1520 (ID `46642759771`). At the time of this report update, its workflow was still in progress; dependency installation, the high/critical advisory gate, all-workspace typecheck, and API unit tests had passed, while the shared/API/web production build step was still running. Check the workflow's final conclusion before describing that report commit's CI as passed:
+https://github.com/kenroot316-maker/i-learn/actions/runs/46642759771
 
-Both jobs completed successfully. The first job passed locked dependency installation, the high/critical production dependency advisory gate, all-workspace typechecking, API unit tests, and shared/API/web production builds. The second job passed disposable PostgreSQL setup and seed, least-privilege runtime role and forced tenant-RLS checks, browser route rendering, desktop/mobile modal reachability, mobile horizontal-overflow checks, and the Elections, Tasks, Attendance, Admissions, Finance, Academics, Faith Formation, family portal, account/session, network, and tenancy test matrices. It also restored a clean seeded CI fixture and uploaded browser screenshots/server logs.
-
-This is CI verification of the I-LEARN branch and disposable test database. It is not a production deployment, a legacy source equivalence test, or proof that legacy production records have been migrated.
+CI #1519 is verification of the I-LEARN branch against a disposable PostgreSQL fixture. It is not a production deployment, a legacy source equivalence test, or proof that legacy production records have been migrated.
 
 ## 3.4 Academic, guardian, and assessment schema differences (additional pass)
 
@@ -207,7 +202,7 @@ The catalog list is a name-level inventory. It does not replace a full diff of e
 The canceled deployment `dpl_96ZAzD2qRbaiNuTFNs9NjgUYdMi5` was inspected using its build events and the repository file at the exact deployed commit.
 
 - The build log says it cloned `github.com/kenroot316-maker/aass`, branch `main`, commit `8ba018329f09b4db3e441822b3ad4f9ad789f56e`.
-- The logged commit message is Android-related (`v3.0.0: gradle version bump, MainActivity music teardown, LocalStore avatar/music prefs)); this is not the recovered legacy school source.
+- The logged commit message is Android-related (`v3.0.0: gradle version bump, MainActivity music teardown, LocalStore avatar/music prefs)`); this is not the recovered legacy school source.
 - The build executed `bash .vercel-ignore.sh`.
 - At that commit, `.vercel-ignore.sh` explicitly allows a build only when `VERCEL_PROJECT_NAME=aass-api` or `VERCEL_PROJECT_ID=prj_z6b1BN0D9fat3NQ5Bbj0GKFeOOnL`. For every other project it exits 0, which tells Vercel to skip the build.
 - The file comment explicitly describes the repository as shared by multiple Vercel projects and says the guard prevents other projects, including `sfc-csr`, from being replaced by the game backend.
@@ -215,3 +210,32 @@ The canceled deployment `dpl_96ZAzD2qRbaiNuTFNs9NjgUYdMi5` was inspected using i
 Therefore, the cancellation was caused by the repository's intentional ignored-build guard, not by a TypeScript/Next.js build error or a failed school-app health check. Do not remove or bypass this guard for `sfc-csr`: this repository/commit is not established as the exact school application source. The project-level latest-deployment pointer refers to the canceled Git attempt, while the previously verified CLI deployment `dpl_9jvnBNts4L8oe6E5oVmUqp3hSPRa` remains the READY deployment aliased to `sfc-csr.vercel.app`.
 
 No Vercel project setting, Git connection, ignored-build command, alias, environment variable, deployment, or production service was changed. The safe next step is to recover and verify the school source, then establish a separate correctly linked school project/release path rather than repurposing the shared `aass` repository guard.
+
+
+## 3.6 Voting, tasks, finance, notifications, and associated RLS (additional read-only pass)
+
+### Voting and election lifecycle
+
+The six-table structural pass found one legacy-only field in the parent `Election` table: nullable `resultsPublishAt` (timestamp without time zone). I-LEARN does not have that field. This records a separate results-publication timestamp and should not be discarded or silently merged into the election `status` lifecycle.
+
+The inspected columns, defaults, indexes, and constraints for `ElectionCandidate`, `ElectionOfficer`, `ElectionPosition`, `ElectionVoter`, and `ElectionReaction` matched between the two databases. `ElectionBallot` was also matched in the prior pass. This is strong structural alignment for the voting family, but does not replace reconciliation of voter eligibility snapshots, candidate ordering, ballot secrecy, duplicate-vote prevention, vote tallying, results publication timing, and all existing ballot rows.
+
+### Tasks and grading interactions
+
+The inspected metadata for `TaskSubmission`, `TaskQuestion`, `TaskOption`, `TaskAnswer`, and `TaskStudentOverride` matched across the two Production databases. The parent `Task` table also matched. Preserve IDs, attempts, answer state, feedback/grades, override ownership, and submission timestamps in any rehearsal; schema similarity alone does not validate those state transitions.
+
+### Finance and notification follow-up
+
+- `FeeItem` and `AssessmentItem` matched in the inspected columns and FK/index metadata. This does not remove the legacy-only `AssessmentDiscount`, `AssessmentInstallment`, `Discount`, and `PaymentPlan` tables or the previously recorded `Assessment.paymentPlanId` difference.
+- Legacy `Notification` includes nullable `entityId` and nullable `dedupeKey`, both absent in I-LEARN. Legacy also has a partial unique index on `dedupeKey` when non-null (`Notification_dedupeKey_key`). Preserve notification deep-link/entity association and idempotent deduplication behavior; do not bulk-copy rows while ignoring the unique index semantics.
+- The inspected `ExcuseLetter`, `StaffAttendance`, `GradeUnlockRequest`, `ClassRecordReview`, and `MediaAsset` table metadata matched. Continue to reconcile file/object-storage keys, staff attendance events, approval histories, and review states at the row/reference level.
+
+### Extended RLS comparison
+
+An additional `pg_class` / `pg_policies` catalog comparison covered the shared voting and task families plus `FeeItem` and `Notification`. All 15 tables were RLS-enabled and forced in both databases, each had its corresponding `ALL` policy for `public`, and the USING/WITH CHECK expressions were textually identical:
+
+- Voting: `Election`, `ElectionBallot`, `ElectionCandidate`, `ElectionOfficer`, `ElectionPosition`, `ElectionReaction`, `ElectionVoter`.
+- Tasks: `Task`, `TaskSubmission`, `TaskQuestion`, `TaskOption`, `TaskAnswer`, `TaskStudentOverride`.
+- Shared support: `FeeItem`, `Notification`.
+
+This confirms consistent catalog policy definitions for these sampled tables; it does not prove the application consistently establishes `app.tenant_id` or that no privileged role bypasses policies. Role attributes, grants, connection pools, and app request context remain part of the full security review.
