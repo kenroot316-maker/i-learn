@@ -139,17 +139,17 @@ These observations are migration blockers and review inputs only. No policy, rol
 
 ## 7. CI checkpoint for this report
 
-The application-code verification baseline is I-LEARN CI run #1519 (ID `46637953582`) for commit `890f020f1ace047f1a40737df54614288f3ed3e6`. It completed successfully: both the build/typecheck/API-test job and the seeded PostgreSQL plus real-browser integration job passed.
+The application-code verification baseline is I-LEARN CI run #1519 (ID 46637953582) for commit 890f020f1ace047f1a40737df54614288f3ed3e6. It completed successfully: both the build/typecheck/API-test job and seeded PostgreSQL/browser integration job passed.
 
-Documentation follow-up runs #1520 (`46642759771`), #1521 (`46643087763`), and #1522 (`46643736891`) were cancelled after newer report commits superseded them. Run #1523 (ID `46644402606`) is the current application-code validation run for commit `32a4e55406915ff1414150d9659c223ab959c48b`. At the latest check (2026-12-01 12:22 UTC):
+Documentation-only follow-up runs #1520 (46642759771), #1521 (46643087763), and #1522 (46643736891) were cancelled after newer report commits superseded them. Run #1523 (ID 46644402606) targets application commit 32a4e55406915ff1414150d9659c223ab959c48b. At the latest status check (2026-12-01, approximately 12:22 UTC):
 
-- Build, typecheck, dependency advisory gate, and API unit tests: passed (job complete).
-- Seeded PostgreSQL/browser integration job: still running at step 17 of 43, `Render role portals and dynamic detail routes in Chrome`; no failed steps had been reported.
-- GitHub's job-log download endpoint returned a missing-blob response, so no live log text was available from that endpoint. The workflow's run/job status remained in progress.
+- Build, typecheck, dependency advisory gate, API unit tests, and application production builds: passed.
+- Seeded PostgreSQL and browser integration job: still in progress, with 18 of 43 steps completed and the mobile horizontal-overflow sweep active.
+- The workflow job-log download endpoint returned a missing-blob response, so the detailed live logs were unavailable. No failed step was reported in the job status response.
 
 Run #1523 URL: https://github.com/kenroot316-maker/i-learn/actions/runs/46644402606
 
-This is validation of the I-LEARN code against a disposable CI database. It is not a production deployment, a legacy source equivalence test, or proof that legacy production records have been migrated. The current documentation-only report update does not change application code.
+This is verification of I-LEARN application code against a disposable CI database. It is not a production deployment, a legacy source-equivalence test, or proof that legacy production records have been migrated. The report commits after #1523 are documentation-only and were pushed with [skip ci].
 
 ## 3.4 Academic, guardian, and assessment schema differences (additional pass)
 
@@ -404,3 +404,55 @@ The connected repository listing did not expose a separate original legacy-schoo
 The Vercel production deployment still contains filenames for the two legacy ZIP archives, but its available deployment-file response truncates their binary content. The 44 MB recovered redesign sandbox ZIP is a different monorepo snapshot and includes an `.env` filename; it must not be deployed or committed as-is.
 
 **Conclusion:** no exact source file or original repository has been recovered in this pass. Preserve the current legacy production deployment and database while pursuing a way to export the two original ZIPs from their existing source location or from a complete deployment artifact.
+
+
+## 3.11 Sensitive artifact inventory and historical payment incident evidence (additional read-only pass)
+
+### Deployment source inventory
+
+The partial file inventory for the currently READY legacy production deployment dpl_9jvnBNts4L8oe6E5oVmUqp3hSPRa lists all of these paths:
+
+- src/.env
+- src/scripts/db_payment_nullable.js
+- src/analysis/test_credentials.json
+- src/analysis/vercel_env_aass-api.json
+- src/analysis/vercel_env_aass-web.json
+- src/download/AASS_Demo_Credentials_2026-11-14.csv
+- src/download/AASS_Demo_Credentials_2026-11-16.csv
+- src/download/AASS_Demo_Credentials_ROTATED_2026-11-08.csv
+- src/download/AASS_Team_Credential_Handout_2026-11-08.pdf
+- src/download/AASS_Web_Source_2026-11-09.zip
+- src/download/AASS_Hub_V3.1_Source.zip
+
+The inventory response is partial; it is a deployment-source file listing and does not prove that each listed file is publicly served by the application runtime. This pass deliberately did not fetch or open the .env, test credential JSON, environment export JSON, credential CSV/PDF, source ZIP, or the maintenance script. No credential value, test password, environment value, or database dump was read, reproduced, or stored in this report.
+
+A preserved incident note dated 2026-11-17 states that src/scripts/db_payment_nullable.js contained a hard-coded Neon PostgreSQL credential and treats it as compromised. The path itself is present in the current READY deployment's file inventory, but the script content was intentionally not inspected during this pass. Therefore this is a high-priority reported credential exposure requiring secure remediation, not a fresh independent disclosure of the value or proof of public HTTP reachability.
+
+### Historical payment incident evidence
+
+The preserved incident note reports two Vercel production PostgreSQL constraint-error clusters for the frontend project sfc-csr:
+
+- Payment_gatewayRef_key unique-constraint violations on POST /api/payments/webhook: 63 occurrences in the reported cluster; last observed 2026-11-16 09:54:26 UTC.
+- Payment.orNumber NOT NULL violations on POST /api/payments/intent: 7 occurrences in the reported cluster; last observed 2026-11-16 09:32:30 UTC.
+- The note also records a PostgreSQL SSL-mode compatibility/security warning in that same observation window.
+
+These are historical observations from November 16, 2026, not evidence of a current outage. The live runtime-error check performed on 2026-12-01 returned no runtime errors for the legacy sfc-csr project in the selected 24-hour window. The original incident note itself states that the recovered redesign development baseline does not contain the current production webhook and payment-intent handlers; it therefore says those handlers must not be patched from that baseline.
+
+The payment fix requirements recorded in the incident note remain appropriate acceptance criteria:
+1. Webhook idempotency must handle duplicate and concurrent provider delivery without creating a second payment or mutating a different payment.
+2. Payment-intent creation must respect the actual official receipt-number lifecycle; do not fabricate an OR number merely to satisfy a NOT NULL constraint.
+3. Regression tests must cover duplicate/replayed/concurrent callbacks, late/missing receipt issuance, and transaction rollback.
+4. Resolve PostgreSQL SSL mode for the actual Neon connection endpoint without weakening TLS.
+
+### Required security response and safe sequencing
+
+The presence of the files above plus the historical hard-coded-credential finding makes credential hygiene a release blocker. A safe remediation sequence must:
+
+1. Recover and verify the exact school application source and identify every deployed environment connection variable/consumer without retrieving values into logs or reports.
+2. Confirm the least-privilege school runtime role's required grants and complete missing function grants only after the actual service call graph is known. Do not assume the SQL network-transfer function is required by the current running bundle merely because it exists in the database.
+3. Prepare a replacement release using verified source, with the intended runtime role, clean deployment inputs, and no .env, credential exports, handouts, test credential dumps, database dumps, or maintenance scripts in the deployment artifact.
+4. Validate production-like preview health, login, registrar, finance, payment webhook replay/idempotency, OR allocation, guardian/student access, and role/tenant boundaries.
+5. Switch live environment consumers and rotate the compromised owner credential in a coordinated release, only after the replacement deployment and rollback are ready. Verify that no old deployment, scheduled job, script, or service still needs the old credential.
+6. Remove exposed artifacts from future build inputs and verify that public routes do not serve private files; where an artifact is stored in Git or deployment history, handle historical copies as potentially compromised and revoke/rotate the affected secrets rather than relying only on file deletion.
+
+No credential rotation, environment-variable change, file deletion, build-input change, public-route change, deployment, domain/alias change, production SQL write, or payment row mutation was performed in this investigation. The production domain remains on its previously verified READY deployment. Do not treat this report as confirmation that the reported credentials have already been rotated.
