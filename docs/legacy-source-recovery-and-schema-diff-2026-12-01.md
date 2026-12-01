@@ -139,10 +139,13 @@ These observations are migration blockers and review inputs only. No policy, rol
 
 ## 7. CI checkpoint for this report
 
-The latest completed application-code verification is I-LEARN CI run #1519 (ID `46637953582`) for commit `890f020f1ace047f1a40737df54614288f3ed3e6`. It completed successfully: both the build/typecheck/API-test job and the seeded PostgreSQL plus real-browser integration job passed.
+The application-code verification baseline is I-LEARN CI run #1519 (ID `46637953582`) for commit `890f020f1ace047f1a40737df54614288f3ed3e6`. It completed successfully: both the build/typecheck/API-test job and the seeded PostgreSQL plus real-browser integration job passed.
 
-A documentation-only follow-up commit `ec0591f5ae1a97fd1ffb8b182f9807f4e1bc09cb` triggered run #1520 (ID `46642759771`). At the time of this report update, its workflow was still in progress; dependency installation, the high/critical advisory gate, all-workspace typecheck, and API unit tests had passed, while the shared/API/web production build step was still running. Check the workflow's final conclusion before describing that report commit's CI as passed:
-https://github.com/kenroot316-maker/i-learn/actions/runs/46642759771
+Documentation follow-up run #1520 (ID `46642759771`, commit `ec0591f5ae1a97fd1ffb8b182f9807f4e1bc09cb`) was cancelled after a newer report commit superseded it. Run #1521 (ID `46643087763`, commit `37f667b996fcffd67cf8db234eee5439a688b6af`) was still in progress at the time of this catalog-wide update. The present report revision will trigger another workflow; verify that run's final conclusion before describing this exact report commit as CI-passed.
+
+- Successful application-code verification: https://github.com/kenroot316-maker/i-learn/actions/runs/46637953582
+- Superseded documentation run: https://github.com/kenroot316-maker/i-learn/actions/runs/46642759771
+- Previous report revision run: https://github.com/kenroot316-maker/i-learn/actions/runs/46643087763
 
 CI #1519 is verification of the I-LEARN branch against a disposable PostgreSQL fixture. It is not a production deployment, a legacy source equivalence test, or proof that legacy production records have been migrated.
 
@@ -239,3 +242,58 @@ An additional `pg_class` / `pg_policies` catalog comparison covered the shared v
 - Shared support: `FeeItem`, `Notification`.
 
 This confirms consistent catalog policy definitions for these sampled tables; it does not prove the application consistently establishes `app.tenant_id` or that no privileged role bypasses policies. Role attributes, grants, connection pools, and app request context remain part of the full security review.
+
+
+## 3.7 Cross-database catalog-wide comparison (additional read-only pass)
+
+This pass queried PostgreSQL catalogs and `information_schema` across all non-system schemas on both Production branches. It compared table columns, indexes, primary/foreign/unique/check constraints (excluding version-dependent NOT NULL catalog objects), enum types and labels, user-defined triggers, and RLS/policy definitions. No application rows were selected.
+
+### Inventory and shared-column differences
+
+- Legacy Production lists 86 tables across `public` and `neon_auth`; I-LEARN Production lists 52. The catalog comparison found 34 legacy-only tables and no I-LEARN-only tables.
+- Among shared tables, legacy-only columns appear in 13 tables: `AcademicYear`, `Application`, `Assessment`, `Campus`, `Election`, `Enrollment`, `Grade`, `Guardian`, `Notification`, `Payment`, `Section`, `Subject`, and `User`.
+- Specifically, the legacy-only columns are:
+  - `AcademicYear`: `isActive`, `gradingScheme`.
+  - `Application`: `assessmentId`, `enrollmentPeriodId`, `intendedSectionId`.
+  - `Assessment`: `paymentPlanId`.
+  - `Campus`: `address`, `city`, `email`, `phone`, `status`.
+  - `Election`: `resultsPublishAt`.
+  - `Enrollment`: `previousEnrollmentId`, `source`.
+  - `Grade`: `remedialRating`, `remedialTakenAt`.
+  - `Guardian`: `consentUpdatedAt`, `consentUpdatedById`, `emailConsent`, `smsConsent`.
+  - `Notification`: `entityId`, `dedupeKey`.
+  - `Payment`: `gatewayProvider`, `gatewayRef`, `receiptSentAt`.
+  - `Section`: `courseId`.
+  - `Subject`: `departmentId`.
+  - `User`: legacy has `majorCourseId`; I-LEARN instead has `sessionGeneration`.
+- For the shared table columns, no other nullability/default/type differences were returned by this comparison. This does not prove semantic equivalence in application code.
+
+### Index and foreign-key deltas
+
+The catalog comparison confirmed these shared-table index differences:
+
+- `Payment`: legacy has unique `(campusId, orNumber)`, unique `gatewayRef`, and `(gatewayProvider, paidAt)` support; I-LEARN instead has globally unique `orNumber`. Preserve campus-scoped receipt-number semantics and gateway idempotency/reference behavior before data transfer.
+- `Notification`: legacy has a partial unique `dedupeKey` index for non-null keys; absent in I-LEARN.
+- `Section`: legacy has `Section_courseId_idx`, paired with the legacy-only `courseId` column/FK.
+- `Subject`: legacy has `Subject_departmentId_idx`, paired with the legacy-only `departmentId` column/FK.
+- `Term`: legacy has unique `(academicYearId, code)` and `(campusId, academicYearId, code)`; I-LEARN has unique `(academicYearId, code)` and `(campusId, code)`. The second uniqueness rule differs and can reject/allow different term rows.
+
+Shared-table foreign-key differences were also confirmed: legacy-only FKs from `Application` to `Assessment`, `EnrollmentPeriod`, and `Section`; `Assessment` to `PaymentPlan`; `Enrollment` to itself through `previousEnrollmentId`; `Section` to `Course`; and `Subject` to `Department`. The target lacks the corresponding legacy-only columns and/or tables.
+
+### Enum, trigger, and engine-version findings
+
+- Legacy has eight enum types absent from I-LEARN: `CampusStatus`, `DiscountAppliesTo`, `DiscountKind`, `EnrollmentPeriodStatus`, `NotificationCategory`, `OfficerScope`, `OutboundChannel`, and `OutboundStatus`.
+- The shared `SubjectWeightGroup` enum is not equivalent. Legacy includes `SHS_CORE`, `SHS_ACADEMIC`, `SHS_TVL_SPORTS_ARTS`, and `SHS_WORK_IMMERSION`; I-LEARN contains only `LANG_AP_ESP`, `SCI_MATH`, and `MAPEH_EPP_TLE`. This is a specific Senior High School grading/configuration compatibility gap.
+- No user-defined triggers were returned on either database in this catalog pass.
+- Legacy Production reports PostgreSQL `18.7` (`180007`); I-LEARN Production reports PostgreSQL `17.12` (`170012`). PostgreSQL 18 exposes NOT NULL constraints differently in the catalogs than PostgreSQL 17; those version-dependent catalog objects were excluded from the semantic constraint delta. Any schema migration must still be tested against the target engine version and must not assume PostgreSQL 18-only catalog/DDL behavior exists in PostgreSQL 17.
+
+### Additional shared-table RLS gaps
+
+The complete RLS catalog comparison surfaced two shared tables with different posture:
+
+1. **`GuardianStudent`:** Legacy has RLS enabled and forced, with `guardian_student_tenant_isolation` checking the linked student's campus. I-LEARN has RLS disabled and no policy. This is a family-portal privacy/isolation blocker; guardian-to-student links must not be exposed across campuses.
+2. **`Person`:** Legacy has RLS enabled but not forced and retains the permissive no-tenant-context behavior previously documented. I-LEARN has RLS disabled and no policy. This remains a high-priority privacy/authentication migration gate.
+
+The previously sampled matching tenant policies remain aligned. `Campus` still has RLS disabled in both databases, so the shared Campus visibility model remains a separate global-admin/network-admin authorization risk. No RLS setting or policy was changed.
+
+**Overall interpretation:** the catalog-wide comparison materially improves the compatibility map, but it still does not inspect every runtime route, every role permission, every row relationship, all grant/ownership/bypass attributes, or external payment/media/notification provider behavior. Keep legacy Production authoritative and continue to require a disposable-branch migration rehearsal before any target data or production cutover.
