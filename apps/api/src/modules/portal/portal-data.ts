@@ -178,7 +178,18 @@ export async function buildGradesPayload(tx: Tx, studentId: string): Promise<Gra
         select: { sectionSubjectId: true, termId: true, status: true, reviewedAt: true },
       })
     : [];
-  const publishedLoadKeys = publishedGradeLoadKeys(grades, reviews);
+  // Evaluate the lock state against every persisted grade row in each
+  // class load, not only the requesting student's enrollment. The grading
+  // lock endpoint freezes the whole section/load; a student must not see
+  // results merely because their own rows were locked while a classmate's
+  // rows are still open.
+  const publicationRows = loadPairs.length
+    ? await tx.grade.findMany({
+        where: { OR: loadPairs },
+        select: { sectionSubjectId: true, termId: true, lockedAt: true },
+      })
+    : [];
+  const publishedLoadKeys = publishedGradeLoadKeys(publicationRows, reviews);
   const publishedGrades = grades.filter(
     (grade) =>
       grade.sectionSubjectId &&
