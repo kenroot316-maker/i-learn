@@ -861,7 +861,11 @@ export class GradingService {
       const blocked = lockBlocker(review?.status ?? null);
       if (blocked) throw new ConflictException(blocked);
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // Lock every enrollment history row in the section, not only currently
+      // enrolled learners. The portal publication gate evaluates every saved
+      // grade row in the load, so an inactive learner's legacy row must not
+      // remain unlocked and block release for the whole class.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
       const where = this.gradeWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
@@ -922,7 +926,8 @@ export class GradingService {
   async unlock(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // Unlock the same complete historical scope that lock() freezes.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
       const where = this.gradeWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
@@ -1586,6 +1591,15 @@ export class GradingService {
   private async enrollmentIds(tx: Tx, sectionId: string): Promise<string[]> {
     const rows = await tx.enrollment.findMany({
       where: { sectionId, status: EnrollmentStatus.ENROLLED },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /** Every enrollment record in a section, including historical/inactive rows. */
+  private async allEnrollmentIds(tx: Tx, sectionId: string): Promise<string[]> {
+    const rows = await tx.enrollment.findMany({
+      where: { sectionId },
       select: { id: true },
     });
     return rows.map((row) => row.id);
