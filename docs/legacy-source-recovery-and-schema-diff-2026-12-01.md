@@ -141,12 +141,15 @@ These observations are migration blockers and review inputs only. No policy, rol
 
 The application-code verification baseline is I-LEARN CI run #1519 (ID `46637953582`) for commit `890f020f1ace047f1a40737df54614288f3ed3e6`. It completed successfully: both the build/typecheck/API-test job and the seeded PostgreSQL plus real-browser integration job passed.
 
-Documentation-only follow-up runs #1520 (`46642759771`) and #1521 (`46643087763`) were cancelled after newer report commits superseded them. Run #1522 (ID `46643736891`) targets report commit `b4f228c728fe5d3ab241da91415327fd5f621de2`; its first build/typecheck/API-test job passed, while the seeded PostgreSQL/browser integration job was still in progress at the time of this update. This report revision will trigger a subsequent CI run. Verify its final conclusion before describing the exact latest report commit as CI-passed.
+Documentation follow-up runs #1520 (`46642759771`), #1521 (`46643087763`), and #1522 (`46643736891`) were cancelled after newer report commits superseded them. Run #1523 (ID `46644402606`) is the current application-code validation run for commit `32a4e55406915ff1414150d9659c223ab959c48b`. At the latest check (2026-12-01 12:22 UTC):
 
-- Successful application-code verification baseline: https://github.com/kenroot316-maker/i-learn/actions/runs/46637953582
-- Current catalog-report CI at this update: https://github.com/kenroot316-maker/i-learn/actions/runs/46643736891
+- Build, typecheck, dependency advisory gate, and API unit tests: passed (job complete).
+- Seeded PostgreSQL/browser integration job: still running at step 17 of 43, `Render role portals and dynamic detail routes in Chrome`; no failed steps had been reported.
+- GitHub's job-log download endpoint returned a missing-blob response, so no live log text was available from that endpoint. The workflow's run/job status remained in progress.
 
-CI #1519 is verification of the I-LEARN branch against a disposable PostgreSQL fixture. It is not a production deployment, a legacy source equivalence test, or proof that legacy production records have been migrated.
+Run #1523 URL: https://github.com/kenroot316-maker/i-learn/actions/runs/46644402606
+
+This is validation of the I-LEARN code against a disposable CI database. It is not a production deployment, a legacy source equivalence test, or proof that legacy production records have been migrated. The current documentation-only report update does not change application code.
 
 ## 3.4 Academic, guardian, and assessment schema differences (additional pass)
 
@@ -333,3 +336,51 @@ Legacy Production contains a routine absent from I-LEARN:
 This routine is a migration-critical network/registrar capability. The database function itself does not move dependent enrollments, payments, grades, guardian links, attendance, or other student-linked records, and the function body does not itself write an audit entry or identify/authorize the calling human actor. Those behaviors may be orchestrated in application code, so the function alone is insufficient to conclude the full transfer flow is broken or unsafe. Recover and review the exact caller/source, transaction boundary, authorization checks, dependent-record handling, and audit behavior before replacing or porting it.
 
 **Safety:** this function was inspected but never invoked. No role attributes, grants, default privileges, credentials, functions, production data, or production schema were changed.
+
+
+## 3.9 I-LEARN network dashboard and student campus-transfer parity (source review)
+
+The I-LEARN repository's `main` tree was inspected across all 24 API controller files, together with the relevant service, DTO, portal, and CI integration sources. The repository already implements important network-administration capabilities, but these must not be conflated with the legacy student-record transfer primitive.
+
+### Capabilities already present in I-LEARN
+
+- `GET /network/summary` is implemented by `NetworkController` and `NetworkService`. It is explicitly read-only and restricted to `SUPER_ADMIN` and `HR_OFFICER`. It computes per-campus and organization totals for seat fill, confirmed payment collection, attendance, and at-risk learners. Each campus metric calculation executes within `withTenant(campusId)`.
+- `/admin/network` renders that read-only dashboard.
+- `TenancyController` supports organization and campus creation, campus detail, and Super Admin campus configuration/feature-flag updates. Campus administrators are limited to their own campus detail and cannot create or reconfigure other campuses.
+- `UsersController` supports guarded reassignment of a **User account** to a campus by Super Admin. A Campus Admin cannot move a user off their own campus, to another campus, or to a network-level role. This changes `User.campusId`; it does not move the associated `Student` record.
+- Registrar enrollment supports `TRANSFERRED_OUT` as an enrollment status and permits section reassignment only within the same academic year. That endpoint updates an `Enrollment` row's status and/or section; it does not change `Student.campusId`.
+- `StudentsController` exposes student listing and creation, not student update or inter-campus transfer.
+
+The inspected controller inventory contained no student-campus transfer endpoint. The network module's own source comment describes it as read-only and says it writes nothing. The I-LEARN CI `network-tenancy.mjs` matrix verifies organization-scoped summaries, role boundaries, organization/campus CRUD, feature gates, and cross-organization isolation; it does not verify a student transfer lifecycle.
+
+### Legacy transfer primitive and its dependencies
+
+Legacy Production contains `public.aass_network_transfer_student(p_student_id, p_target_campus_id)`. Its SQL body validates the source student, target campus, target-campuses' archived status, same-organization boundary, and source/target inequality, then updates only `Student.campusId` and returns the source campus ID. The function is `SECURITY DEFINER`, owned by `neondb_owner`, and its catalog EXECUTE grants are to `aass_api` and `aass_app`; **the safer `aass_school_runtime` role does not currently have an EXECUTE grant on it**. I-LEARN has no matching SQL function or API route found in the reviewed tree.
+
+The legacy Student table has a nullable `userId` FK to `User` as well as its `campusId`. A catalog query found 15 direct Student foreign-key dependents:
+
+| Dependent table | Direct Student relation | Own `campusId` column | RLS enabled and forced |
+|---|---|---:|---:|
+| `Application` | `provisionedStudentId` | Yes | Yes |
+| `Assessment` | `studentId` | Yes | Yes |
+| `AttendanceRecord` | `studentId` | Yes | Yes |
+| `AttendanceScan` | `studentId` | Yes | Yes |
+| `ClassOfficer` | `studentId` | Yes | Yes |
+| `Enrollment` | `studentId` | Yes | Yes |
+| `Grade` | `studentId` | Yes | Yes |
+| `GuardianStudent` | `studentId` | No | Yes (policy follows linked Student campus) |
+| `IdCard` | `studentId` | Yes | Yes |
+| `Payment` | `studentId` | Yes | Yes |
+| `RetreatAttendance` | `studentId` | Yes | Yes |
+| `SacramentRecord` | `studentId` | Yes | Yes |
+| `ServiceHourLog` | `studentId` | Yes | Yes |
+| `TaskStudentOverride` | `studentId` | Yes | Yes |
+| `TaskSubmission` | `studentId` | Yes | Yes |
+
+All 15 child references have non-deferrable foreign keys. The separate `Enrollment.previousEnrollmentId` field/FK in legacy also provides an explicit enrollment-lineage link that I-LEARN currently lacks.
+
+Because the dependent records generally carry their own campus key and forced tenant RLS policy, moving only `Student.campusId` does not move those historical child rows into the target campus. Their old-campus data may intentionally remain as historical records, but the transfer workflow must define how the destination receives the student's active enrollment, guardian relationship, balances/payment history, grades, attendance, ID, learning records, faith records, overrides/submissions, and other required history. The Student's linked User account also has its own `User.campusId` and session/auth context; the SQL function does not update those fields or invalidate sessions by itself.
+
+This is not evidence that the full legacy application transfer flow is broken: a caller may wrap the function in a larger transaction and perform companion operations. However, the database function alone is not a safe or complete transfer workflow. Recover and inspect the exact legacy caller before implementing a replacement. Required acceptance cases include same-organization authorization, cross-organization rejection, active/archived source and destination, transaction rollback on any dependent-record failure, enrollment lineage, guardian and login continuity, finance balance reconciliation, historic record access, notification routing, complete audit actor/trace, session invalidation/reissue, and idempotent retries.
+
+**Decision:** I-LEARN has network-level dashboard and campus administration parity in part, but student inter-campus transfer parity is **not yet verified and no equivalent transfer API was found**. Do not mark this feature complete or implement a one-column Student update as a substitute. The exact legacy transfer caller and intended data-history semantics are required before implementing the destination workflow.
