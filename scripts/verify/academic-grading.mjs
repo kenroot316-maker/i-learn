@@ -77,9 +77,11 @@ function query(params) {
 async function main() {
   console.log('\nI-LEARN academic, enrollment and gradebook integration verification');
 
-  const [registrar, faculty] = await Promise.all([
+  const [registrar, faculty, mariaPortal, parentPortal] = await Promise.all([
     login('registrar'),
     login('faculty'),
+    login('maria'),
+    login('parent'),
   ]);
 
   // Read model smoke: every major academic/registrar directory is served from
@@ -180,6 +182,20 @@ async function main() {
   const gradeLoadId = gradeLoad.id;
   const termId = gradeLoad.term?.id;
   if (!termId) throw new Error('MAT-G7 load did not include a term id.');
+
+  // M7.9 publication boundary: finalized/reviewed/locked is the only
+  // permitted path from teacher gradebook data to student and guardian APIs.
+  const [studentGradesBefore, parentChildBefore] = await Promise.all([
+    call(mariaPortal.token, '/portal/me/grades'),
+    call(parentPortal.token, `/portal/children/${maria.id}`),
+  ]);
+  const studentBefore = requireStatus('student grade portal remains available before publication', studentGradesBefore, [200]);
+  const parentBefore = requireStatus('guardian child-detail portal remains available before publication', parentChildBefore, [200]);
+  const containsMatG7 = (payload) => payload?.terms?.some((row) =>
+    row.subjects?.some((subject) => subject.code === 'MAT-G7'));
+  check('student portal hides MAT-G7 before class-record review and lock', !containsMatG7(studentBefore));
+  check('guardian portal hides MAT-G7 before class-record review and lock', !containsMatG7(parentBefore.grades));
+
   const sheetBefore = requireStatus('faculty can open the MAT-G7 gradebook sheet',
     await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
   const mariaRow = sheetBefore.rows?.find((row) => row.studentId === maria.id);
@@ -281,6 +297,15 @@ async function main() {
     }), [201]);
   check('grade lock stamps at least one saved grade row',
     Number(lockResult.locked) > 0);
+
+  const [studentGradesAfter, parentChildAfter] = await Promise.all([
+    call(mariaPortal.token, '/portal/me/grades'),
+    call(parentPortal.token, `/portal/children/${maria.id}`),
+  ]);
+  const studentAfter = requireStatus('student can read the published class record', studentGradesAfter, [200]);
+  const parentAfter = requireStatus('guardian can read the published child class record', parentChildAfter, [200]);
+  check('student portal reveals MAT-G7 only after review and complete load lock', containsMatG7(studentAfter));
+  check('guardian portal reveals MAT-G7 only after review and complete load lock', containsMatG7(parentAfter.grades));
 
   const deniedWhileLocked = await call(faculty.token, '/grading/scores', {
     method: 'POST',
