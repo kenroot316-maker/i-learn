@@ -342,6 +342,21 @@ async function main() {
   check('approval opens the class record and updates request state',
     decision.status === 'APPROVED' && Number(decision.unlocked) > 0);
 
+  const [studentGradesAfterUnlock, parentChildAfterUnlock] = await Promise.all([
+    call(mariaPortal.token, '/portal/me/grades'),
+    call(parentPortal.token, `/portal/children/${maria.id}`),
+  ]);
+  const studentAfterUnlock = requireStatus(
+    'student grade portal remains available after an approved unlock',
+    studentGradesAfterUnlock, [200]);
+  const parentAfterUnlock = requireStatus(
+    'guardian child-detail portal remains available after an approved unlock',
+    parentChildAfterUnlock, [200]);
+  check('student portal hides MAT-G7 again after approved unlock',
+    !containsMatG7(studentAfterUnlock));
+  check('guardian portal hides MAT-G7 again after approved unlock',
+    !containsMatG7(parentAfterUnlock.grades));
+
   const editAfterApproval = requireStatus('faculty can edit the gradebook after approved unlock',
     await call(faculty.token, '/grading/scores', {
       method: 'POST',
