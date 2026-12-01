@@ -456,3 +456,20 @@ The presence of the files above plus the historical hard-coded-credential findin
 6. Remove exposed artifacts from future build inputs and verify that public routes do not serve private files; where an artifact is stored in Git or deployment history, handle historical copies as potentially compromised and revoke/rotate the affected secrets rather than relying only on file deletion.
 
 No credential rotation, environment-variable change, file deletion, build-input change, public-route change, deployment, domain/alias change, production SQL write, or payment row mutation was performed in this investigation. The production domain remains on its previously verified READY deployment. Do not treat this report as confirmation that the reported credentials have already been rotated.
+
+
+## 3.12 Source archive materialization attempt from the preserved production deployment (additional read-only pass)
+
+The newest persistent Vercel sandbox snapshot for aass-redesign-preview was resumed and inspected without changing the live application. It contains the same 44,340,630-byte /vercel/aass-project.zip and the existing /vercel/aass-redesign I-LEARN rewrite workspace. The upload and tool-results folders contain analysis assets, PDFs, screenshots, and text extracts, but no second legacy source ZIP was found in the bounded filesystem inventory. Exact legacy archive-name searches in the workspace's text documentation returned no match.
+
+The production deployment file inventory confirms that both original archive entries remain present under src/download:
+- AASS_Web_Source_2026-11-09.zip (file id df210798b098088835e0037d47d97bccccf84cee)
+- AASS_Hub_V3.1_Source.zip (file id 6780acbe5e9323a04106d85fc2f0453ea619e5df)
+
+Materialization was attempted without printing the archive contents. The Vercel deployment-file-content tool truncates the base64 response for the Web Source ZIP by approximately 1,323,428 characters and the Hub v3.1 ZIP by approximately 415,016 characters. The same endpoint truncates even the smaller handover / enrollment-fix / E2E documents. Direct HTTP requests to the deployment host and the production alias for the two ZIP paths returned HTTP 403 (59-byte responses), not downloadable archive bytes.
+
+The resumed sandbox did not have a Vercel CLI executable or a Vercel/token-like environment variable available for an authenticated CLI export. No attempt was made to read environment files, use a credential from the deployment source inventory, or fetch the content of the hard-coded-credential maintenance script.
+
+**Conclusion:** the two ZIPs are demonstrably present as source files in the READY deployment inventory, but the connected Vercel interfaces available in this session cannot materialize them intact. This is a tooling/access limitation, not evidence that the archives are missing. The exact legacy source still needs an authorized complete export from the deployment/source owner or a direct upload of the original ZIP. Do not use the truncated base64 as a source archive. The 44 MB aass-project.zip remains an unrelated/unverified rewrite snapshot and must not be substituted.
+
+The temporary inspection session was stopped after the read-only checks. The persistent named sandbox and its latest snapshot were retained; no sandbox or snapshot was deleted.
