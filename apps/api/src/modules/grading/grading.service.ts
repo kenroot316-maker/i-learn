@@ -1112,7 +1112,9 @@ export class GradingService {
         );
       }
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // A request concerns the complete load, including historical enrollment
+      // rows that were locked by lock() and must be eligible for approval.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
       const lockedRows = await tx.grade.count({
         where: { ...this.gradeWhere(scope, ids), lockedAt: { not: null } },
       });
