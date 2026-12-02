@@ -277,7 +277,15 @@ export class PortalController {
       where: req.user.campusId
         ? { OR: [{ status: 'ACTIVE' }, { id: req.user.campusId }] }
         : { status: 'ACTIVE' },
-      select: { id: true, name: true, slug: true, status: true },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        status: true,
+        levelTypes: true,
+        faithFormationEnabled: true,
+        featureFlags: true,
+      },
       orderBy: { name: 'asc' },
     });
     const visible = await Promise.all(
@@ -308,7 +316,7 @@ export class PortalController {
     const campusId = requireTenantCampusId();
     return withTenant(this.prisma, campusId, async (tx) => {
       const identity = await this.resolveIdentity(tx, req.user);
-      return buildChildrenPayload(tx, identity.guardianId!);
+      return buildChildrenPayload(tx, identity.guardianId!, campusId);
     });
   }
 

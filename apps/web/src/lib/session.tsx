@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { useRouter } from 'next/navigation';
 import { campusHasFeature, type FeatureKey } from '@aass/shared';
-import { api, clearSession, getToken, setTenantId } from '@/lib/api';
+import { api, clearSession, clearTenantId, getToken, setTenantId } from '@/lib/api';
 import { homeForRole } from '@/lib/portals';
 
 export interface SessionUser {
@@ -30,6 +30,7 @@ export interface Campus {
   faithFormationEnabled: boolean;
   /** Raw `Campus.featureFlags` Json — narrowed by campusHasFeature(). */
   featureFlags?: unknown;
+  status?: 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED';
 }
 
 interface SessionState {
@@ -66,16 +67,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
-        const me = await api<SessionUser>('/auth/me');
-        const list = await api<Campus[]>('/tenancy/campuses');
+        // A parent may have a persisted destination-campus selection from an
+        // earlier session. If that membership was revoked or the campus was
+        // suspended/archived, reset only the tenant selection and recover the
+        // account's home campus; do not sign the parent out.
+        let me: SessionUser;
+        try {
+          me = await api<SessionUser>('/auth/me');
+        } catch (e) {
+          const message = (e as Error).message.toLowerCase();
+          if (!message.includes('no active access to the requested campus')) throw e;
+          clearTenantId();
+          me = await api<SessionUser>('/auth/me');
+        }
+        const campusPath = me.role === 'PARENT' ? '/portal/campuses' : '/tenancy/campuses';
+        const list = await api<Campus[]>(campusPath);
         if (cancelled) return;
         setUser(me);
         setCampuses(list);
-        // SUPER_ADMIN (and unpinned network roles) may switch campuses via the
-        // stored tenant; everyone else is pinned to their own campus.
+        // Campus roles are pinned to their account campus. Network roles may
+        // retain a chosen tenant. Parents may retain an explicitly authorized
+        // second campus so sibling records can be viewed in both contexts.
         const pinned = me.campusId ? list.find((c) => c.id === me.campusId) : undefined;
         const stored = list.find((c) => c.id === localStorage.getItem('aass.tenant'));
-        const resolved = pinned ?? stored ?? list[0] ?? null;
+        const resolved = me.role === 'PARENT'
+          ? stored ?? pinned ?? list[0] ?? null
+          : pinned ?? stored ?? list[0] ?? null;
         setActiveCampusState(resolved);
         // Persist whatever campus we resolved to, not just a pinned one: a
         // network admin signing in on a fresh device has no campusId and no

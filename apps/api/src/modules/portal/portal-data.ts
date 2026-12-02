@@ -463,9 +463,13 @@ export async function buildFaithPayload(tx: Tx, studentId: string) {
 
 /* ----------------------------- /portal/children ---------------------------- */
 
-export async function buildChildrenPayload(tx: Tx, guardianId: string) {
+export async function buildChildrenPayload(tx: Tx, guardianId: string, campusId: string) {
+  // GuardianCampusAccess makes the Guardian identity resolvable in more than
+  // one tenant. The GuardianStudent join itself has no RLS, so explicitly
+  // scope its child relation to the selected campus or a parent could receive
+  // source-campus sibling links (whose Student rows are hidden by RLS).
   const links = await tx.guardianStudent.findMany({
-    where: { guardianId },
+    where: { guardianId, student: { campusId } },
     include: { student: { select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } } } },
   });
 

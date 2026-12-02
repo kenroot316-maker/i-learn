@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+
 /**
  * Parent/child portal, excuse-letter review and notification privacy matrix.
  *
@@ -27,9 +30,10 @@ function message(response) {
   return Array.isArray(value) ? value.join('; ') : value ?? response.raw ?? '';
 }
 
-async function call(token, path, { method = 'GET', body } = {}) {
+async function call(token, path, { method = 'GET', body, tenantId } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (tenantId) headers['x-tenant-id'] = tenantId;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   const response = await fetch(API + path, {
@@ -83,7 +87,87 @@ async function main() {
     login('registrar'),
   ]);
 
+  /* ----------------------- Multi-campus parent tenant access ---------------- */
+
+  const homeCampuses = requireStatus(
+    'Luz can request her own authorized campus list',
+    await call(parent.token, '/portal/campuses'),
+    [200],
+  );
+  check('a parent without a transfer membership sees only their home campus',
+    homeCampuses.length === 1 &&
+    homeCampuses[0].id === parent.user.campusId &&
+    homeCampuses[0].status === 'ACTIVE');
+
+  const db = new pg.Client({
+    host: process.env.PGHOST ?? '127.0.0.1',
+    port: Number(process.env.PGPORT ?? 5432),
+    database: process.env.PGDATABASE ?? process.env.DB ?? 'ilearn_test',
+    user: process.env.DB_USER ?? process.env.PGUSER ?? 'postgres',
+    password: process.env.PGPASSWORD ?? 'postgres',
+    application_name: 'ilearn-parent-campus-switch-ci',
+  });
+  let campusAccessId = null;
+  let destinationCampusId = null;
+  try {
+    await db.connect();
+    const identity = await db.query(`
+      SELECT g.id AS "guardianId", c.id AS "destinationCampusId"
+      FROM "Guardian" g
+      JOIN "Campus" c ON c.slug = 'hr-north' AND c.status = 'ACTIVE'
+      WHERE g."userId" = $1
+      LIMIT 1
+    `, [parent.user.id]);
+    if (!identity.rows.length) {
+      throw new Error('Seed must contain the Luz guardian and active hr-north campus for the parent-campus switch probe.');
+    }
+    const guardianId = identity.rows[0].guardianId;
+    destinationCampusId = identity.rows[0].destinationCampusId;
+    campusAccessId = `ci_parent_access_${randomUUID().replaceAll('-', '')}`;
+
+    await db.query(`
+      INSERT INTO "GuardianCampusAccess"
+        (id, "guardianId", "userId", "campusId", "createdAt")
+      VALUES ($1,$2,$3,$4,now())
+    `, [campusAccessId, guardianId, parent.user.id, destinationCampusId]);
+
+    const authorizedCampuses = requireStatus(
+      'Luz campus picker receives home and membership-authorized campuses',
+      await call(parent.token, '/portal/campuses'),
+      [200],
+    );
+    check('the authorized campus list includes hr-main and hr-north only',
+      authorizedCampuses.some((campus) => campus.id === parent.user.campusId) &&
+      authorizedCampuses.some((campus) => campus.id === destinationCampusId) &&
+      authorizedCampuses.length === 2);
+
+    const switchedMe = requireStatus(
+      'Luz can authenticate in the explicitly granted destination campus',
+      await call(parent.token, '/auth/me', { tenantId: destinationCampusId }),
+      [200],
+    );
+    check('tenant switching preserves the parent account home-campus identity',
+      switchedMe.campusId === parent.user.campusId && switchedMe.role === 'PARENT');
+
+    const destinationChildren = requireStatus(
+      'Luz can load the parent portal in the granted campus context',
+      await call(parent.token, '/portal/children', { tenantId: destinationCampusId }),
+      [200],
+    );
+    check('the destination portal does not leak children who remain enrolled at the source campus',
+      Array.isArray(destinationChildren.children) && destinationChildren.children.length === 0);
+
+    check('Luz cannot select a campus without an active membership',
+      (await call(parent.token, '/auth/me', { tenantId: 'ci-no-membership-campus' })).status === 403);
+  } finally {
+    if (campusAccessId) {
+      await db.query('DELETE FROM "GuardianCampusAccess" WHERE id = $1', [campusAccessId]).catch(() => undefined);
+    }
+    await db.end().catch(() => undefined);
+  }
+
   /* --------------------------- Parent/child portal --------------------------- */
+
 
   const parentChildrenResponse = await call(parent.token, '/portal/children');
   const parentChildren = requireStatus('Luz can load her linked children', parentChildrenResponse, [200]);

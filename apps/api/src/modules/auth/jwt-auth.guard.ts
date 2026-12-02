@@ -101,6 +101,7 @@ export class JwtAuthGuard implements CanActivate {
             campusId: requestedCampusId,
             revokedAt: null,
             guardian: { is: { userId: account.id } },
+            campus: { is: { status: 'ACTIVE' } },
           },
           select: { id: true },
         });

@@ -93,7 +93,11 @@ export function AppShell({ portal, children }: { portal: PortalKey; children: Re
               <CampusChip
                 campuses={campuses.map((c) => ({ id: c.id, name: c.name }))}
                 activeId={activeCampus?.id ?? null}
-                switchable={user?.role === 'SUPER_ADMIN' || user?.role === 'HR_OFFICER'}
+                switchable={
+                  user?.role === 'SUPER_ADMIN' ||
+                  user?.role === 'HR_OFFICER' ||
+                  (user?.role === 'PARENT' && campuses.length > 1)
+                }
                 onSelect={setActiveCampus}
               />
               <NotificationsBell portal={portal} />

@@ -187,6 +187,7 @@ describe('JwtAuthGuard current-account validation', () => {
         campusId: 'campus-destination',
         revokedAt: null,
         guardian: { is: { userId: account.id } },
+        campus: { is: { status: 'ACTIVE' } },
       },
       select: { id: true },
     });
