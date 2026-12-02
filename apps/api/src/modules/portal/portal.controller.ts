@@ -274,7 +274,9 @@ export class PortalController {
   @Roles(Role.PARENT)
   async parentCampuses(@Req() req: { user: AuthUser }) {
     const campuses = await this.prisma.campus.findMany({
-      where: { status: 'ACTIVE' },
+      where: req.user.campusId
+        ? { OR: [{ status: 'ACTIVE' }, { id: req.user.campusId }] }
+        : { status: 'ACTIVE' },
       select: { id: true, name: true, slug: true, status: true },
       orderBy: { name: 'asc' },
     });

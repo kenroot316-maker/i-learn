@@ -146,7 +146,7 @@ function findPsql() {
 const psql = findPsql();
 if (!psql) {
   console.error(
-    'apply-rls: psql not found — cannot apply 001-rls.sql / 002-indexes.sql.\n' +
+    'apply-rls: psql not found — cannot apply 001-rls.sql / 002-indexes.sql / 003-student-transfers.sql.\n' +
       '\n' +
       'Tenant isolation (RLS) is NOT armed until these three files run. Pick ONE option:\n' +
       '\n' +
