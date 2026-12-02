@@ -49,3 +49,42 @@ jobs:
 
       - name: Build all workspaces
         run: npm run build
+
+      - name: Verify isolated Docker and PostgreSQL capability
+        shell: bash
+        env:
+          PROBE_CONTAINER: ilearn-postgres-probe-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          command -v docker >/dev/null || { echo "::error::Docker CLI is not installed on the self-hosted runner."; exit 1; }
+          docker info >/dev/null 2>&1 || { echo "::error::Docker daemon is unavailable to the self-hosted runner."; exit 1; }
+          command -v psql >/dev/null || { echo "::error::psql client is missing; install postgresql-client on the runner before full integration tests."; exit 1; }
+
+          cleanup() {
+            docker rm -f "$PROBE_CONTAINER" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run --detach --name "$PROBE_CONTAINER" --restart=no \
+            --env POSTGRES_DB=ilearn_runner_probe \
+            --env POSTGRES_USER=ilearn_probe \
+            --env POSTGRES_PASSWORD=ilearn_probe_only \
+            --publish 127.0.0.1::5432 \
+            postgres:17 >/dev/null
+
+          PORT="$(docker port "$PROBE_CONTAINER" 5432/tcp | sed 's/.*://')"
+          for attempt in $(seq 1 45); do
+            if docker exec "$PROBE_CONTAINER" pg_isready -U ilearn_probe -d ilearn_runner_probe >/dev/null 2>&1; then
+              PGPASSWORD=ilearn_probe_only psql \
+                --host 127.0.0.1 --port "$PORT" \
+                --username ilearn_probe --dbname ilearn_runner_probe \
+                --no-psqlrc --tuples-only --command 'SELECT 1' | grep -qx '1'
+              echo "Isolated PostgreSQL 17 container and host psql connectivity passed."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          docker logs "$PROBE_CONTAINER" || true
+          echo "::error::Temporary PostgreSQL container did not become ready."
+          exit 1
