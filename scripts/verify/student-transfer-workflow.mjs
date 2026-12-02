@@ -384,7 +384,19 @@ async function main() {
     check('database retains both the rejected attempt and the new open attempt',
       statusCounts.REJECTED === 1 && statusCounts.SOURCE_RELEASED === 1);
   } finally {
-    await db.end().catch(() => undefined);
+    // The transfer ledger is intentionally append-only in the application.
+    // This integration test is the only writer of transfer rows in this
+    // disposable CI database. Remove its aggregate and dependent event/packet/
+    // guardian-grant fixtures with TRUNCATE (row-level immutability triggers
+    // remain enabled) before the next suite re-seeds source Enrollments.
+    // TRUNCATE is run only through the postgres CI test connection; no runtime
+    // API path or non-disposable database uses this cleanup.
+    try {
+      await db.query('TRUNCATE TABLE "StudentTransfer" CASCADE');
+      console.log('  CLEAN  removed synthetic transfer ledger fixtures from disposable CI database');
+    } finally {
+      await db.end().catch(() => undefined);
+    }
   }
 
   console.log(`\n${passed} checks passed, ${failures.length} failed.`);
