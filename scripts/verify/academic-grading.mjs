@@ -274,6 +274,37 @@ async function main() {
   check('review queue includes the MAT-G7 class record',
     reviewQueue.items?.some((row) => row.sectionSubjectId === gradeLoadId));
 
+  // A post-review score correction must invalidate the sign-off before lock.
+  const postReviewEdit = requireStatus('faculty can correct a score before locking',
+    await call(faculty.token, '/grading/scores', {
+      method: 'POST',
+      body: {
+        loadId: gradeLoadId,
+        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 83, baseScore: 100 }],
+      },
+    }), [201]);
+  check('post-review score edit invalidates the previous registrar approval',
+    postReviewEdit.saved === 1);
+
+  const staleReviewLock = await call(faculty.token, '/grading/lock', {
+    method: 'POST',
+    body: { loadId: gradeLoadId },
+  });
+  check('a class record cannot be locked using a review invalidated by score edits',
+    staleReviewLock.status === 409);
+
+  const refreshedReview = requireStatus('registrar must review the corrected class record again',
+    await call(registrar.token, '/grading/review/reviewed', {
+      method: 'POST',
+      body: {
+        sectionSubjectId: gradeLoadId,
+        termId,
+        note: 'Re-review after a score correction.',
+      },
+    }), [201]);
+  check('re-review restores REVIEWED status after the score correction',
+    refreshedReview.status === 'REVIEWED');
+
   const lockResult = requireStatus('faculty can lock the registrar-reviewed class record',
     await call(faculty.token, '/grading/lock', {
       method: 'POST',
