@@ -842,10 +842,18 @@ export class FinanceController {
       // outstanding before either commits.
       await lockStudentLedger(tx, payment.studentId);
 
+      // A concurrent confirmation may have completed while this request
+      // waited for the student ledger lock. Only the still-PENDING receipt
+      // may settle and create allocations.
+      const current = await tx.payment.findFirst({
+        where: { id, status: PaymentStatus.PENDING },
+      });
+      if (!current) throw new ConflictException('This payment has already been processed.');
+
       // Confirming is the moment money settles — the second place an overpayment
       // could enter, since a pending row was never counted against the balance.
-      const outstanding = await outstandingBalance(tx, payment.studentId, payment.assessmentId);
-      if (payment.amount > outstanding + MONEY_EPSILON) {
+      const outstanding = await outstandingBalance(tx, current.studentId, current.assessmentId);
+      if (current.amount > outstanding + MONEY_EPSILON) {
         throw new BadRequestException(
           `Confirming this payment would exceed the outstanding balance of ${outstanding.toFixed(2)}.`,
         );
