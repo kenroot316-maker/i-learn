@@ -804,14 +804,12 @@ export class AdmissionsService {
    *   Student — campus-scoped, carrying the LRN when the family gave one; an
    *             LRN that already belongs to another learner is a 409, not a
    *             silent overwrite.
-   *   Login   — only when the application carries an email to invite. There is
-   *             no email delivery in this product yet (docs/08 §5), so the
-   *             invite is an account with an unguessable password the office
-   *             resets on first contact — and no email means no login, which
-   *             the desk sees in the audit trail, not as a failure.
-   *   Enrollment — a DRAFT seat only when a section for this level and grade
-   *             already exists in the window's school year with room. Section
-   *             assignment is the registrar's act (M6); this never invents one.
+   *   Guardian — when a guardian name is supplied, create or reuse a PARENT
+   *             account and link it to the learner. There is no email delivery
+   *             yet, so a newly issued password is unguessable and the office
+   *             must reset it at handoff.
+   *   Enrollment — a seat is assigned only when a matching section exists in
+   *             the window's school year with room; no section is invented.
    */
   private async provision(
     tx: Tx,
