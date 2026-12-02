@@ -2,7 +2,7 @@
 
 **Status:** Technical design draft for a separately reviewed implementation stage.  
 **Implementation status:** Not implemented. No finalization endpoint, RLS exception, production migration, or student movement is enabled by this document.  
-**Foundation:** `feature/student-transfer-lifecycle-2026-12-02` at `06d414555d83ed2e919c5165a41a98c2b75d610f`.
+**Foundation:** `feature/student-transfer-lifecycle-2026-12-02` at PR #50 head `4d9dfd44e725f9b7bbf6d6852bb569f6f53d7b8b`; database role and enrollment-capacity prerequisites are tracked in PRs #53 and #52.
 
 ## 1. Why finalization is a separate stage
 
@@ -13,7 +13,7 @@ The existing tenant rules make a direct campus move fail closed:
 - Student, Enrollment, Section, and AcademicYear use forced campus RLS. Their normal `USING` and `WITH CHECK` conditions require the row's `campusId` to equal `app.tenant_id`.
 - User has a special read policy for login and network accounts, but its write check still prevents a tenant-bound update from changing a user's campus to another campus.
 - The API's `withTenant` helper opens a transaction and sets `app.tenant_id` locally. It does not provide a cross-campus finalization primitive.
-- `aass_app` is a non-superuser application role and the owner of the schema/tables. `FORCE ROW LEVEL SECURITY` therefore still applies to it.
+- `aass_app` is a non-superuser, non-owner runtime role. It has only the application DML and sequence privileges; it has no database/schema/table ownership, schema `CREATE`, `TRUNCATE`, or membership in `aass_migrator`. `FORCE ROW LEVEL SECURITY` therefore applies to its tenant queries. The `aass_migrator` role owns the schema and data tables, but is not used by application requests and has no `BYPASSRLS`.
 - The current transfer trigger deliberately rejects `COMPLETED` and reserves destination-enrollment/finalization fields. Those protections must remain until a separately tested implementation replaces them.
 
 A sequence of separately committed source and destination operations is unacceptable: a failure between commits could leave a released student with no destination enrollment, or a destination enrollment without the matching source release and ledger event.
@@ -124,7 +124,7 @@ A count performed at acceptance time is not sufficient. Finalization must rechec
 
 Before enabling finalization, every Enrollment writer must use one shared capacity lock protocol. The code audit identified these paths: `EnrollmentService.create` and `batch` count then insert; `EnrollmentService.update` rechecks section moves but currently allows reactivation to `ENROLLED` without a capacity recheck; `AdmissionsService.provision` counts then creates an enrollment; and `AcademicService.updateSection` can reduce capacity without comparing it to current `ENROLLED` count. The companion capacity change introduces `lockSectionCapacityRows`, which locks affected Section rows in stable order before the count/write in manual create, batch, reassignment/reactivation, admissions auto-placement, and capacity reductions. The broader API-service scan found no fourth Enrollment writer; the other API modules only read enrollment/roster data, while `StudentTransferService.accept` performs a destination capacity preflight but does not reserve or create an Enrollment. Normal batch enrollment still respects capacity; the explicit registrar `overrideCapacity` remains a deliberate override and must never be used by transfer finalization. Keep the lock and count in one transaction, and prove both create and cross-section reassignment last-seat races with independent API transactions. If an existing section is already over capacity, do not demote or delete learners to hide it.
 
-The destination database unique key on `[studentId, academicYearId]` remains the final duplicate-enrollment guard. Translate uniqueness and capacity conflicts into safe API conflicts, with the entire transaction rolled back.
+The destination database unique key on `[studentId, academicYearId]` remains the final duplicate-enrollment guard. `AcademicYear` is campus-scoped (`campusId` is required and `[campusId, code]` is unique), so the source and destination rows for the same school-year code have different IDs. A same-school-year transfer must use the validated destination campus's `targetAcademicYearId` when creating the destination Enrollment; it must not reuse the source campus's AcademicYear ID. This allows the source `TRANSFERRED_OUT` Enrollment to remain as history while the destination campus receives its own Enrollment for that same school-year code, without weakening the one-enrollment-per-student-per-campus-year uniqueness rule. Translate uniqueness and capacity conflicts into safe API conflicts, with the entire transaction rolled back.
 
 ## 7. Records, packet, and guardian handling
 
@@ -138,7 +138,7 @@ Guardian records remain home-campus-owned. The transfer may grant the linked gua
 
 All tests run against a disposable PostgreSQL database using the same non-superuser `aass_app` role with `FORCE ROW LEVEL SECURITY`. No Neon/production database or student records are used.
 
-**Success cases:** consent-required and consent-not-required transfers; Student with no linked login; dedicated `STUDENT` login moved with the Student; linked `PARENT` login retained at home campus; multiple guardians and siblings; guardian with no portal account; existing active membership; revoked membership reactivation; correct source and destination enrollments; immutable packet hash; contiguous event sequence; atomic audit entry; idempotent retry.
+**Success cases:** consent-required and consent-not-required transfers; mid-year transfer where source and destination AcademicYear rows have the same code but distinct campus-owned IDs; Student with no linked login; dedicated `STUDENT` login moved with the Student; linked `PARENT` login retained at home campus; multiple guardians and siblings; guardian with no portal account; existing active membership; revoked membership reactivation; correct source and destination enrollments; immutable packet hash; contiguous event sequence; atomic audit entry; idempotent retry.
 
 **Authorization/RLS negatives:** wrong source tenant, destination tenant attempting to finalize, unrelated campus, wrong organization, wrong transfer ID in the transaction setting, a manually forged GUC, setting omitted, forged destination, another Student ID, another User ID, non-`STUDENT`/non-`PARENT` linked user, parent account not linked to the child's Guardian, non-ready transfer, missing guardian consent, stale Guardian–Student link, and direct SQL attempts under the ordinary runtime role.
 
