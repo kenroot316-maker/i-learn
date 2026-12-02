@@ -75,14 +75,14 @@ function asArray(value) {
   return Array.isArray(value) ? value : [];
 }
 
-async function expectDatabaseRejection(name, statement, values = []) {
-  await db.query('BEGIN');
+async function expectDatabaseRejection(database, name, statement, values = []) {
+  await database.query('BEGIN');
   try {
-    await db.query(statement, values);
-    await db.query('COMMIT');
+    await database.query(statement, values);
+    await database.query('COMMIT');
     check(name, false, 'the database accepted a forbidden transfer-ledger mutation');
   } catch (error) {
-    await db.query('ROLLBACK').catch(() => undefined);
+    await database.query('ROLLBACK').catch(() => undefined);
     check(name, true);
   }
 }
@@ -395,21 +395,25 @@ async function main() {
     // Direct database-write probes must fail even when bypassing API validation.
     // Each probe is rolled back and runs only against this disposable CI database.
     await expectDatabaseRejection(
+      db,
       'database prevents edits to the original transfer request and consent basis',
       `UPDATE "StudentTransfer" SET reason = reason || ' (forged edit)' WHERE id = $1`,
       [mariaRequest.id],
     );
     await expectDatabaseRejection(
+      db,
       'database prevents backward or skipped transfer state transitions',
       `UPDATE "StudentTransfer" SET status = 'SOURCE_RELEASED' WHERE id = $1`,
       [mariaRequest.id],
     );
     await expectDatabaseRejection(
+      db,
       'database prevents state changes that omit their matching immutable event',
       `UPDATE "StudentTransfer" SET status = 'CANCELLED' WHERE id = $1`,
       [mariaRequest.id],
     );
     await expectDatabaseRejection(
+      db,
       'database rejects gaps in the append-only transfer event sequence',
       `INSERT INTO "StudentTransferEvent"
         (id, "transferId", sequence, "eventType", "fromStatus", "toStatus",
@@ -419,6 +423,7 @@ async function main() {
       [randomUUID(), mariaRequest.id, registrar.user.id],
     );
     await expectDatabaseRejection(
+      db,
       'database rejects forged events that do not match the current workflow state',
       `INSERT INTO "StudentTransferEvent"
         (id, "transferId", sequence, "eventType", "fromStatus", "toStatus",
@@ -428,6 +433,7 @@ async function main() {
       [randomUUID(), mariaRequest.id, registrar.user.id],
     );
     await expectDatabaseRejection(
+      db,
       'database preserves event rows against direct UPDATE',
       `UPDATE "StudentTransferEvent" SET note = 'forged event edit'
        WHERE "transferId" = $1 AND sequence = 1`,
