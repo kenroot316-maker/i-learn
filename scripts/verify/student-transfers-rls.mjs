@@ -122,6 +122,10 @@ async function main() {
   const payloadText = JSON.stringify(payload);
   const digest = createHash('sha256').update(payloadText).digest('hex');
 
+  // The database trigger requires an explicit source-campus context even for
+  // this owner-managed disposable fixture insert.
+  await tenant(f.sourceCampusId);
+
   await client.query(`
     INSERT INTO "StudentTransfer"
       (id, "organizationId", "studentId", "sourceCampusId", "destinationCampusId",
