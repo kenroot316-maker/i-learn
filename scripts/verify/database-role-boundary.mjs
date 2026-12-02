@@ -79,11 +79,15 @@ async function main() {
   const owners = await admin.query(`
     SELECT
       (SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()) AS database_owner,
-      (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public') AS schema_owner
+      (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public') AS schema_owner,
+      (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'app') AS helper_schema_owner
   `);
   check('migration role owns the database and public schema',
     owners.rows[0]?.database_owner === 'aass_migrator' &&
       owners.rows[0]?.schema_owner === 'aass_migrator',
+    JSON.stringify(owners.rows[0]));
+  check('migration role owns the transfer helper schema',
+    owners.rows[0]?.helper_schema_owner === 'aass_migrator',
     JSON.stringify(owners.rows[0]));
 
   const tables = await admin.query(`
@@ -107,6 +111,7 @@ async function main() {
     SELECT
       has_schema_privilege('aass_app', 'public', 'USAGE') AS schema_usage,
       has_schema_privilege('aass_app', 'public', 'CREATE') AS schema_create,
+      has_schema_privilege('aass_app', 'app', 'CREATE') AS helper_schema_create,
       has_table_privilege('aass_app', 'public."Student"', 'SELECT') AS can_select,
       has_table_privilege('aass_app', 'public."Student"', 'INSERT') AS can_insert,
       has_table_privilege('aass_app', 'public."Student"', 'UPDATE') AS can_update,
@@ -117,6 +122,8 @@ async function main() {
   const grant = grants.rows[0];
   check('runtime has schema usage but no schema CREATE',
     grant.schema_usage && !grant.schema_create, JSON.stringify(grant));
+  check('runtime cannot create transfer helper schema functions',
+    !grant.helper_schema_create, JSON.stringify(grant));
   check('runtime has row-level DML on Student but no TRUNCATE',
     grant.can_select && grant.can_insert && grant.can_update &&
       grant.can_delete && !grant.can_truncate, JSON.stringify(grant));

@@ -164,6 +164,9 @@ jobs:
             NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
           ALTER DATABASE ilearn_test OWNER TO aass_migrator;
           ALTER SCHEMA public OWNER TO aass_migrator;
+          CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION aass_migrator;
+          ALTER SCHEMA app OWNER TO aass_migrator;
+          REVOKE CREATE ON SCHEMA app FROM PUBLIC;
           REVOKE CREATE ON SCHEMA public FROM PUBLIC;
           GRANT CONNECT ON DATABASE ilearn_test TO aass_app;
           GRANT USAGE ON SCHEMA public TO aass_app;
@@ -375,6 +378,11 @@ jobs:
           DROP SCHEMA public CASCADE;
           CREATE SCHEMA public AUTHORIZATION aass_migrator;
           REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+          -- The app schema contains only the transfer sidecar trigger helpers.
+          -- Recreate it on this disposable DB so migration role ownership is exact.
+          DROP SCHEMA IF EXISTS app CASCADE;
+          CREATE SCHEMA app AUTHORIZATION aass_migrator;
+          REVOKE CREATE ON SCHEMA app FROM PUBLIC;
           GRANT USAGE ON SCHEMA public TO aass_app;
           ALTER DEFAULT PRIVILEGES FOR ROLE aass_migrator IN SCHEMA public
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;

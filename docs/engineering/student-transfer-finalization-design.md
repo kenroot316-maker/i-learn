@@ -36,9 +36,10 @@ The database-role separation change establishes:
   only required DML and sequence privileges. It must have no ownership, no
   CREATE/TRUNCATE/DDL grants, and no membership in `aass_migrator` or any
   future transfer-executor role.
-- RLS SQL is applied by the migration identity and tenant-owned tables remain
+- RLS SQL and the StudentTransfer trigger helpers in the dedicated `app`
+  schema are owned by the migration identity. Tenant-owned tables remain
   `FORCE ROW LEVEL SECURITY`. The runtime role cannot change policies, RLS
-  flags, triggers, table ownership, or database role memberships.
+  flags, trigger helpers, table ownership, or database role memberships.
 
 The disposable PostgreSQL role-boundary matrix checks role attributes,
 database/schema/table ownership, DML grants, absence of memberships, and
