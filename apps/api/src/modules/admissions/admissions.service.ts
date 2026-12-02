@@ -878,7 +878,7 @@ export class AdmissionsService {
     const guardianName = application.guardianName?.trim() ?? '';
     const guardianEmail = application.guardianEmail?.trim().toLowerCase() ?? '';
     if (guardianName) {
-      let parentUser: { id: string; role: Role; campusId: string | null } | null = null;
+      let parentUser: { id: string; role: Role; campusId: string | null; active: boolean } | null = null;
       if (guardianEmail) {
         // Siblings can be accepted concurrently with the same guardian email.
         // Lock by normalized email (global because User.email is globally
@@ -890,7 +890,7 @@ export class AdmissionsService {
         `;
         parentUser = await tx.user.findUnique({
           where: { email: guardianEmail },
-          select: { id: true, role: true, campusId: true },
+          select: { id: true, role: true, campusId: true, active: true },
         });
         if (parentUser && parentUser.role !== Role.PARENT) {
           throw new ConflictException(
@@ -900,6 +900,11 @@ export class AdmissionsService {
         if (parentUser && parentUser.campusId !== campusId) {
           throw new ConflictException(
             'The guardian email is already registered to another campus. Ask the campus administrator to resolve the account before accepting this application.',
+          );
+        }
+        if (parentUser && !parentUser.active) {
+          throw new ConflictException(
+            'The guardian account is inactive. Ask the campus administrator to review it before accepting this application.',
           );
         }
         if (!parentUser) {
@@ -914,7 +919,7 @@ export class AdmissionsService {
               role: Role.PARENT,
               campusId,
             },
-            select: { id: true, role: true, campusId: true },
+            select: { id: true, role: true, campusId: true, active: true },
           });
         }
       }
