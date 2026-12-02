@@ -1,0 +1,453 @@
+name: I-LEARN self-hosted lifecycle and integration validation
+
+on:
+  push:
+    branches:
+      - feature/student-transfer-lifecycle-2026-12-02
+
+permissions:
+  contents: read
+
+concurrency:
+  group: i-learn-student-transfer-lifecycle-validation
+  cancel-in-progress: true
+
+jobs:
+  validation:
+    name: Full validation, disposable PostgreSQL, feature matrices, and browser checks on WSL
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 120
+    env:
+      CI: "true"
+      NODE_ENV: test
+      NEXT_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: "--max-old-space-size=3072"
+      DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public"
+      AASS_API: http://127.0.0.1:4000/v1
+      AASS_WEB: http://127.0.0.1:3000
+      API_BASE: http://127.0.0.1:4000/v1
+      AASS_PASSWORD: ChangeMe_123
+      AASS_CDP_PORT: "9222"
+      UPLOAD_DIR: /tmp/ilearn-runner-uploads
+      APP_DB_USER: aass_app
+      APP_DB_PASSWORD: aass_app_pw
+    steps:
+      - name: Checkout student-transfer lifecycle branch
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set project Node.js version
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Install locked dependencies and generate Prisma client
+        run: npm ci --no-audit --no-fund
+
+      - name: Install rootless PostgreSQL 17 binaries and psql bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOOL_DIR="$RUNNER_TEMP/ilearn-pg-tools"
+          mkdir -p "$TOOL_DIR/bin"
+          npm install --prefix "$TOOL_DIR" --no-save --no-package-lock embedded-postgres@17.12.0-beta.19
+
+          cat > "$TOOL_DIR/check-binaries.mjs" <<'NODE'
+          import { access } from 'node:fs/promises';
+          import { initdb, pg_ctl, postgres } from '@embedded-postgres/linux-x64';
+          for (const binary of [initdb, pg_ctl, postgres]) {
+            await access(binary);
+            console.log(binary);
+          }
+          NODE
+          node "$TOOL_DIR/check-binaries.mjs"
+
+          cat > "$TOOL_DIR/start.mjs" <<'NODE'
+          import EmbeddedPostgres from 'embedded-postgres';
+          import fs from 'node:fs/promises';
+
+          if (typeof process.getuid === 'function' && process.getuid() === 0) {
+            throw new Error('The self-hosted runner service is root. PostgreSQL refuses root; run the GitHub runner as a normal Linux user.');
+          }
+
+          const database = new EmbeddedPostgres({
+            databaseDir: process.env.PGDATA,
+            user: 'postgres',
+            password: 'postgres',
+            port: Number(process.env.PGPORT),
+            persistent: false,
+            autoRehydrateSymlinks: true,
+            initdbFlags: ['--encoding=UTF8', '--no-locale'],
+            postgresFlags: ['-h', '127.0.0.1', '-k', process.env.PGDATA],
+            onLog: (message) => process.stdout.write(String(message)),
+            onError: (error) => process.stderr.write(String(error) + '\n'),
+          });
+
+          await database.initialise();
+          await database.start();
+
+          const client = database.getPgClient('postgres', '127.0.0.1');
+          try {
+            await client.connect();
+            await client.query('CREATE DATABASE ilearn_test');
+          } finally {
+            await client.end().catch(() => undefined);
+          }
+
+          await fs.writeFile(process.env.PG_READY_FILE, 'ready\n', { mode: 0o600 });
+          console.log('Isolated PostgreSQL 17 is ready for the self-hosted integration suite.');
+          NODE
+
+          cat > "$TOOL_DIR/bin/psql" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec node "$GITHUB_WORKSPACE/scripts/ci/psql-bridge.mjs" "$@"
+          SH
+          chmod 0755 "$TOOL_DIR/bin/psql"
+
+          echo "$TOOL_DIR/bin" >> "$GITHUB_PATH"
+          echo "PGTOOLS_DIR=$TOOL_DIR" >> "$GITHUB_ENV"
+          echo "PSQL=$TOOL_DIR/bin/psql" >> "$GITHUB_ENV"
+          echo "PSQL_BIN=$TOOL_DIR/bin/psql" >> "$GITHUB_ENV"
+
+      - name: Start an isolated disposable PostgreSQL cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGDATA="$RUNNER_TEMP/ilearn-pg-data-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          PG_READY_FILE="$RUNNER_TEMP/ilearn-pg-ready-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          PG_PID_FILE="$RUNNER_TEMP/ilearn-pg-node-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.pid"
+          PG_LOG="$RUNNER_TEMP/ilearn-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
+          PGPORT=$((40000 + GITHUB_RUN_ID % 20000))
+
+          rm -rf "$PGDATA"
+          rm -f "$PG_READY_FILE" "$PG_PID_FILE" "$PG_LOG"
+          echo "PGDATA=$PGDATA" >> "$GITHUB_ENV"
+          echo "PG_READY_FILE=$PG_READY_FILE" >> "$GITHUB_ENV"
+          echo "PG_PID_FILE=$PG_PID_FILE" >> "$GITHUB_ENV"
+          echo "PG_LOG=$PG_LOG" >> "$GITHUB_ENV"
+          echo "PGPORT=$PGPORT" >> "$GITHUB_ENV"
+          echo "PGHOST=127.0.0.1" >> "$GITHUB_ENV"
+          echo "PGDATABASE=ilearn_test" >> "$GITHUB_ENV"
+          echo "PGUSER=postgres" >> "$GITHUB_ENV"
+          echo "PGPASSWORD=postgres" >> "$GITHUB_ENV"
+          echo "PSQL=$PGTOOLS_DIR/bin/psql" >> "$GITHUB_ENV"
+          echo "PSQL_BIN=$PGTOOLS_DIR/bin/psql" >> "$GITHUB_ENV"
+          echo "DB=ilearn_test" >> "$GITHUB_ENV"
+          echo "DB_USER=postgres" >> "$GITHUB_ENV"
+          echo "DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:$PGPORT/ilearn_test?schema=public" >> "$GITHUB_ENV"
+
+          PGDATA="$PGDATA" PGPORT="$PGPORT" PG_READY_FILE="$PG_READY_FILE" \
+            node "$PGTOOLS_DIR/start.mjs" > "$PG_LOG" 2>&1 &
+          echo $! > "$PG_PID_FILE"
+
+          ready=false
+          for attempt in $(seq 1 60); do
+            if [[ -f "$PG_READY_FILE" ]]; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$(cat "$PG_PID_FILE")" 2>/dev/null; then
+              cat "$PG_LOG"
+              echo "::error::The rootless PostgreSQL bootstrap process exited before becoming ready."
+              exit 1
+            fi
+            sleep 2
+          done
+
+          if [[ "$ready" != "true" ]]; then
+            cat "$PG_LOG"
+            echo "::error::The isolated PostgreSQL 17 cluster did not become ready."
+            exit 1
+          fi
+          echo "Disposable PostgreSQL 17 is listening on 127.0.0.1:$PGPORT."
+      - name: Validate Prisma schema
+        run: npx prisma validate --schema apps/api/prisma/schema.prisma
+
+      - name: Type-check all workspaces
+        run: npm run typecheck
+
+      - name: Run API unit tests
+        run: npm run test --workspace apps/api -- --runInBand
+
+      - name: Build shared package, API, and web app
+        run: npm run build
+
+      - name: Prepare schema in disposable self-hosted PostgreSQL
+        run: npm run db:push --workspace apps/api
+
+      - name: Seed synthetic tenants in disposable self-hosted PostgreSQL
+        run: npm run db:seed --workspace apps/api
+
+      - name: Create a least-privilege runtime database role
+        run: |
+          "$PSQL" -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
+              CREATE ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            END IF;
+          END $$;
+          ALTER ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE ilearn_test TO aass_app;
+          GRANT USAGE ON SCHEMA public TO aass_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO aass_app;
+          GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
+          SQL
+
+      - name: Apply tenant RLS policies and indexes
+        run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+
+      - name: Verify admission-table RLS denies cross-campus access
+        run: node scripts/verify/admissions-rls.mjs
+
+      - name: Verify student-transfer and guardian multi-campus RLS
+        run: node scripts/verify/student-transfers-rls.mjs
+
+      - name: Build applications with a local same-origin API proxy
+        env:
+          API_PROXY_TARGET: http://127.0.0.1:4000
+        run: npm run build
+
+      - name: Start API using the non-owner RLS-enforced database role
+        env:
+          NODE_ENV: production
+          PORT: "4000"
+          JWT_SECRET: ci-only-ilearn-jwt-secret-never-used-in-deployments-2026
+          MEDIA_SIGNING_SECRET: ci-only-ilearn-media-signing-secret-never-used-in-deployments
+          ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
+          CORS_ORIGIN: http://127.0.0.1:3000
+          PAYMENTS_MOCK: "true"
+          STORAGE_DRIVER: disk
+          UPLOAD_DIR: /tmp/ilearn-runner-uploads
+        run: |
+          mkdir -p "$UPLOAD_DIR"
+          export DATABASE_URL="postgresql://aass_app:aass_app_pw@127.0.0.1:$PGPORT/ilearn_test?schema=public"
+          npm run start --workspace apps/api > /tmp/ilearn-api.log 2>&1 &
+          echo $! > /tmp/ilearn-api.pid
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:4000/v1/health/ready; then
+              echo
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/ilearn-api.log
+          exit 1
+
+      - name: Start Next.js production server
+        env:
+          NODE_ENV: production
+          PORT: "3000"
+        run: |
+          npm run start --workspace apps/web > /tmp/ilearn-web.log 2>&1 &
+          echo $! > /tmp/ilearn-web.pid
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3000/sign-in > /dev/null; then
+              echo "Next.js is serving the production build."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/ilearn-web.log
+          exit 1
+
+      - name: Install Chrome for real client-render and interaction checks
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+          install-dependencies: false
+
+      - name: Ensure browser route coverage list is complete
+        run: node scripts/verify/browser-pass/coverage.mjs
+
+      - name: Render role portals and dynamic detail routes in Chrome
+        env:
+          AASS_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+        run: node scripts/verify/browser-pass/shots.mjs
+
+      - name: Verify modal form reachability at desktop and phone sizes
+        env:
+          AASS_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+          AASS_CDP_PORT: "9446"
+        run: node scripts/verify/browser-pass/modals.mjs
+
+      - name: Sweep all static routes for mobile horizontal overflow
+        env:
+          AASS_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+          AASS_CDP_PORT: "9448"
+        run: node scripts/verify/browser-pass/routes.mjs 400
+
+      - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
+        id: elections
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run Tasks submission, grading, ownership, and deadline matrix
+        id: tasks
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run Attendance session, scanner, deduplication, and tenant matrix
+        id: attendance
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run Admissions public-boundary, application, and review matrix
+        id: admissions
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run finance, statements, receipts, allocations, and reconciliation matrix
+        id: finance
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/finance.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run academic setup, enrollment, gradebook, and governance matrix
+        id: academic
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/academic-grading.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run Faith Formation lifecycle and campus-integrity matrix
+        id: faith
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/faith.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run family portal, excuse and notification privacy matrix
+        id: family
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run account, profile and session security matrix
+        id: security
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/user-profile-security.mjs
+
+      - name: Reset login throttle before network integration
+        run: sleep 70
+
+      - name: Verify network and tenancy administration
+        id: network
+        continue-on-error: true
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
+
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run inter-campus student-transfer lifecycle API matrix
+        id: transfers
+        continue-on-error: true
+        run: node scripts/verify/student-transfer-workflow.mjs
+
+      - name: Fail validation if any feature matrix failed
+        if: always()
+        env:
+          ELECTIONS_OUTCOME: ${{ steps.elections.outcome }}
+          TASKS_OUTCOME: ${{ steps.tasks.outcome }}
+          ATTENDANCE_OUTCOME: ${{ steps.attendance.outcome }}
+          ADMISSIONS_OUTCOME: ${{ steps.admissions.outcome }}
+          FINANCE_OUTCOME: ${{ steps.finance.outcome }}
+          ACADEMIC_OUTCOME: ${{ steps.academic.outcome }}
+          FAITH_OUTCOME: ${{ steps.faith.outcome }}
+          FAMILY_OUTCOME: ${{ steps.family.outcome }}
+          SECURITY_OUTCOME: ${{ steps.security.outcome }}
+          NETWORK_OUTCOME: ${{ steps.network.outcome }}
+          TRANSFERS_OUTCOME: ${{ steps.transfers.outcome }}
+        run: |
+          failed=0
+          for entry in \
+            "Elections:$ELECTIONS_OUTCOME" "Tasks:$TASKS_OUTCOME" \
+            "Attendance:$ATTENDANCE_OUTCOME" "Admissions:$ADMISSIONS_OUTCOME" \
+            "Finance:$FINANCE_OUTCOME" "Academic:$ACADEMIC_OUTCOME" \
+            "FaithFormation:$FAITH_OUTCOME" "FamilyPortal:$FAMILY_OUTCOME" \
+            "AccountSecurity:$SECURITY_OUTCOME" "NetworkTenancy:$NETWORK_OUTCOME" \
+            "StudentTransfers:$TRANSFERS_OUTCOME"; do
+            name="${entry%%:*}"
+            outcome="${entry#*:}"
+            echo "$name matrix: $outcome"
+            if [[ "$outcome" != "success" ]]; then failed=1; fi
+          done
+          exit "$failed"
+
+      - name: Upload browser screenshots and server logs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v4
+        with:
+          compression-level: 1
+          name: ilearn-self-hosted-integration
+          path: |
+            .browser-pass/*.png
+            .browser-pass/results.json
+            .browser-pass/browser.log
+            /tmp/ilearn-api.log
+            /tmp/ilearn-web.log
+            /tmp/ilearn-pg-${{ github.run_id }}-${{ github.run_attempt }}/server.log
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 3
+
+      - name: Stop application servers and remove disposable PostgreSQL cluster
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          for pidfile in /tmp/ilearn-api.pid /tmp/ilearn-web.pid; do
+            if [[ -f "$pidfile" ]]; then
+              kill "$(cat "$pidfile")" >/dev/null 2>&1
+              rm -f "$pidfile"
+            fi
+          done
+
+          if [[ -n "${PG_PID_FILE:-}" && -f "$PG_PID_FILE" ]]; then
+            PG_NODE_PID="$(cat "$PG_PID_FILE")"
+            kill -INT "$PG_NODE_PID" >/dev/null 2>&1
+            for attempt in $(seq 1 20); do
+              kill -0 "$PG_NODE_PID" >/dev/null 2>&1 || break
+              sleep 1
+            done
+            kill -TERM "$PG_NODE_PID" >/dev/null 2>&1 || true
+            rm -f "$PG_PID_FILE"
+          fi
+
+          case "${PGDATA:-}" in
+            "$RUNNER_TEMP"/ilearn-pg-data-*)
+              rm -rf "$PGDATA"
+              ;;
+          esac
+          rm -f "${PG_READY_FILE:-}" "${PG_LOG:-}"

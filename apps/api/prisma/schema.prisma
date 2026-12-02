@@ -593,7 +593,7 @@ model Enrollment {
   attendanceRecords AttendanceRecord[]
   grades            Grade[]
   taskSubmissions   TaskSubmission[]   @relation("EnrollmentTaskSubmissions")
-  sourceTransfer    StudentTransfer?    @relation("StudentTransferSourceEnrollment")
+  sourceTransfers   StudentTransfer[]  @relation("StudentTransferSourceEnrollment")
   destinationTransfer StudentTransfer?  @relation("StudentTransferDestinationEnrollment")
 
   @@unique([studentId, academicYearId])
@@ -2031,7 +2031,7 @@ model StudentTransfer {
   requestedByRole             Role
   idempotencyKey              String
   requestNote                 String?
-  sourceEnrollmentId          String                     @unique
+  sourceEnrollmentId          String
   sourceEnrollment            Enrollment                 @relation("StudentTransferSourceEnrollment", fields: [sourceEnrollmentId], references: [id])
   destinationEnrollmentId     String?                    @unique
   destinationEnrollment       Enrollment?                @relation("StudentTransferDestinationEnrollment", fields: [destinationEnrollmentId], references: [id])
@@ -2065,6 +2065,7 @@ model StudentTransfer {
   updatedAt                   DateTime                   @updatedAt
 
   @@unique([sourceCampusId, requestedById, idempotencyKey])
+  @@index([sourceEnrollmentId])
   @@index([studentId, status, createdAt])
   @@index([sourceCampusId, status, createdAt])
   @@index([destinationCampusId, status, createdAt])

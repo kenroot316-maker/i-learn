@@ -274,6 +274,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       items: [
         { label: 'Overview', href: '/parent', icon: 'grid' },
         { label: 'My children', href: '/parent/children', icon: 'users' },
+        { label: 'Transfer requests', href: '/parent/transfers', icon: 'clipboardCheck' },
         { label: 'Payments', href: '/parent/payments', icon: 'creditCard' },
       ],
     },

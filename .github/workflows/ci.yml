@@ -302,8 +302,7 @@ jobs:
       - name: Run family portal, excuse and notification privacy matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
 
-      # Clear the per-IP login budget before exercising temporary users and
-      # deliberate failed-password assertions in the account lifecycle matrix.
+      # Clear the per-IP login budget before the account lifecycle matrix.
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
@@ -316,9 +315,24 @@ jobs:
       - name: Verify network and tenancy administration
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
 
+      # Transfer rows/events are an immutable ledger and intentionally retain
+      # their source Enrollment foreign keys. Run this suite after all tests
+      # that reseed/wipe demo campuses, so no later demo wipe deletes history.
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run inter-campus student-transfer lifecycle API matrix
+        run: node scripts/verify/student-transfer-workflow.mjs
+
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
         run: |
+          # This is the disposable PostgreSQL service created for this job only.
+          # Rebuild its schema rather than running the demo seeder over immutable
+          # transfer history, which intentionally has restrictive foreign keys.
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 \
+            -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION postgres;'
+          npm run db:push --workspace apps/api
           npm run db:seed --workspace apps/api
           node scripts/db/apply-rls.mjs
         env:

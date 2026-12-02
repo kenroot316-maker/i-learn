@@ -94,6 +94,7 @@ export const ROUTES = [
   ['/parent/announcements', 'parent'],
   ['/parent/children', 'parent'],
   ['/parent/payments', 'parent'],
+  ['/parent/transfers', 'parent'],
   ['/student', 'student'],
   ['/student/announcements', 'student'],
   ['/student/attendance', 'student'],
