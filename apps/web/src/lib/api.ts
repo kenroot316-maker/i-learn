@@ -31,6 +31,10 @@ export function setTenantId(campusId: string): void {
   localStorage.setItem('aass.tenant', campusId);
 }
 
+export function clearTenantId(): void {
+  if (typeof window !== 'undefined') localStorage.removeItem('aass.tenant');
+}
+
 export interface ApiOptions {
   /**
    * What a 401 does. Default `redirect` (clear session, bounce to /sign-in) is
