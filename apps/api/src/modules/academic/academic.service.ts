@@ -384,12 +384,7 @@ export class AcademicService {
     if (dto.capacity !== undefined) data.capacity = dto.capacity;
     if (dto.adviserId !== undefined) data.adviserId = dto.adviserId;
 
-    let result: {
-      before: { id: string; name: string; adviserId: string | null };
-      section: Awaited<ReturnType<Prisma.TransactionClient['section']['update']>>;
-    };
-    try {
-      result = await withTenant(this.prisma, campusId, async (tx) => {
+    const result = await withTenant(this.prisma, campusId, async (tx) => {
         const locked = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT "id"
           FROM "Section"
@@ -417,11 +412,10 @@ export class AcademicService {
         if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId);
         const section = await tx.section.update({ where: { id }, data });
         return { before, section };
+      }).catch((error) => {
+        if (error instanceof NotFoundException || error instanceof ConflictException) throw error;
+        throw this.mapWriteError(error, 'Another section already uses that name for this level.');
       });
-    } catch (error) {
-      if (error instanceof NotFoundException || error instanceof ConflictException) throw error;
-      throw this.mapWriteError(error, 'Another section already uses that name for this level.');
-    }
 
     await this.record(campusId, caller, 'section.updated', 'Section', result.section.id, {
       name: result.section.name,
