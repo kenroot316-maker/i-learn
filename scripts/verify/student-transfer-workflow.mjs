@@ -276,6 +276,26 @@ async function main() {
     check('linked parent cannot probe a nonexistent transfer',
       (await call(parent.token, `/student-transfers/${randomUUID()}/guardian-view`)).status === 404);
 
+    const parentPending = requireStatus(
+      'linked parent can list pending consent requests for their own children',
+      await call(parent.token, '/student-transfers/guardian-pending'),
+      [200],
+    );
+    check('parent inbox contains Maria pending consent with only the consent summary fields',
+      Array.isArray(parentPending) &&
+      parentPending.length === 1 &&
+      parentPending[0].id === mariaRequest.id &&
+      Boolean(parentPending[0].childName) &&
+      parentPending[0].destinationCampusName &&
+      parentPending[0].reason === mariaRequestBody.reason &&
+      parentPending[0].effectiveDate === mariaRequestBody.effectiveDate &&
+      parentPending[0].canAcknowledge === true &&
+      !('studentId' in parentPending[0]) &&
+      !('sourceEnrollmentId' in parentPending[0]) &&
+      !('events' in parentPending[0]));
+    check('faculty cannot read the parent transfer-consent inbox',
+      (await call(faculty.token, '/student-transfers/guardian-pending')).status === 403);
+
     const parentAck = requireStatus(
       'linked parent can acknowledge the transfer from the home campus',
       await call(parent.token, `/student-transfers/${mariaRequest.id}/guardian-acknowledge`, {
@@ -298,6 +318,14 @@ async function main() {
       parentViewAfterAck.status === 'READY_TO_FINALIZE' &&
       Boolean(parentViewAfterAck.guardianAcknowledgedAt) &&
       parentViewAfterAck.canAcknowledge === false);
+
+    const parentPendingAfterAck = requireStatus(
+      'parent inbox reloads after acknowledgement',
+      await call(parent.token, '/student-transfers/guardian-pending'),
+      [200],
+    );
+    check('acknowledged transfer no longer appears in the pending-consent inbox',
+      Array.isArray(parentPendingAfterAck) && parentPendingAfterAck.length === 0);
 
     check('a second guardian acknowledgement cannot append a duplicate approval',
       (await call(parent.token, `/student-transfers/${mariaRequest.id}/guardian-acknowledge`, {

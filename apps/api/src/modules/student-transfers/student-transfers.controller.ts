@@ -37,6 +37,13 @@ export class StudentTransfersController {
     return this.transfers.list(requireTenantCampusId(), query);
   }
 
+  /** Parent inbox: pending consent requests for their own linked children. */
+  @Get('guardian-pending')
+  @Roles(Role.PARENT)
+  guardianPending(@Req() req: { user: AuthUser }) {
+    return this.transfers.guardianPending(requireTenantCampusId(), req.user);
+  }
+
   @Get(':id')
   @Roles(...TRANSFER_OFFICE_ROLES)
   detail(@Param('id') id: string) {

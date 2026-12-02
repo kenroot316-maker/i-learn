@@ -598,6 +598,67 @@ export class StudentTransfersService {
   }
 
   /**
+   * List only transfers awaiting consent for children linked to this parent
+   * at the student's home campus. The result is a consent inbox, not a general
+   * transfer search endpoint.
+   */
+  async guardianPending(campusId: string, caller: AuthUser) {
+    if (caller.campusId !== campusId) return [];
+
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const guardians = await tx.guardian.findMany({
+        where: { userId: caller.sub, campusId },
+        select: { children: { select: { studentId: true } } },
+      });
+      const studentIds = [...new Set(guardians.flatMap((guardian) =>
+        guardian.children.map((child) => child.studentId),
+      ))];
+      if (!studentIds.length) return [];
+
+      const transfers = await tx.studentTransfer.findMany({
+        where: {
+          sourceCampusId: campusId,
+          studentId: { in: studentIds },
+          status: StudentTransferStatus.DESTINATION_ACCEPTED,
+          guardianConsentRequired: true,
+          guardianAcknowledgedAt: null,
+        },
+        select: {
+          id: true,
+          status: true,
+          reason: true,
+          effectiveDate: true,
+          student: {
+            select: {
+              person: { select: { firstName: true, middleName: true, lastName: true } },
+            },
+          },
+          sourceCampus: { select: { name: true } },
+          destinationCampus: { select: { name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      });
+
+      return transfers.map((transfer) => ({
+        id: transfer.id,
+        childName: [
+          transfer.student.person.firstName,
+          transfer.student.person.middleName,
+          transfer.student.person.lastName,
+        ].filter(Boolean).join(' '),
+        sourceCampusName: transfer.sourceCampus.name,
+        destinationCampusName: transfer.destinationCampus.name,
+        reason: transfer.reason,
+        effectiveDate: dateKey(transfer.effectiveDate),
+        status: transfer.status,
+        guardianConsentRequired: true,
+        canAcknowledge: true,
+      }));
+    });
+  }
+
+  /**
    * Return only the proposal details a linked parent needs before acknowledging.
    * The parent remains scoped to the student's source/home campus; no office
    * event ledger, enrollment identifiers, or destination academic records are exposed.

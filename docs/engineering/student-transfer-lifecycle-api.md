@@ -16,6 +16,7 @@ The endpoints are under `/v1/student-transfers`:
 
 - `GET /` and `GET /:id` — campus office ledger and event detail.
 - `GET /:id/guardian-view` — minimal consent summary for the linked parent at the student's home campus.
+- `GET /guardian-pending` — a linked parent's pending consent inbox, limited to their own children at the home campus.
 - `POST /` — create an idempotent request from the source campus.
 - `POST /:id/source-release` — verify and release the source enrollment.
 - `POST /:id/accept` — accept with a destination-owned academic year and section.
@@ -33,6 +34,7 @@ Source-side request/release and destination-side accept/reject actions are limit
 - API responses select transfer metadata and event fields; they do not include joined Student, Enrollment, or packet payloads.
 - The linked parent remains bound to the home campus while acknowledging consent. No destination GuardianCampusAccess row is granted by this workflow.
 - The parent consent view rechecks the guardian-to-student relationship and returns only the child's display name, source/destination campus names, reason, effective date, and acknowledgement state. It omits student/enrollment identifiers and the office event ledger.
+- The parent inbox derives child IDs from the authenticated guardian-to-student links inside the home-campus RLS transaction and returns only unacknowledged `DESTINATION_ACCEPTED` requests requiring consent.
 - Missing date of birth is treated conservatively as requiring guardian acknowledgement. A known date of birth is evaluated against the transfer effective date using the under-18 threshold.
 
 ## Retry behavior and ledger retention
