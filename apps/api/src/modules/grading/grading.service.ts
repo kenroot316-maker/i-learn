@@ -522,7 +522,10 @@ export class GradingService {
             status: ClassRecordReviewStatus.REVIEWED,
           },
           data: {
-            status: ClassRecordReviewStatus.FINALIZED,
+            status: ClassRecordReviewStatus.DRAFT,
+            finalizedById: null,
+            finalizedAt: null,
+            finalizedByName: null,
             reviewedById: null,
             reviewedAt: null,
             reviewedByName: null,
