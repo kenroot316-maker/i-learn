@@ -29,6 +29,35 @@ enum Role {
   HR_OFFICER
 }
 
+enum CampusStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum StudentTransferStatus {
+  REQUESTED
+  SOURCE_RELEASED
+  DESTINATION_ACCEPTED
+  READY_TO_FINALIZE
+  COMPLETED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+enum StudentTransferEventType {
+  REQUESTED
+  SOURCE_RELEASED
+  DESTINATION_ACCEPTED
+  GUARDIAN_ACKNOWLEDGED
+  READY_TO_FINALIZE
+  COMPLETED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
 enum AcademicLevelType {
   JHS
   SHS
@@ -161,6 +190,7 @@ model Organization {
   slug      String   @unique
   createdAt DateTime @default(now())
   campuses  Campus[]
+  studentTransfers StudentTransfer[]
   users     User[]   @relation("OrgLevelUser")
 }
 
@@ -169,6 +199,7 @@ model Campus {
   organizationId        String
   organization          Organization           @relation(fields: [organizationId], references: [id])
   name                  String
+  status                CampusStatus           @default(ACTIVE)
   slug                  String                 @unique
   /// Which level types this campus operates (any mix) — drives the level-type engine.
   levelTypes            AcademicLevelType[]
@@ -191,6 +222,9 @@ model Campus {
   admissionCode         String?                @unique
   createdAt             DateTime               @default(now())
   academicYears         AcademicYear[]
+  outgoingStudentTransfers StudentTransfer[] @relation("StudentTransferSourceCampus")
+  incomingStudentTransfers StudentTransfer[] @relation("StudentTransferDestinationCampus")
+  guardianCampusAccess  GuardianCampusAccess[]
   users                 User[]                 @relation("CampusUser")
   students              Student[]
   guardians             Guardian[]
@@ -244,6 +278,7 @@ model AcademicYear {
   terms            Term[]            @relation("AYTerms")
   sections         Section[]
   enrollments      Enrollment[]
+  incomingStudentTransfers StudentTransfer[] @relation("StudentTransferTargetAcademicYear")
   admissionWindows AdmissionWindow[] @relation("AYAdmissionWindows")
 
   @@unique([campusId, code])
@@ -378,6 +413,7 @@ model User {
   photo                MediaAsset?         @relation("UserPhoto", fields: [photoAssetId], references: [id])
   student              Student?            @relation("UserStudent")
   guardian             Guardian?           @relation("UserGuardian")
+  guardianCampusAccess GuardianCampusAccess[] @relation("GuardianCampusAccessUser")
   advisedSections      Section[]           @relation("SectionAdviser")
   teachingLoads        SectionSubject[]    @relation("FacultyLoad")
   recordedAttendance   AttendanceRecord[]  @relation("AttendanceRecorder")
@@ -425,6 +461,7 @@ model Student {
   user                 User?                 @relation("UserStudent", fields: [userId], references: [id])
   createdAt            DateTime              @default(now())
   guardians            GuardianStudent[]
+  transfers             StudentTransfer[]
   enrollments          Enrollment[]
   attendanceRecords    AttendanceRecord[]
   grades               Grade[]
@@ -453,6 +490,7 @@ model Guardian {
   userId     String?           @unique
   user       User?             @relation("UserGuardian", fields: [userId], references: [id])
   children   GuardianStudent[]
+  campusAccess GuardianCampusAccess[]
 }
 
 model GuardianStudent {
@@ -482,6 +520,7 @@ model Section {
   adviser            User?               @relation("SectionAdviser", fields: [adviserId], references: [id])
   capacity           Int                 @default(40)
   enrollments        Enrollment[]
+  incomingStudentTransfers StudentTransfer[] @relation("StudentTransferTargetSection")
   loads              SectionSubject[]
   attendanceSessions AttendanceSession[]
 
@@ -554,6 +593,8 @@ model Enrollment {
   attendanceRecords AttendanceRecord[]
   grades            Grade[]
   taskSubmissions   TaskSubmission[]   @relation("EnrollmentTaskSubmissions")
+  sourceTransfer    StudentTransfer?    @relation("StudentTransferSourceEnrollment")
+  destinationTransfer StudentTransfer?  @relation("StudentTransferDestinationEnrollment")
 
   @@unique([studentId, academicYearId])
 }
@@ -1948,4 +1989,115 @@ model Notification {
 
   @@index([userId, readAt])
   @@index([campusId, createdAt])
+}
+
+
+// Transfer governance (same-organization campus transfers only).
+// Cross-tenant visibility is deliberately implemented in scripts/db/003-student-transfers.sql.
+model GuardianCampusAccess {
+  id               String           @id @default(cuid())
+  guardianId       String
+  guardian         Guardian         @relation(fields: [guardianId], references: [id])
+  userId           String
+  user             User             @relation("GuardianCampusAccessUser", fields: [userId], references: [id])
+  campusId         String
+  campus           Campus           @relation(fields: [campusId], references: [id])
+  sourceTransferId String?
+  sourceTransfer   StudentTransfer? @relation("StudentTransferGuardianAccess", fields: [sourceTransferId], references: [id])
+  createdAt        DateTime         @default(now())
+  revokedAt        DateTime?
+  revokedByUserId  String?
+
+  @@unique([guardianId, campusId])
+  @@index([userId, campusId, revokedAt])
+  @@index([campusId, revokedAt])
+}
+
+model StudentTransfer {
+  id                          String                     @id @default(cuid())
+  organizationId              String
+  organization                Organization               @relation(fields: [organizationId], references: [id])
+  studentId                   String
+  student                     Student                    @relation(fields: [studentId], references: [id])
+  sourceCampusId              String
+  sourceCampus                Campus                     @relation("StudentTransferSourceCampus", fields: [sourceCampusId], references: [id])
+  destinationCampusId         String
+  destinationCampus           Campus                     @relation("StudentTransferDestinationCampus", fields: [destinationCampusId], references: [id])
+  status                      StudentTransferStatus      @default(REQUESTED)
+  reason                      String
+  effectiveDate               DateTime                   @db.Date
+  requestedById               String
+  requestedByName             String
+  requestedByRole             Role
+  idempotencyKey              String
+  requestNote                 String?
+  sourceEnrollmentId          String                     @unique
+  sourceEnrollment            Enrollment                 @relation("StudentTransferSourceEnrollment", fields: [sourceEnrollmentId], references: [id])
+  destinationEnrollmentId     String?                    @unique
+  destinationEnrollment       Enrollment?                @relation("StudentTransferDestinationEnrollment", fields: [destinationEnrollmentId], references: [id])
+  targetAcademicYearId        String?
+  targetAcademicYear          AcademicYear?               @relation("StudentTransferTargetAcademicYear", fields: [targetAcademicYearId], references: [id])
+  targetSectionId             String?
+  targetSection               Section?                   @relation("StudentTransferTargetSection", fields: [targetSectionId], references: [id])
+  sourceReleasedAt            DateTime?
+  sourceReleasedById          String?
+  sourceReleasedByName        String?
+  sourceReleasedByRole        Role?
+  sourceDecisionNote          String?
+  destinationAcceptedAt       DateTime?
+  destinationAcceptedById     String?
+  destinationAcceptedByName   String?
+  destinationAcceptedByRole   Role?
+  destinationDecisionNote     String?
+  guardianConsentRequired     Boolean                    @default(false)
+  guardianAcknowledgedAt      DateTime?
+  guardianAcknowledgedById    String?
+  guardianAcknowledgedByName  String?
+  guardianAcknowledgementNote String?
+  finalizedAt                 DateTime?
+  finalizedById               String?
+  finalizedByName             String?
+  finalizedByRole             Role?
+  events                      StudentTransferEvent[]
+  packet                      StudentTransferPacket?
+  guardianAccessGrants        GuardianCampusAccess[]     @relation("StudentTransferGuardianAccess")
+  createdAt                   DateTime                   @default(now())
+  updatedAt                   DateTime                   @updatedAt
+
+  @@unique([sourceCampusId, requestedById, idempotencyKey])
+  @@index([studentId, status, createdAt])
+  @@index([sourceCampusId, status, createdAt])
+  @@index([destinationCampusId, status, createdAt])
+  @@index([organizationId, status])
+}
+
+model StudentTransferEvent {
+  id          String                   @id @default(cuid())
+  transferId  String
+  transfer    StudentTransfer          @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  sequence    Int
+  eventType   StudentTransferEventType
+  fromStatus  StudentTransferStatus?
+  toStatus    StudentTransferStatus
+  actorUserId String
+  actorName   String
+  actorRole   Role
+  note        String?
+  metadata    Json?
+  createdAt   DateTime                 @default(now())
+
+  @@unique([transferId, sequence])
+  @@index([transferId, createdAt])
+}
+
+model StudentTransferPacket {
+  id              String          @id @default(cuid())
+  transferId      String          @unique
+  transfer        StudentTransfer @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  schemaVersion   Int             @default(1)
+  payload         Json
+  sha256          String
+  generatedById   String
+  generatedByName String
+  generatedAt     DateTime        @default(now())
 }

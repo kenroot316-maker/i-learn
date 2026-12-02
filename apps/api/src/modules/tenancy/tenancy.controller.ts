@@ -10,8 +10,8 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { AcademicLevelType, Prisma, Role } from '@prisma/client';
-import { IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString } from 'class-validator';
+import { AcademicLevelType, CampusStatus, Prisma, Role } from '@prisma/client';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsObject, IsOptional, IsString } from 'class-validator';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
@@ -43,6 +43,11 @@ export class UpdateCampusDto {
   @IsArray()
   @IsIn(LEVEL_TYPES as unknown as string[], { each: true })
   levelTypes?: string[];
+
+  /** Campus lifecycle; ARCHIVED is terminal. */
+  @IsOptional()
+  @IsEnum(CampusStatus)
+  status?: CampusStatus;
 }
 
 @Controller('tenancy')
@@ -133,6 +138,12 @@ export class TenancyController {
     if (dto.levelTypes !== undefined) {
       data.levelTypes = dto.levelTypes as AcademicLevelType[];
     }
+    if (dto.status !== undefined) {
+      if (campus.status === CampusStatus.ARCHIVED && dto.status !== CampusStatus.ARCHIVED) {
+        throw new ForbiddenException('Archived campuses cannot be reactivated.');
+      }
+      data.status = dto.status;
+    }
 
     const updated = await this.prisma.campus.update({ where: { id }, data });
     await this.audit.write({
@@ -150,6 +161,7 @@ export class TenancyController {
             : {}),
           ...(dto.featureFlags !== undefined ? { featureFlags: 'edited' } : {}),
           ...(dto.levelTypes !== undefined ? { levelTypes: dto.levelTypes } : {}),
+          ...(dto.status !== undefined ? { status: { from: campus.status, to: dto.status } } : {}),
         },
       },
     });

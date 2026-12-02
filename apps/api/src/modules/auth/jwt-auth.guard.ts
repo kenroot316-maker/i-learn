@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../common/prisma.service';
 import { bindTenantToUser } from '../../common/tenant-context';
@@ -79,10 +79,44 @@ export class JwtAuthGuard implements CanActivate {
       name: account.name,
     } satisfies AuthUser;
 
-    // Now that the caller is known, pin the tenant to current account data.
-    // Deliberately outside the JWT verification catch: a campus mismatch must
-    // surface as 403, not be swallowed into a misleading 401.
-    bindTenantToUser(req.user as AuthUser);
+    // Parents remain campus-bound by default, but a completed transfer may
+    // grant explicit access to another campus while siblings remain at home.
+    // Verify the requested campus against GuardianCampusAccess before tenant
+    // binding. The membership table itself has FORCE RLS, so this check runs
+    // in a transaction pinned to the requested campus.
+    let bindingUser = req.user as AuthUser;
+    const requestedCampusId =
+      (req.headers['x-tenant-id'] as string | undefined)?.trim() || undefined;
+    if (
+      account.role === 'PARENT' &&
+      account.campusId &&
+      requestedCampusId &&
+      requestedCampusId !== account.campusId
+    ) {
+      const access = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.tenant_id', ${requestedCampusId}, true)`;
+        return tx.guardianCampusAccess.findFirst({
+          where: {
+            userId: account.id,
+            campusId: requestedCampusId,
+            revokedAt: null,
+            guardian: { is: { userId: account.id } },
+          },
+          select: { id: true },
+        });
+      });
+      if (!access) {
+        throw new ForbiddenException(
+          'Your guardian account has no active access to the requested campus.',
+        );
+      }
+      // Used only for tenant binding. req.user keeps the account's actual home
+      // campus so authVersion and account identity remain unchanged.
+      bindingUser = { ...bindingUser, campusId: requestedCampusId };
+    }
+
+    // A campus mismatch must surface as 403, not be swallowed into a 401.
+    bindTenantToUser(bindingUser);
     return true;
   }
 }

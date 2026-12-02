@@ -175,6 +175,8 @@ jobs:
 
       - name: Verify admission-table RLS denies cross-campus access
         run: node scripts/verify/admissions-rls.mjs
+      - name: Verify student-transfer and guardian multi-campus RLS
+        run: node scripts/verify/student-transfers-rls.mjs
 
       - name: Build applications with a local same-origin API proxy
         env:
