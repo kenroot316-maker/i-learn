@@ -79,6 +79,7 @@ jobs:
           test -x "$PG_BIN/pg_ctl"
           test -x "$PG_BIN/psql"
           echo "$PG_BIN" >> "$GITHUB_PATH"
+          echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
           "$PG_BIN/postgres" --version
 
       - name: Start an isolated disposable PostgreSQL cluster
@@ -91,7 +92,6 @@ jobs:
           mkdir -p "$PGDATA"
           echo "PGDATA=$PGDATA" >> "$GITHUB_ENV"
           echo "PGPORT=$PORT" >> "$GITHUB_ENV"
-          echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
           echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
 
           PG_RUN=()
