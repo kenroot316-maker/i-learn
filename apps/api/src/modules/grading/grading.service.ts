@@ -1639,8 +1639,10 @@ export class GradingService {
     // (including first-time parent rollup inserts), then lock this load row.
     if (scope.mapehFamily) {
       const familyKey = `${scope.sectionId}:${scope.termId}:${scope.mapehFamily.parentSubjectId}`;
-      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
-        SELECT pg_advisory_xact_lock(hashtextextended(${familyKey}, 0))
+      // Advisory lock functions return PostgreSQL void; convert the result
+      // to a boolean column so Prisma's raw-query decoder can consume it.
+      await tx.$queryRaw<Array<{ locked: boolean }>>`
+        SELECT (pg_advisory_xact_lock(hashtextextended(${familyKey}, 0)) IS NOT NULL) AS locked
       `;
     }
     await tx.$queryRaw<Array<{ id: string }>>`
