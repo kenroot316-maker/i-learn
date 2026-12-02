@@ -87,7 +87,7 @@ const connUser = process.env.PGUSER ?? (migrationConnection?.username
   ? decodeURIComponent(migrationConnection.username)
   : 'aass_migrator');
 const connDatabase = process.env.PGDATABASE ?? (migrationConnection?.pathname
-  ? decodeURIComponent(migrationConnection.pathname.replace(/^\\//, ''))
+  ? decodeURIComponent(migrationConnection.pathname.replace(/^\//, ''))
   : 'aass');
 const connPassword = process.env.PGPASSWORD ?? (migrationConnection?.password
   ? decodeURIComponent(migrationConnection.password)
