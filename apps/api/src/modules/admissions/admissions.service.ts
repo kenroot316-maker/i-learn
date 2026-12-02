@@ -830,6 +830,7 @@ export class AdmissionsService {
       guardianEmail: string | null;
       guardianPhone: string | null;
       guardianName: string | null;
+      guardianRelation: string | null;
       windowId: string;
       levelType: AcademicLevelType;
       gradeLevel: string;
@@ -868,33 +869,91 @@ export class AdmissionsService {
       throw error;
     }
 
-    // The login invite — best-effort by design, and every outcome is recorded.
-    let userId: string | null = null;
-    const email = application.guardianEmail?.trim().toLowerCase() ?? '';
-    if (email) {
-      const existing = await tx.user.findUnique({ where: { email }, select: { id: true } });
-      if (existing) {
-        userId = existing.id; // a family login already exists — link, don't duplicate
-      } else {
-        // 32 random bytes, hashed and never surfaced: the office resets it on
-        // first contact, which is what "no invite flow yet" makes honest.
-        const temporary = randomBytes(32).toString('base64url');
-        const user = await tx.user.create({
-          data: {
-            email,
-            passwordHash: bcrypt.hashSync(temporary, 10),
-            name:
-              [application.firstName, application.lastName].filter(Boolean).join(' ') ||
-              application.guardianName ||
-              'Admitted learner',
-            role: Role.STUDENT,
-            campusId,
-          },
-          select: { id: true },
+    // Parent portal provisioning follows the application fields' actual
+    // meaning: guardianEmail belongs to a PARENT account, never the learner's
+    // STUDENT login. Create/reuse a campus guardian identity and link this child.
+    const guardianName = application.guardianName?.trim() ?? '';
+    const guardianEmail = application.guardianEmail?.trim().toLowerCase() ?? '';
+    if (guardianName) {
+      let parentUser: { id: string; role: Role; campusId: string | null } | null = null;
+      if (guardianEmail) {
+        parentUser = await tx.user.findUnique({
+          where: { email: guardianEmail },
+          select: { id: true, role: true, campusId: true },
         });
-        userId = user.id;
+        if (parentUser && parentUser.role !== Role.PARENT) {
+          throw new ConflictException(
+            'The guardian email already belongs to a non-parent account. Ask the campus administrator to resolve the account before accepting this application.',
+          );
+        }
+        if (parentUser && parentUser.campusId !== campusId) {
+          throw new ConflictException(
+            'The guardian email is already registered to another campus. Ask the campus administrator to resolve the account before accepting this application.',
+          );
+        }
+        if (!parentUser) {
+          // No email delivery exists yet. The account is PARENT-scoped and has
+          // an unguessable temporary password for the office to reset at handoff.
+          const temporary = randomBytes(32).toString('base64url');
+          parentUser = await tx.user.create({
+            data: {
+              email: guardianEmail,
+              passwordHash: bcrypt.hashSync(temporary, 10),
+              name: guardianName,
+              role: Role.PARENT,
+              campusId,
+            },
+            select: { id: true, role: true, campusId: true },
+          });
+        }
       }
-      await tx.student.update({ where: { id: student.id }, data: { userId } });
+
+      let guardian = parentUser
+        ? await tx.guardian.findUnique({
+            where: { userId: parentUser.id },
+            select: { id: true, campusId: true },
+          })
+        : null;
+      if (guardian && guardian.campusId !== campusId) {
+        throw new ConflictException(
+          'The existing guardian profile is assigned to another campus.',
+        );
+      }
+      if (!guardian) {
+        const nameParts = guardianName.split(/\\s+/);
+        const firstName = nameParts.shift() || 'Guardian';
+        const lastName = nameParts.join(' ') || 'Guardian';
+        const guardianPerson = await tx.person.create({
+          data: {
+            firstName,
+            lastName,
+            email: guardianEmail || null,
+            phone: application.guardianPhone?.trim() || null,
+          },
+        });
+        guardian = await tx.guardian.create({
+          data: {
+            personId: guardianPerson.id,
+            campusId,
+            userId: parentUser?.id ?? null,
+          },
+          select: { id: true, campusId: true },
+        });
+      }
+
+      await tx.guardianStudent.upsert({
+        where: {
+          guardianId_studentId: { guardianId: guardian.id, studentId: student.id },
+        },
+        update: {
+          relationship: application.guardianRelation?.trim() || 'Guardian',
+        },
+        create: {
+          guardianId: guardian.id,
+          studentId: student.id,
+          relationship: application.guardianRelation?.trim() || 'Guardian',
+        },
+      });
     }
 
     // The draft enrollment — only into a section that already fits. Lock
