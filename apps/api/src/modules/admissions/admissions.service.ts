@@ -897,36 +897,50 @@ export class AdmissionsService {
       await tx.student.update({ where: { id: student.id }, data: { userId } });
     }
 
-    // The draft enrollment — only into a section that already fits.
+    // The draft enrollment — only into a section that already fits. Lock
+    // candidate section rows before counting seats: without this, concurrent
+    // accepts for different applications can both observe the last free seat
+    // and overfill the same section. Candidates are visited in stable order so
+    // concurrent admissions transactions acquire locks consistently.
     const window_ = await tx.admissionWindow.findFirstOrThrow({
       where: { id: application.windowId },
       select: { academicYearId: true },
     });
     if (window_.academicYearId) {
-      const section = await tx.section.findFirst({
+      const sections = await tx.section.findMany({
         where: {
           campusId,
           academicYearId: window_.academicYearId,
           levelType: application.levelType,
           gradeLevel: application.gradeLevel,
         },
-        orderBy: { name: 'asc' },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
         select: { id: true, capacity: true },
       });
-      if (section) {
+      for (const section of sections) {
+        await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id"
+          FROM "Section"
+          WHERE "id" = ${section.id} AND "campusId" = ${campusId}
+          FOR UPDATE
+        `;
+        // READ COMMITTED gives this count a fresh snapshot after the lock is
+        // acquired, including seats consumed by the transaction that just
+        // released the same section lock.
         const enrolled = await tx.enrollment.count({
           where: { sectionId: section.id, status: 'ENROLLED' },
         });
-        if (enrolled < section.capacity) {
-          await tx.enrollment.create({
-            data: {
-              campusId,
-              studentId: student.id,
-              sectionId: section.id,
-              academicYearId: window_.academicYearId,
-            },
-          });
-        }
+        if (enrolled >= section.capacity) continue;
+
+        await tx.enrollment.create({
+          data: {
+            campusId,
+            studentId: student.id,
+            sectionId: section.id,
+            academicYearId: window_.academicYearId,
+          },
+        });
+        break;
       }
     }
 
