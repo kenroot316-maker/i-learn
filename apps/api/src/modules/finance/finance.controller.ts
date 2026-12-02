@@ -942,6 +942,13 @@ export class FinanceController {
       // lock so the two serialise.
       await lockStudentLedger(tx, payment.studentId);
 
+      // A refund/void may have won the same ledger lock after our initial
+      // read. Re-read under the lock and validate the current state before
+      // changing it; otherwise this stale update could overwrite REFUNDED.
+      const current = await tx.payment.findFirst({ where: { id } });
+      if (!current) throw new NotFoundException('Payment not found');
+      assertVoidable(current.status);
+
       const voided = await tx.payment.update({
         where: { id },
         data: {
@@ -953,10 +960,10 @@ export class FinanceController {
         },
       });
       await audit(tx, campusId, req.user, 'finance.payment_voided', 'Payment', id, {
-        amount: payment.amount,
-        orNumber: payment.orNumber,
+        amount: current.amount,
+        orNumber: current.orNumber,
         reason: dto.reason,
-        studentId: payment.studentId,
+        studentId: current.studentId,
       });
       return voided;
     });
