@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build-validation:
-    name: Install, type-check, and build I-LEARN
+    name: Install, type-check, API unit tests, and build I-LEARN
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 35
     env:
@@ -50,6 +50,9 @@ jobs:
 
       - name: Type-check all workspaces
         run: npm run typecheck
+
+      - name: Run API unit tests
+        run: npm run test --workspace apps/api -- --runInBand
 
       - name: Build shared package, API, and web
         run: npm run build
