@@ -6,6 +6,7 @@ on:
       - feature/student-transfer-lifecycle-2026-12-02
       - fix/enrollment-capacity-serialization-2026-12-02
       - fix/database-role-separation-2026-12-02
+      - feature/student-transfer-office-workspace-2026-12-02
 
 permissions:
   contents: read

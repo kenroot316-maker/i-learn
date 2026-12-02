@@ -2031,6 +2031,18 @@ model StudentTransfer {
   requestedByRole             Role
   idempotencyKey              String
   requestNote                 String?
+  // Immutable cross-campus display projection. Office views never join live
+  // Student/Enrollment rows from the other campus to identify a transfer.
+  studentNameSnapshot         String?
+  studentLrnSnapshot          String?
+  sourceCampusNameSnapshot    String?
+  destinationCampusNameSnapshot String?
+  sourceSectionNameSnapshot   String?
+  sourceAcademicYearCodeSnapshot String?
+  sourceLevelSnapshot         String?
+  // Written exactly once during destination acceptance with the target IDs.
+  targetSectionNameSnapshot   String?
+  targetAcademicYearCodeSnapshot String?
   sourceEnrollmentId          String
   sourceEnrollment            Enrollment                 @relation("StudentTransferSourceEnrollment", fields: [sourceEnrollmentId], references: [id])
   destinationEnrollmentId     String?                    @unique

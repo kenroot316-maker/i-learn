@@ -152,6 +152,7 @@ async function main() {
   for (const [name, email] of [
     ['admin', 'campusadmin@aass.local'],
     ['superadmin', 'superadmin@aass.local'],
+    ['registrar', 'registrar@aass.local'],
     ['faculty', 'faculty@aass.local'],
     ['student', 'juan@aass.local'],
     ['parent', 'parent@aass.local'],
@@ -275,6 +276,30 @@ async function main() {
       expect: /Elections/,
     },
     { role: 'admin', path: '/admin/elections', label: 'admin-elections' },
+    {
+      role: 'admin',
+      path: '/admin/transfers',
+      label: 'campus-admin-transfer-office',
+      expect: /Campus transfers[\s\S]*Open requests/,
+    },
+    {
+      role: 'superadmin',
+      path: '/admin/transfers',
+      label: 'superadmin-admin-transfer-office',
+      expect: /Campus transfers[\s\S]*Open requests/,
+    },
+    {
+      role: 'registrar',
+      path: '/registrar/transfers',
+      label: 'registrar-transfer-office',
+      expect: /Campus transfers[\s\S]*Open requests/,
+    },
+    {
+      role: 'superadmin',
+      path: '/registrar/transfers',
+      label: 'superadmin-registrar-transfer-office',
+      expect: /Campus transfers[\s\S]*Open requests/,
+    },
     ids.election && { role: 'admin', path: `/admin/elections/${ids.election}`, label: 'admin-election-detail' },
     { role: 'admin', path: '/admin/attendance', label: 'admin-attendance' },
     // /notifications is a shared page, but each role must get its own

@@ -69,6 +69,17 @@ async function main() {
       source.id AS "sourceCampusId",
       destination.id AS "destinationCampusId",
       student.id AS "studentId",
+      student."lrn" AS "studentLrnSnapshot",
+      concat_ws(' ', person."firstName", person."middleName", person."lastName") AS "studentNameSnapshot",
+      source.name AS "sourceCampusNameSnapshot",
+      destination.name AS "destinationCampusNameSnapshot",
+      source_section.name AS "sourceSectionNameSnapshot",
+      source_year.code AS "sourceAcademicYearCodeSnapshot",
+      CASE
+        WHEN source_section."gradeLevel" IS NOT NULL
+          THEN source_section."levelType"::text || ' · ' || source_section."gradeLevel"
+        ELSE source_section."levelType"::text
+      END AS "sourceLevelSnapshot",
       enrollment.id AS "sourceEnrollmentId",
       guardian.id AS "guardianId",
       guardian."userId" AS "parentUserId",
@@ -82,10 +93,13 @@ async function main() {
      AND destination.id <> source.id
      AND destination.status = 'ACTIVE'
     JOIN "Student" student ON student."campusId" = source.id
+    JOIN "Person" person ON person.id = student."personId"
     JOIN "Enrollment" enrollment
       ON enrollment."studentId" = student.id
      AND enrollment."campusId" = source.id
      AND enrollment.status = 'ENROLLED'
+    JOIN "Section" source_section ON source_section.id = enrollment."sectionId"
+    JOIN "AcademicYear" source_year ON source_year.id = enrollment."academicYearId"
     JOIN "GuardianStudent" link ON link."studentId" = student.id
     JOIN "Guardian" guardian
       ON guardian.id = link."guardianId"
@@ -130,14 +144,17 @@ async function main() {
     INSERT INTO "StudentTransfer"
       (id, "organizationId", "studentId", "sourceCampusId", "destinationCampusId",
        status, reason, "effectiveDate", "requestedById", "requestedByName", "requestedByRole",
-       "idempotencyKey", "sourceEnrollmentId", "createdAt", "updatedAt")
-    VALUES ($1,$2,$3,$4,$5,'REQUESTED','Disposable CI RLS probe',CURRENT_DATE,$6,$7,$8,$9,$10,now(),now())
+       "idempotencyKey", "sourceEnrollmentId", "studentNameSnapshot", "studentLrnSnapshot",
+       "sourceCampusNameSnapshot", "destinationCampusNameSnapshot", "sourceSectionNameSnapshot",
+       "sourceAcademicYearCodeSnapshot", "sourceLevelSnapshot", "createdAt", "updatedAt")
+    VALUES ($1,$2,$3,$4,$5,'REQUESTED','Disposable CI RLS probe',CURRENT_DATE,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now(),now())
   `, [
     transferId, f.organizationId, f.studentId, f.sourceCampusId,
     f.destinationCampusId, f.requesterId, f.requesterName, f.requesterRole,
-    idempotencyKey, f.sourceEnrollmentId,
+    idempotencyKey, f.sourceEnrollmentId, f.studentNameSnapshot, f.studentLrnSnapshot,
+    f.sourceCampusNameSnapshot, f.destinationCampusNameSnapshot,
+    f.sourceSectionNameSnapshot, f.sourceAcademicYearCodeSnapshot, f.sourceLevelSnapshot,
   ]);
-
   await client.query(`
     INSERT INTO "StudentTransferEvent"
       (id, "transferId", sequence, "eventType", "toStatus",

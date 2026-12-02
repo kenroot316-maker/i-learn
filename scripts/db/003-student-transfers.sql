@@ -147,6 +147,8 @@ DECLARE
   target_section_campus text;
   target_section_year text;
   target_year_campus text;
+  target_section_name text;
+  target_year_code text;
   transition_ok boolean;
   tenant_id text;
 BEGIN
@@ -171,8 +173,14 @@ BEGIN
       OR length(btrim(coalesce(NEW."requestedById", ''))) = 0
       OR length(btrim(coalesce(NEW."requestedByName", ''))) = 0
       OR length(btrim(coalesce(NEW."idempotencyKey", ''))) = 0
+      OR length(btrim(coalesce(NEW."studentNameSnapshot", ''))) = 0
+      OR length(btrim(coalesce(NEW."sourceCampusNameSnapshot", ''))) = 0
+      OR length(btrim(coalesce(NEW."destinationCampusNameSnapshot", ''))) = 0
+      OR length(btrim(coalesce(NEW."sourceSectionNameSnapshot", ''))) = 0
+      OR length(btrim(coalesce(NEW."sourceAcademicYearCodeSnapshot", ''))) = 0
+      OR length(btrim(coalesce(NEW."sourceLevelSnapshot", ''))) = 0
     THEN
-      RAISE EXCEPTION 'StudentTransfer request details and requester identity are required';
+      RAISE EXCEPTION 'StudentTransfer request details, campus and source-placement snapshots are required';
     END IF;
 
     IF NEW."sourceReleasedAt" IS NOT NULL
@@ -187,6 +195,8 @@ BEGIN
       OR NEW."destinationDecisionNote" IS NOT NULL
       OR NEW."targetSectionId" IS NOT NULL
       OR NEW."targetAcademicYearId" IS NOT NULL
+      OR NEW."targetSectionNameSnapshot" IS NOT NULL
+      OR NEW."targetAcademicYearCodeSnapshot" IS NOT NULL
       OR NEW."guardianAcknowledgedAt" IS NOT NULL
       OR NEW."guardianAcknowledgedById" IS NOT NULL
       OR NEW."guardianAcknowledgedByName" IS NOT NULL
@@ -213,6 +223,13 @@ BEGIN
       OR NEW."reason" IS DISTINCT FROM OLD."reason"
       OR NEW."effectiveDate" IS DISTINCT FROM OLD."effectiveDate"
       OR NEW."requestNote" IS DISTINCT FROM OLD."requestNote"
+      OR NEW."studentNameSnapshot" IS DISTINCT FROM OLD."studentNameSnapshot"
+      OR NEW."studentLrnSnapshot" IS DISTINCT FROM OLD."studentLrnSnapshot"
+      OR NEW."sourceCampusNameSnapshot" IS DISTINCT FROM OLD."sourceCampusNameSnapshot"
+      OR NEW."destinationCampusNameSnapshot" IS DISTINCT FROM OLD."destinationCampusNameSnapshot"
+      OR NEW."sourceSectionNameSnapshot" IS DISTINCT FROM OLD."sourceSectionNameSnapshot"
+      OR NEW."sourceAcademicYearCodeSnapshot" IS DISTINCT FROM OLD."sourceAcademicYearCodeSnapshot"
+      OR NEW."sourceLevelSnapshot" IS DISTINCT FROM OLD."sourceLevelSnapshot"
       OR NEW."guardianConsentRequired" IS DISTINCT FROM OLD."guardianConsentRequired"
       OR NEW."createdAt" IS DISTINCT FROM OLD."createdAt"
     THEN
@@ -391,21 +408,28 @@ BEGIN
   ELSIF (
     NEW."targetSectionId" IS DISTINCT FROM OLD."targetSectionId"
     OR NEW."targetAcademicYearId" IS DISTINCT FROM OLD."targetAcademicYearId"
+    OR NEW."targetSectionNameSnapshot" IS DISTINCT FROM OLD."targetSectionNameSnapshot"
+    OR NEW."targetAcademicYearCodeSnapshot" IS DISTINCT FROM OLD."targetAcademicYearCodeSnapshot"
   ) THEN
-    SELECT "campusId", "academicYearId" INTO target_section_campus, target_section_year
+    SELECT "campusId", "academicYearId", "name"
+      INTO target_section_campus, target_section_year, target_section_name
       FROM public."Section" WHERE "id" = NEW."targetSectionId";
-    SELECT "campusId" INTO target_year_campus
+    SELECT "campusId", "code" INTO target_year_campus, target_year_code
       FROM public."AcademicYear" WHERE "id" = NEW."targetAcademicYearId";
 
     IF OLD."status"::text <> 'SOURCE_RELEASED'
       OR NEW."status"::text <> 'DESTINATION_ACCEPTED'
       OR NEW."targetSectionId" IS NULL
       OR NEW."targetAcademicYearId" IS NULL
+      OR NEW."targetSectionNameSnapshot" IS NULL
+      OR NEW."targetAcademicYearCodeSnapshot" IS NULL
       OR target_section_campus IS DISTINCT FROM NEW."destinationCampusId"
       OR target_year_campus IS DISTINCT FROM NEW."destinationCampusId"
       OR target_section_year IS DISTINCT FROM NEW."targetAcademicYearId"
+      OR NEW."targetSectionNameSnapshot" IS DISTINCT FROM target_section_name
+      OR NEW."targetAcademicYearCodeSnapshot" IS DISTINCT FROM target_year_code
     THEN
-      RAISE EXCEPTION 'Target section and academic year must belong to the destination campus during acceptance';
+      RAISE EXCEPTION 'Target section, year and frozen display snapshots must match destination records during acceptance';
     END IF;
   END IF;
 
@@ -428,8 +452,10 @@ BEGIN
       OR length(btrim(coalesce(NEW."destinationDecisionNote", ''))) = 0
       OR NEW."targetSectionId" IS NULL
       OR NEW."targetAcademicYearId" IS NULL
+      OR NEW."targetSectionNameSnapshot" IS NULL
+      OR NEW."targetAcademicYearCodeSnapshot" IS NULL
     THEN
-      RAISE EXCEPTION 'Destination acceptance actor, decision, and placement are required';
+      RAISE EXCEPTION 'Destination acceptance actor, decision, placement and frozen snapshots are required';
     END IF;
   END IF;
 

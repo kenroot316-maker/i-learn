@@ -41,6 +41,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CASES = [
   { label: 'faculty/tasks — New task', role: 'faculty@aass.local', path: '/faculty/tasks', open: 'New task' },
   { label: 'admin/users — New account', role: 'campusadmin@aass.local', path: '/admin/users', open: 'New account' },
+  {
+    label: 'admin/transfers — New transfer',
+    role: 'campusadmin@aass.local',
+    path: '/admin/transfers',
+    open: 'New transfer',
+    waitForFields: true,
+    assertLearnerSearch: true,
+  },
 ];
 
 // 900 is a tall window, 720 a browser with devtools open, and 600 what a
@@ -226,6 +234,29 @@ for (const test of CASES) {
       failures++;
       console.log(`\n${test.label} @ ${vp.w}x${vp.h}\n  !! could not open: ${clicked}`);
       continue;
+    }
+    if (test.waitForFields) {
+      let ready = false;
+      for (let attempt = 0; attempt < 24; attempt++) {
+        ready = await ev(`!!document.querySelector('[role="dialog"] input, [role="dialog"] select, [role="dialog"] textarea')`);
+        if (ready) break;
+        await sleep(150);
+      }
+      if (!ready) {
+        rows.push({ ...test, vp, note: 'transfer form fields did not become reachable after modal opened' });
+        failures++;
+        console.log(`\n${test.label} @ ${vp.w}x${vp.h}\n  !! form fields did not load`);
+        continue;
+      }
+    }
+    if (test.assertLearnerSearch) {
+      const hasSearch = await ev(`!!document.querySelector('[role="dialog"] input[placeholder="Search learner name or LRN"]')`);
+      if (!hasSearch) {
+        rows.push({ ...test, vp, note: 'learner name/LRN search input was not rendered' });
+        failures++;
+        console.log(`\n${test.label} @ ${vp.w}x${vp.h}\n  !! learner search input missing`);
+        continue;
+      }
     }
     await sleep(700); // let animate-fade-rise settle before measuring
 

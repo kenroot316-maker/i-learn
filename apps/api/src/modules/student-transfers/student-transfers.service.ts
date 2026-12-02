@@ -49,6 +49,15 @@ const TRANSFER_SELECT = {
   requestedByRole: true,
   idempotencyKey: true,
   requestNote: true,
+  studentNameSnapshot: true,
+  studentLrnSnapshot: true,
+  sourceCampusNameSnapshot: true,
+  destinationCampusNameSnapshot: true,
+  sourceSectionNameSnapshot: true,
+  sourceAcademicYearCodeSnapshot: true,
+  sourceLevelSnapshot: true,
+  targetSectionNameSnapshot: true,
+  targetAcademicYearCodeSnapshot: true,
   sourceEnrollmentId: true,
   destinationEnrollmentId: true,
   targetAcademicYearId: true,
@@ -137,6 +146,25 @@ export class StudentTransfersService {
     private readonly audit: AuditService,
   ) {}
 
+  /** Only active destination campuses in the current campus's organization. */
+  async destinations(campusId: string) {
+    const source = await this.prisma.campus.findUnique({
+      where: { id: campusId },
+      select: { id: true, organizationId: true },
+    });
+    if (!source) throw new NotFoundException('Campus not found.');
+
+    return this.prisma.campus.findMany({
+      where: {
+        organizationId: source.organizationId,
+        id: { not: source.id },
+        status: CampusStatus.ACTIVE,
+      },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
   async list(campusId: string, query: ListStudentTransfersDto) {
     return withTenant(this.prisma, campusId, (tx) =>
       tx.studentTransfer.findMany({
@@ -188,11 +216,11 @@ export class StudentTransfersService {
       const transfer = await withTenant(this.prisma, campusId, async (tx) => {
         const source = await tx.campus.findUnique({
           where: { id: campusId },
-          select: { id: true, organizationId: true, status: true },
+          select: { id: true, organizationId: true, status: true, name: true },
         });
         const destination = await tx.campus.findUnique({
           where: { id: dto.destinationCampusId },
-          select: { id: true, organizationId: true, status: true },
+          select: { id: true, organizationId: true, status: true, name: true },
         });
         if (!source || !destination) throw new NotFoundException('Source or destination campus not found.');
         if (source.id === destination.id) {
@@ -214,7 +242,8 @@ export class StudentTransfersService {
             id: true,
             campusId: true,
             status: true,
-            person: { select: { birthDate: true } },
+            lrn: true,
+            person: { select: { firstName: true, middleName: true, lastName: true, birthDate: true } },
           },
         });
         if (!student || student.campusId !== campusId) {
@@ -231,7 +260,11 @@ export class StudentTransfersService {
             campusId,
             status: EnrollmentStatus.ENROLLED,
           },
-          select: { id: true },
+          select: {
+            id: true,
+            section: { select: { name: true, levelType: true, gradeLevel: true } },
+            academicYear: { select: { code: true } },
+          },
         });
         if (!sourceEnrollment) {
           throw new ConflictException('The selected source enrollment is not currently active for this student.');
@@ -283,6 +316,19 @@ export class StudentTransfersService {
             idempotencyKey: dto.idempotencyKey,
             requestNote: dto.requestNote?.trim() || null,
             sourceEnrollmentId: sourceEnrollment.id,
+            studentNameSnapshot: [
+              student.person.firstName,
+              student.person.middleName,
+              student.person.lastName,
+            ].filter(Boolean).join(' '),
+            studentLrnSnapshot: student.lrn,
+            sourceCampusNameSnapshot: source.name,
+            destinationCampusNameSnapshot: destination.name,
+            sourceSectionNameSnapshot: sourceEnrollment.section.name,
+            sourceAcademicYearCodeSnapshot: sourceEnrollment.academicYear.code,
+            sourceLevelSnapshot: sourceEnrollment.section.gradeLevel
+              ? `${sourceEnrollment.section.levelType} · ${sourceEnrollment.section.gradeLevel}`
+              : sourceEnrollment.section.levelType,
             guardianConsentRequired: guardianConsentRequired(student.person.birthDate, effectiveDate),
           },
           select: TRANSFER_SELECT,
@@ -398,19 +444,26 @@ export class StudentTransfersService {
       const [destinationCampus, sourceCampus, targetYear, targetSection] = await Promise.all([
         tx.campus.findUnique({
           where: { id: campusId },
-          select: { id: true, organizationId: true, status: true },
+          select: { id: true, organizationId: true, status: true, name: true },
         }),
         tx.campus.findUnique({
           where: { id: current.sourceCampusId },
-          select: { id: true, organizationId: true, status: true },
+          select: { id: true, organizationId: true, status: true, name: true },
         }),
         tx.academicYear.findFirst({
           where: { id: dto.targetAcademicYearId, campusId },
-          select: { id: true },
+          select: { id: true, code: true },
         }),
         tx.section.findFirst({
           where: { id: dto.targetSectionId, campusId },
-          select: { id: true, academicYearId: true, capacity: true, name: true },
+          select: {
+            id: true,
+            academicYearId: true,
+            capacity: true,
+            name: true,
+            levelType: true,
+            gradeLevel: true,
+          },
         }),
       ]);
       if (!destinationCampus || !sourceCampus) {
@@ -457,6 +510,8 @@ export class StudentTransfersService {
           status: StudentTransferStatus.DESTINATION_ACCEPTED,
           targetAcademicYearId: targetYear.id,
           targetSectionId: targetSection.id,
+          targetSectionNameSnapshot: targetSection.name,
+          targetAcademicYearCodeSnapshot: targetYear.code,
           destinationAcceptedAt: new Date(),
           destinationAcceptedById: caller.sub,
           destinationAcceptedByName: caller.name ?? caller.email,
