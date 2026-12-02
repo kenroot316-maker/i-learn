@@ -842,8 +842,13 @@ export class AdmissionsService {
         middleName: application.middleName,
         sex: application.sex,
         birthDate: application.birthDate,
-        email: application.guardianEmail?.trim() || null,
-        phone: application.guardianPhone?.trim() || null,
+        // These contact fields belong to the guardian, not the learner. The
+        // guardian gets a distinct Person record below, linked through
+        // GuardianStudent; duplicating parent contact data on the child's
+        // identity would make the student profile misrepresent whose details
+        // they are.
+        email: null,
+        phone: null,
         address:
           [application.addressStreet, application.addressBarangay, application.addressCity, application.addressProvince]
             .map((part) => part?.trim())
