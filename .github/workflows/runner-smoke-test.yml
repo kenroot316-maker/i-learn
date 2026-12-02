@@ -1,0 +1,36 @@
+name: Self-hosted WSL runner smoke test
+
+on:
+  push:
+    branches:
+      - ops/runner-smoke-test-2026-12-02
+
+permissions:
+  contents: read
+
+jobs:
+  runner-smoke-test:
+    name: Verify WSL runner execution
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 5
+    steps:
+      - name: Verify operating system and runner environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Runner name: ${RUNNER_NAME:-unknown}"
+          echo "Operating system: $(uname -s)"
+          echo "Kernel: $(uname -r)"
+          if ! grep -qi microsoft /proc/version; then
+            echo "::error::Expected a WSL2 Linux kernel; Microsoft marker not found."
+            exit 1
+          fi
+          echo "WSL2 kernel marker: verified"
+          echo
+          echo "Memory:"
+          free -h
+          echo
+          echo "Root filesystem:"
+          df -h /
+          echo
+          echo "SELF-HOSTED RUNNER SMOKE TEST PASSED"
