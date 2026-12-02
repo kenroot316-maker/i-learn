@@ -808,8 +808,8 @@ export class AdmissionsService {
    *             account and link it to the learner. There is no email delivery
    *             yet, so a newly issued password is unguessable and the office
    *             must reset it at handoff.
-   *   Enrollment — a seat is assigned only when a matching section exists in
-   *             the window's school year with room; no section is invented.
+   *   Enrollment — the registrar assigns a section after approval in the
+   *             Enrollment workspace; ACCEPT does not create an active seat.
    */
   private async provision(
     tx: Tx,
