@@ -302,10 +302,10 @@ export class AdmissionsService {
   /* ------------------------------ the decision ----------------------------- */
 
   /**
-   * The four decisions. ACCEPT is the big one: it marks the application
-   * APPROVED and provisions the learner in the SAME transaction — Person,
-   * Student, a login when there is an email to invite, and a draft Enrollment
-   * when a section for this level already has room (docs/08 §1, decision 4).
+   * The four decisions. ACCEPT marks the application APPROVED and provisions
+   * the learner plus any supplied guardian/parent identity in the SAME
+   * transaction. Section assignment is a separate registrar action in the
+   * Enrollment workspace (docs/08 §1, decision 4).
    */
   async decide(campusId: string, id: string, dto: DecisionDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
