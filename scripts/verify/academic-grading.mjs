@@ -293,6 +293,14 @@ async function main() {
   check('a class record cannot be locked using a review invalidated by score edits',
     staleReviewLock.status === 409);
 
+  const refinalized = requireStatus('faculty must re-finalize the corrected class record',
+    await call(faculty.token, '/grading/finalize', {
+      method: 'POST',
+      body: { loadId: gradeLoadId },
+    }), [201]);
+  check('re-finalization restores FINALIZED status after the score correction',
+    refinalized.summary?.reviewStatus === 'FINALIZED');
+
   const refreshedReview = requireStatus('registrar must review the corrected class record again',
     await call(registrar.token, '/grading/review/reviewed', {
       method: 'POST',
