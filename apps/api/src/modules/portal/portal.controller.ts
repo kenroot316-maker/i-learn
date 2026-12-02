@@ -242,8 +242,14 @@ export class PortalController {
       const current = await tx.payment.findFirst({
         where: { id, status: PaymentStatus.PENDING },
       });
-      if (!current || !identity.childIds.includes(current.studentId)) {
-        throw new ConflictException('This payment has already been processed.');
+      if (!current) throw new ConflictException('This payment has already been processed.');
+
+      // A guardian link may have been revoked while this request waited for
+      // the ledger lock. Re-resolve the relationship before allowing the
+      // parent to settle a child's payment.
+      const currentIdentity = await this.resolveIdentity(tx, req.user);
+      if (!currentIdentity.childIds.includes(current.studentId)) {
+        throw new NotFoundException('Pending payment not found');
       }
 
       // Settling is where the balance actually moves, so re-check it here: a
