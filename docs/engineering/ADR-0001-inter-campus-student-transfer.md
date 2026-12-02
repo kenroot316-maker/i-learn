@@ -217,3 +217,11 @@ Do not grant the application runtime role `BYPASSRLS`, disable FORCE RLS, broade
 - RLS adversarial tests: source caller cannot change target to a third campus, cannot alter another student's campus, cannot use a cancelled/rejected transfer, and cannot read any arbitrary destination-campus data.
 - Atomic audit: injected failure after every write leaves no partial Student/User movement, destination enrollment, transfer event, or packet; successful completion has a complete immutable event chain.
 
+## Correction to the implementation-readiness review (2026-12-02)
+
+The earlier review overstated the two unique-key constraints. The `Enrollment` key is `[studentId, academicYearId]` and the `Assessment` key is the same pair, but `AcademicYear` is campus-owned and uniquely identified by its own row. A destination transfer must enroll against a destination-campus `AcademicYear` row, which has a different ID from the source-campus year. Therefore retaining the source enrollment/assessment and creating a destination enrollment/assessment for the destination's corresponding year does **not**, by itself, collide with the existing unique keys. Do not change these unique constraints merely for this transfer workflow.
+
+The required guard is instead to verify that the destination section and destination academic year belong to the destination campus, and that the student has no existing enrollment/assessment for that exact destination academic-year ID. Add integration tests for this using two different campus-owned academic-year IDs. Also add explicit relational consistency checks because the current Prisma relations do not enforce that the `campusId` on Enrollment, Section, and AcademicYear all match. Any future change to shared/global academic-year identity must revisit this analysis.
+
+The source Enrollment/Assessment remain source-campus records. Since the Student row itself changes campus, source-campus reads that join directly to Student can become hidden by Student RLS; the source-facing history path must therefore use the immutable, allow-listed transfer snapshot/packet and retain source record provenance rather than depending on a cross-tenant live Student join.
+
