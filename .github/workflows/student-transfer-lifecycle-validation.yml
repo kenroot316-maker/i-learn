@@ -22,6 +22,7 @@ jobs:
       NODE_ENV: test
       NEXT_TELEMETRY_DISABLED: "1"
       NODE_OPTIONS: "--max-old-space-size=3072"
+      DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public"
       AASS_API: http://127.0.0.1:4000/v1
       AASS_WEB: http://127.0.0.1:3000
       API_BASE: http://127.0.0.1:4000/v1
@@ -57,7 +58,7 @@ jobs:
             has_server=true
           fi
 
-          if ! "$has_server" || ! command -v psql >/dev/null 2>&1; then
+          if [[ "$has_server" != "true" ]] || ! command -v psql >/dev/null 2>&1; then
             if [[ "$(id -u)" -eq 0 ]]; then
               SUDO=()
             elif command -v sudo >/dev/null 2>&1 && sudo -n true; then
@@ -78,17 +79,20 @@ jobs:
           test -x "$PG_BIN/pg_ctl"
           test -x "$PG_BIN/psql"
           echo "$PG_BIN" >> "$GITHUB_PATH"
-          echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
           "$PG_BIN/postgres" --version
 
       - name: Start an isolated disposable PostgreSQL cluster
         shell: bash
         run: |
           set -euo pipefail
-          PGDATA="$RUNNER_TEMP/ilearn-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          PGDATA="/tmp/ilearn-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           PGSOCKET="$PGDATA"
           PORT=$((55000 + GITHUB_RUN_ID % 900))
           mkdir -p "$PGDATA"
+          echo "PGDATA=$PGDATA" >> "$GITHUB_ENV"
+          echo "PGPORT=$PORT" >> "$GITHUB_ENV"
+          echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
+          echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
 
           PG_RUN=()
           if [[ "$(id -u)" -eq 0 ]]; then
@@ -108,8 +112,6 @@ jobs:
             -v ON_ERROR_STOP=1 -c "ALTER USER postgres WITH PASSWORD 'postgres';"
           PGPASSWORD=postgres "$PG_BIN/createdb" -h 127.0.0.1 -p "$PORT" -U postgres ilearn_test
 
-          echo "PGDATA=$PGDATA" >> "$GITHUB_ENV"
-          echo "PGPORT=$PORT" >> "$GITHUB_ENV"
           echo "PGHOST=127.0.0.1" >> "$GITHUB_ENV"
           echo "PGDATABASE=ilearn_test" >> "$GITHUB_ENV"
           echo "PGUSER=postgres" >> "$GITHUB_ENV"
@@ -179,7 +181,6 @@ jobs:
         env:
           NODE_ENV: production
           PORT: "4000"
-          DATABASE_URL: postgresql://aass_app:aass_app_pw@127.0.0.1:${{ env.PGPORT }}/ilearn_test?schema=public
           JWT_SECRET: ci-only-ilearn-jwt-secret-never-used-in-deployments-2026
           MEDIA_SIGNING_SECRET: ci-only-ilearn-media-signing-secret-never-used-in-deployments
           ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
@@ -189,6 +190,7 @@ jobs:
           UPLOAD_DIR: /tmp/ilearn-runner-uploads
         run: |
           mkdir -p "$UPLOAD_DIR"
+          export DATABASE_URL="postgresql://aass_app:aass_app_pw@127.0.0.1:$PGPORT/ilearn_test?schema=public"
           npm run start --workspace apps/api > /tmp/ilearn-api.log 2>&1 &
           echo $! > /tmp/ilearn-api.pid
           for attempt in $(seq 1 90); do
@@ -319,7 +321,7 @@ jobs:
             .browser-pass/browser.log
             /tmp/ilearn-api.log
             /tmp/ilearn-web.log
-            ${{ env.PGDATA }}/server.log
+            /tmp/ilearn-pg-${{ github.run_id }}-${{ github.run_attempt }}/server.log
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 3
@@ -336,7 +338,7 @@ jobs:
             fi
           done
 
-          if [[ -n "${PGDATA:-}" && -d "$PGDATA" && "$PGDATA" == "$RUNNER_TEMP"/ilearn-pg-* ]]; then
+          if [[ -n "${PGDATA:-}" && -d "$PGDATA" && "$PGDATA" == /tmp/ilearn-pg-* ]]; then
             PG_RUN=()
             if [[ "$(id -u)" -eq 0 ]]; then PG_RUN=(runuser -u postgres --); fi
             "${PG_RUN[@]}" "$PG_BIN/pg_ctl" -D "$PGDATA" -m fast -w stop >/dev/null 2>&1
