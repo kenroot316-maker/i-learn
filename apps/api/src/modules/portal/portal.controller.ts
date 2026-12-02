@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Body,
   Controller,
   ForbiddenException,
@@ -234,17 +235,28 @@ export class PortalController {
       // outstanding before either commits.
       await lockStudentLedger(tx, payment.studentId);
 
+      // Another confirmation path (the finance desk or a concurrent parent
+      // request) may have completed while this request waited for the ledger
+      // lock. Re-read under the lock so stale PENDING state cannot confirm or
+      // allocate the same receipt twice.
+      const current = await tx.payment.findFirst({
+        where: { id, status: PaymentStatus.PENDING },
+      });
+      if (!current || !identity.childIds.includes(current.studentId)) {
+        throw new ConflictException('This payment has already been processed.');
+      }
+
       // Settling is where the balance actually moves, so re-check it here: a
       // pending row was never counted, and several could have been opened.
-      const outstanding = await outstandingBalance(tx, payment.studentId, payment.assessmentId);
-      if (payment.amount > outstanding + MONEY_EPSILON) {
+      const outstanding = await outstandingBalance(tx, current.studentId, current.assessmentId);
+      if (current.amount > outstanding + MONEY_EPSILON) {
         throw new BadRequestException(
           `Confirming this payment would exceed the outstanding balance of ${outstanding.toFixed(2)}.`,
         );
       }
 
       const confirmed = await tx.payment.update({
-        where: { id: payment.id },
+        where: { id: current.id },
         data: { status: PaymentStatus.CONFIRMED },
       });
       // Auto-allocation (v2.1) — same rule as the finance desk's confirm: the
@@ -252,7 +264,7 @@ export class PortalController {
       // outstanding fee lines, inside this same transaction. (Finance-owned
       // helper; this call keeps the demo-gateway flow's statement consistent.)
       await allocateConfirmedPayment(tx, campusId, confirmed);
-      await audit(tx, campusId, req.user, 'payment.confirmed', 'Payment', payment.id, {
+      await audit(tx, campusId, req.user, 'payment.confirmed', 'Payment', current.id, {
         orNumber: confirmed.orNumber,
         amount: confirmed.amount,
         method: confirmed.method,
