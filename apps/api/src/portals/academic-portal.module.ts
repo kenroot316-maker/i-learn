@@ -4,6 +4,7 @@ import { AdmissionsModule } from '../modules/admissions/admissions.module';
 import { AttendanceModule } from '../modules/attendance/attendance.module';
 import { EnrollmentModule } from '../modules/enrollment/enrollment.module';
 import { GradingModule } from '../modules/grading/grading.module';
+import { StudentTransfersModule } from '../modules/student-transfers/student-transfers.module';
 
 /**
  * AGENT-ACADEMIC owns this file: register your modules (academic, enrollment,
@@ -15,6 +16,6 @@ import { GradingModule } from '../modules/grading/grading.module';
  * (/v1/admissions/public/*) and the registrar review desk (/v1/admissions/*).
  */
 @Module({
-  imports: [AcademicModule, AdmissionsModule, EnrollmentModule, AttendanceModule, GradingModule],
+  imports: [AcademicModule, AdmissionsModule, EnrollmentModule, AttendanceModule, GradingModule, StudentTransfersModule],
 })
 export class AcademicPortalModule {}
