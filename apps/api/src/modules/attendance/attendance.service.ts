@@ -332,7 +332,7 @@ export class AttendanceService {
    * exists, otherwise the most severe subject mark of that day; each cell
    * reports which of the two it came from so the printed form is auditable.
    */
-  async sf2(campusId: string, query: Sf2QueryDto) {
+  async sf2(campusId: string, query: Sf2QueryDto, caller: AuthUser) {
     return withTenant(this.prisma, campusId, async (tx) => {
       const section = await tx.section.findUnique({
         where: { id: query.sectionId },
@@ -343,6 +343,19 @@ export class AttendanceService {
         },
       });
       if (!section) throw new NotFoundException('Section not found');
+
+      // A faculty member may print SF2 only for a section they advise or
+      // teach. Campus-wide readers are already constrained by the controller
+      // role guard; tenant RLS alone is not a section-level authorization rule.
+      if (caller.role === Role.FACULTY) {
+        const assignedLoad = await tx.sectionSubject.findFirst({
+          where: { sectionId: query.sectionId, facultyId: caller.sub },
+          select: { id: true },
+        });
+        if (section.adviserId !== caller.sub && !assignedLoad) {
+          throw new ForbiddenException('You can only view attendance for your assigned classes.');
+        }
+      }
 
       const { start, end, days } = monthRange(query.month);
       const enrollments = await tx.enrollment.findMany({
