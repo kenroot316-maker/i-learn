@@ -102,6 +102,7 @@ const client = new pg.Client({
 
 function printable(value) {
   if (value === null || value === undefined) return '';
+  if (typeof value === 'boolean') return value ? 't' : 'f';
   if (value instanceof Date) return value.toISOString();
   if (Buffer.isBuffer(value)) return value.toString('hex');
   if (Array.isArray(value)) return `{${value.map((item) => String(item ?? '')).join(',')}}`;

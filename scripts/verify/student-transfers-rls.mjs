@@ -194,6 +194,28 @@ async function main() {
     await rowCount('SELECT count(*)::int AS n FROM "Guardian" WHERE id=$1', [f.guardianId]) === 0 &&
     await rowCount('SELECT count(*)::int AS n FROM "GuardianCampusAccess" WHERE id=$1', [accessId]) === 0);
 
+  // RLS shares the transfer aggregate across campuses; it must not delegate actions.
+  await tenant(f.destinationCampusId);
+  await expectSqlError(
+    'destination tenant cannot perform source-campus release',
+    `UPDATE "StudentTransfer"
+       SET status = 'SOURCE_RELEASED', "sourceReleasedAt" = now(),
+           "sourceReleasedById" = $2, "sourceReleasedByName" = $3,
+           "sourceReleasedByRole" = $4, "sourceDecisionNote" = 'Forged source release'
+     WHERE id = $1`,
+    [transferId, f.requesterId, f.requesterName, f.requesterRole],
+    'P0001',
+  );
+  await tenant(f.sourceCampusId);
+  await expectSqlError(
+    'source tenant cannot perform destination rejection',
+    `UPDATE "StudentTransfer"
+       SET status = 'REJECTED', "destinationDecisionNote" = 'Forged destination rejection'
+     WHERE id = $1`,
+    [transferId],
+    'P0001',
+  );
+
   // Negative controls: cross-campus membership inserts, identity rewrites,
   // invalid direct completion, and event/packet edits are refused.
   await tenant(f.sourceCampusId);

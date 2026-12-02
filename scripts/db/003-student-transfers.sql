@@ -148,12 +148,21 @@ DECLARE
   target_section_year text;
   target_year_campus text;
   transition_ok boolean;
+  tenant_id text;
 BEGIN
+  tenant_id := NULLIF(current_setting('app.tenant_id', true), '');
+  IF tenant_id IS NULL THEN
+    RAISE EXCEPTION 'StudentTransfer mutations require an active campus tenant';
+  END IF;
+
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'StudentTransfer rows are retained as the transfer ledger';
   END IF;
 
   IF TG_OP = 'INSERT' THEN
+    IF tenant_id IS DISTINCT FROM NEW."sourceCampusId" THEN
+      RAISE EXCEPTION 'A transfer request must be created in its source-campus context';
+    END IF;
     IF NEW."status"::text <> 'REQUESTED' THEN
       RAISE EXCEPTION 'A new StudentTransfer must start in REQUESTED';
     END IF;
@@ -290,6 +299,45 @@ BEGIN
     THEN
       RAISE EXCEPTION 'Destination decision note can only be set at acceptance, rejection, or cancellation';
     END IF;
+    IF NEW."sourceDecisionNote" IS DISTINCT FROM OLD."sourceDecisionNote"
+      AND tenant_id IS DISTINCT FROM OLD."sourceCampusId" THEN
+      RAISE EXCEPTION 'Source decision notes must be written in the source-campus context';
+    END IF;
+    IF NEW."destinationDecisionNote" IS DISTINCT FROM OLD."destinationDecisionNote"
+      AND tenant_id IS DISTINCT FROM OLD."destinationCampusId" THEN
+      RAISE EXCEPTION 'Destination decision notes must be written in the destination-campus context';
+    END IF;
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND NEW."status" IS DISTINCT FROM OLD."status" THEN
+    CASE
+      WHEN OLD."status"::text = 'REQUESTED' AND NEW."status"::text = 'SOURCE_RELEASED' THEN
+        IF tenant_id IS DISTINCT FROM OLD."sourceCampusId" THEN
+          RAISE EXCEPTION 'Source release must be performed in the source-campus context';
+        END IF;
+      WHEN OLD."status"::text = 'SOURCE_RELEASED' AND NEW."status"::text = 'DESTINATION_ACCEPTED' THEN
+        IF tenant_id IS DISTINCT FROM OLD."destinationCampusId" THEN
+          RAISE EXCEPTION 'Destination acceptance must be performed in the destination-campus context';
+        END IF;
+      WHEN OLD."status"::text IN ('REQUESTED', 'SOURCE_RELEASED') AND NEW."status"::text = 'REJECTED' THEN
+        IF tenant_id IS DISTINCT FROM OLD."destinationCampusId" THEN
+          RAISE EXCEPTION 'Transfer rejection must be performed in the destination-campus context';
+        END IF;
+      WHEN OLD."status"::text = 'DESTINATION_ACCEPTED' AND NEW."status"::text = 'READY_TO_FINALIZE' THEN
+        IF OLD."guardianConsentRequired" THEN
+          IF tenant_id IS DISTINCT FROM OLD."sourceCampusId" THEN
+            RAISE EXCEPTION 'Guardian acknowledgement must be recorded in the source-campus context';
+          END IF;
+        ELSIF tenant_id IS DISTINCT FROM OLD."destinationCampusId" THEN
+          RAISE EXCEPTION 'Approval without guardian consent must be completed in the destination-campus context';
+        END IF;
+      WHEN NEW."status"::text IN ('CANCELLED', 'EXPIRED') THEN
+        IF tenant_id NOT IN (OLD."sourceCampusId", OLD."destinationCampusId") THEN
+          RAISE EXCEPTION 'Transfer cancellation or expiry requires a participating-campus context';
+        END IF;
+      ELSE
+        RAISE EXCEPTION 'Unsupported student-transfer lifecycle transition';
+    END CASE;
   END IF;
 
   IF NEW."sourceCampusId" = NEW."destinationCampusId" THEN

@@ -87,6 +87,22 @@ async function expectDatabaseRejection(database, name, statement, values = []) {
   }
 }
 
+async function expectTenantDatabaseRejection(database, tenantId, name, statement, values, expectedMessage) {
+  await database.query('BEGIN');
+  try {
+    await database.query('SET LOCAL ROLE "aass_app"');
+    await database.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await database.query(statement, values);
+    await database.query('COMMIT');
+    check(name, false, 'the database accepted a lifecycle action from the wrong campus');
+  } catch (error) {
+    await database.query('ROLLBACK').catch(() => undefined);
+    const message = String(error?.message ?? error);
+    check(name, error?.code === 'P0001' && message.includes(expectedMessage),
+      `expected tenant-bound trigger rejection containing "${expectedMessage}", got ${error?.code}: ${message}`);
+  }
+}
+
 async function main() {
   console.log('\nI-LEARN inter-campus student-transfer lifecycle integration matrix');
 
@@ -264,6 +280,19 @@ async function main() {
       accepted.targetSectionId === maria.targetSectionId &&
       accepted.targetAcademicYearId === maria.targetAcademicYearId &&
       accepted.guardianConsentRequired === true);
+
+    await expectTenantDatabaseRejection(
+      db,
+      maria.destinationCampusId,
+      'destination tenant cannot forge the source-campus guardian acknowledgement',
+      `UPDATE "StudentTransfer"
+         SET status = 'READY_TO_FINALIZE', "guardianAcknowledgedAt" = now(),
+             "guardianAcknowledgedById" = $2, "guardianAcknowledgedByName" = 'Forged guardian',
+             "guardianAcknowledgementNote" = 'Forged acknowledgement'
+       WHERE id = $1`,
+      [mariaRequest.id, parent.user.id],
+      'Guardian acknowledgement must be recorded in the source-campus context',
+    );
 
     const parentView = requireStatus(
       'linked parent can read the consent summary for their own child',

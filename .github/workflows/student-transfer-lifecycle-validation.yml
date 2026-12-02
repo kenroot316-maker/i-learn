@@ -290,72 +290,126 @@ jobs:
         run: node scripts/verify/browser-pass/routes.mjs 400
 
       - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
+        id: elections
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
 
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
       - name: Run Tasks submission, grading, ownership, and deadline matrix
+        id: tasks
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
 
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
       - name: Run Attendance session, scanner, deduplication, and tenant matrix
+        id: attendance
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
 
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
       - name: Run Admissions public-boundary, application, and review matrix
+        id: admissions
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
 
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
       - name: Run finance, statements, receipts, allocations, and reconciliation matrix
+        id: finance
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/finance.mjs
 
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
       - name: Run academic setup, enrollment, gradebook, and governance matrix
+        id: academic
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/academic-grading.mjs
 
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
       - name: Run Faith Formation lifecycle and campus-integrity matrix
+        id: faith
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/faith.mjs
 
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
       - name: Run family portal, excuse and notification privacy matrix
+        id: family
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
 
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
       - name: Run account, profile and session security matrix
+        id: security
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/user-profile-security.mjs
 
       - name: Reset login throttle before network integration
         run: sleep 70
 
       - name: Verify network and tenancy administration
+        id: network
+        continue-on-error: true
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
 
       - name: Let the shared login rate-limit window reset
         run: sleep 65
 
       - name: Run inter-campus student-transfer lifecycle API matrix
+        id: transfers
+        continue-on-error: true
         run: node scripts/verify/student-transfer-workflow.mjs
+
+      - name: Fail validation if any feature matrix failed
+        if: always()
+        env:
+          ELECTIONS_OUTCOME: ${{ steps.elections.outcome }}
+          TASKS_OUTCOME: ${{ steps.tasks.outcome }}
+          ATTENDANCE_OUTCOME: ${{ steps.attendance.outcome }}
+          ADMISSIONS_OUTCOME: ${{ steps.admissions.outcome }}
+          FINANCE_OUTCOME: ${{ steps.finance.outcome }}
+          ACADEMIC_OUTCOME: ${{ steps.academic.outcome }}
+          FAITH_OUTCOME: ${{ steps.faith.outcome }}
+          FAMILY_OUTCOME: ${{ steps.family.outcome }}
+          SECURITY_OUTCOME: ${{ steps.security.outcome }}
+          NETWORK_OUTCOME: ${{ steps.network.outcome }}
+          TRANSFERS_OUTCOME: ${{ steps.transfers.outcome }}
+        run: |
+          failed=0
+          for entry in \
+            "Elections:$ELECTIONS_OUTCOME" "Tasks:$TASKS_OUTCOME" \
+            "Attendance:$ATTENDANCE_OUTCOME" "Admissions:$ADMISSIONS_OUTCOME" \
+            "Finance:$FINANCE_OUTCOME" "Academic:$ACADEMIC_OUTCOME" \
+            "FaithFormation:$FAITH_OUTCOME" "FamilyPortal:$FAMILY_OUTCOME" \
+            "AccountSecurity:$SECURITY_OUTCOME" "NetworkTenancy:$NETWORK_OUTCOME" \
+            "StudentTransfers:$TRANSFERS_OUTCOME"; do
+            name="${entry%%:*}"
+            outcome="${entry#*:}"
+            echo "$name matrix: $outcome"
+            if [[ "$outcome" != "success" ]]; then failed=1; fi
+          done
+          exit "$failed"
 
       - name: Upload browser screenshots and server logs
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
+          compression-level: 1
           name: ilearn-self-hosted-integration
           path: |
             .browser-pass/*.png

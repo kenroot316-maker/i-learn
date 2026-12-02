@@ -202,11 +202,12 @@ const ctx = {}; // resolved fixtures
 
 async function signIn() {
   for (const email of [
-    'superadmin', 'campusadmin', 'registrar', 'faculty', 'faculty2',
-    'maria', 'juan', 'angel', 'parent', 'parent2', 'northadmin',
+    'superadmin', 'registrar', 'faculty', 'faculty2',
+    'maria', 'juan', 'parent', 'parent2', 'northadmin',
   ]) {
     const result = await login(email);
     session[email] = { token: result.accessToken, user: result.user };
+    console.log(`  authenticated fixture account: ${email}`);
   }
 }
 
