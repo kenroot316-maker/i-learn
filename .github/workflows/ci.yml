@@ -324,6 +324,12 @@ jobs:
       - name: Run inter-campus student-transfer lifecycle API matrix
         run: node scripts/verify/student-transfer-workflow.mjs
 
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Verify enrollment capacity locking and lifecycle safety
+        run: node scripts/verify/enrollment-capacity.mjs
+
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
         run: |
