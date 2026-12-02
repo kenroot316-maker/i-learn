@@ -202,6 +202,7 @@ export class EnrollmentService {
       if (duplicate) {
         throw new ConflictException('This learner already has an enrollment for that school year.');
       }
+      await this.lockSectionCapacity(tx, campusId, section.id);
       await this.assertCapacity(tx, section, 1);
       const row = await tx.enrollment.create({
         data: { campusId, studentId: dto.studentId, sectionId: section.id, academicYearId },
@@ -222,6 +223,7 @@ export class EnrollmentService {
   async batch(campusId: string, dto: BatchEnrollDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const section = await this.loadSection(tx, dto.sectionId);
+      await this.lockSectionCapacity(tx, campusId, section.id);
       const academicYearId = dto.academicYearId ?? section.academicYearId;
       if (academicYearId !== section.academicYearId) {
         throw new BadRequestException('That section belongs to another school year.');
@@ -301,9 +303,21 @@ export class EnrollmentService {
             'A learner can only move between sections of the same school year.',
           );
         }
-        await this.assertCapacity(tx, section, 1);
+        const targetStatus = dto.status ?? enrollment.status;
+        if (targetStatus === EnrollmentStatus.ENROLLED) {
+          await this.lockSectionCapacity(tx, campusId, section.id);
+          await this.assertCapacity(tx, section, 1);
+        }
         data.sectionId = section.id;
         movedTo = section;
+      } else if (
+        dto.status === EnrollmentStatus.ENROLLED &&
+        enrollment.status !== EnrollmentStatus.ENROLLED
+      ) {
+        // Reactivating a dropped/transferred record consumes a seat just like
+        // creating a new enrollment; it must not bypass section capacity.
+        await this.lockSectionCapacity(tx, campusId, enrollment.sectionId);
+        await this.assertCapacity(tx, enrollment.section, 1);
       }
       if (dto.status) data.status = dto.status;
 
@@ -527,6 +541,20 @@ export class EnrollmentService {
     });
     if (!section) throw new NotFoundException('Section not found');
     return section;
+  }
+
+  private async lockSectionCapacity(
+    tx: Tx,
+    campusId: string,
+    sectionId: string,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id"
+      FROM "Section"
+      WHERE "id" = ${sectionId} AND "campusId" = ${campusId}
+      FOR UPDATE
+    `;
+    if (!rows.length) throw new NotFoundException('Section not found');
   }
 
   private async assertCapacity(tx: Tx, section: SectionRow, incoming: number): Promise<void> {
