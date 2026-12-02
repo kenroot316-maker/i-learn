@@ -325,6 +325,14 @@ export class EnrollmentService {
             'A learner can only move between sections of the same school year.',
           );
         }
+        if (
+          initialSection.levelType !== enrollment.section.levelType ||
+          initialSection.gradeLevel !== enrollment.section.gradeLevel
+        ) {
+          throw new BadRequestException(
+            'Section reassignment must stay within the learner’s current academic level and grade. Use the promotion workflow to move to another grade.',
+          );
+        }
         const targetStatus = dto.status ?? enrollment.status;
         const section = targetStatus === EnrollmentStatus.ENROLLED
           ? await this.lockSectionCapacity(tx, campusId, initialSection.id)
