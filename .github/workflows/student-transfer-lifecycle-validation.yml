@@ -47,82 +47,124 @@ jobs:
       - name: Install locked dependencies and generate Prisma client
         run: npm ci --no-audit --no-fund
 
-      - name: Install PostgreSQL server and client only when missing
+      - name: Install rootless PostgreSQL 17 binaries and psql bridge
         shell: bash
         run: |
           set -euo pipefail
-          has_server=false
-          if find /usr/lib/postgresql -type f -name initdb -print -quit 2>/dev/null | grep -q .; then
-            has_server=true
-          elif command -v initdb >/dev/null 2>&1; then
-            has_server=true
-          fi
+          TOOL_DIR="$RUNNER_TEMP/ilearn-pg-tools"
+          mkdir -p "$TOOL_DIR/bin"
+          npm install --prefix "$TOOL_DIR" --no-save --no-package-lock embedded-postgres@17.12.0-beta.19
 
-          if [[ "$has_server" != "true" ]] || ! command -v psql >/dev/null 2>&1; then
-            if [[ "$(id -u)" -eq 0 ]]; then
-              SUDO=()
-            elif command -v sudo >/dev/null 2>&1 && sudo -n true; then
-              SUDO=(sudo)
-            else
-              echo "::error::PostgreSQL server binaries are missing and this runner has no non-interactive sudo permission for installing them."
-              exit 1
-            fi
-            "${SUDO[@]}" apt-get update
-            "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-client
-          fi
+          cat > "$TOOL_DIR/check-binaries.mjs" <<'NODE'
+          import { access } from 'node:fs/promises';
+          import { initdb, pg_ctl, postgres } from '@embedded-postgres/linux-x64';
+          for (const binary of [initdb, pg_ctl, postgres]) {
+            await access(binary);
+            console.log(binary);
+          }
+          NODE
+          node "$TOOL_DIR/check-binaries.mjs"
 
-          PG_BIN="$(find /usr/lib/postgresql -type f -name initdb -printf '%h\n' 2>/dev/null | sort -V | tail -n 1)"
-          if [[ -z "$PG_BIN" ]] && command -v initdb >/dev/null 2>&1; then
-            PG_BIN="$(dirname "$(command -v initdb)")"
-          fi
-          test -x "$PG_BIN/initdb"
-          test -x "$PG_BIN/pg_ctl"
-          test -x "$PG_BIN/psql"
-          echo "$PG_BIN" >> "$GITHUB_PATH"
-          echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
-          "$PG_BIN/postgres" --version
+          cat > "$TOOL_DIR/start.mjs" <<'NODE'
+          import EmbeddedPostgres from 'embedded-postgres';
+          import fs from 'node:fs/promises';
+
+          if (typeof process.getuid === 'function' && process.getuid() === 0) {
+            throw new Error('The self-hosted runner service is root. PostgreSQL refuses root; run the GitHub runner as a normal Linux user.');
+          }
+
+          const database = new EmbeddedPostgres({
+            databaseDir: process.env.PGDATA,
+            user: 'postgres',
+            password: 'postgres',
+            port: Number(process.env.PGPORT),
+            persistent: false,
+            autoRehydrateSymlinks: true,
+            initdbFlags: ['--encoding=UTF8', '--no-locale'],
+            postgresFlags: ['-h', '127.0.0.1', '-k', process.env.PGDATA],
+            onLog: (message) => process.stdout.write(String(message)),
+            onError: (error) => process.stderr.write(String(error) + '\n'),
+          });
+
+          await database.initialise();
+          await database.start();
+
+          const client = database.getPgClient('postgres', '127.0.0.1');
+          try {
+            await client.connect();
+            await client.query('CREATE DATABASE ilearn_test');
+          } finally {
+            await client.end().catch(() => undefined);
+          }
+
+          await fs.writeFile(process.env.PG_READY_FILE, 'ready\n', { mode: 0o600 });
+          console.log('Isolated PostgreSQL 17 is ready for the self-hosted integration suite.');
+          NODE
+
+          cat > "$TOOL_DIR/bin/psql" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec node "$GITHUB_WORKSPACE/scripts/ci/psql-bridge.mjs" "$@"
+          SH
+          chmod 0755 "$TOOL_DIR/bin/psql"
+
+          echo "$TOOL_DIR/bin" >> "$GITHUB_PATH"
+          echo "PGTOOLS_DIR=$TOOL_DIR" >> "$GITHUB_ENV"
+          echo "PSQL=$TOOL_DIR/bin/psql" >> "$GITHUB_ENV"
+          echo "PSQL_BIN=$TOOL_DIR/bin/psql" >> "$GITHUB_ENV"
 
       - name: Start an isolated disposable PostgreSQL cluster
         shell: bash
         run: |
           set -euo pipefail
-          PGDATA="/tmp/ilearn-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          PGSOCKET="$PGDATA"
-          PORT=$((55000 + GITHUB_RUN_ID % 900))
-          mkdir -p "$PGDATA"
+          PGDATA="$RUNNER_TEMP/ilearn-pg-data-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          PG_READY_FILE="$RUNNER_TEMP/ilearn-pg-ready-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          PG_PID_FILE="$RUNNER_TEMP/ilearn-pg-node-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.pid"
+          PG_LOG="$RUNNER_TEMP/ilearn-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.log"
+          PGPORT=$((40000 + GITHUB_RUN_ID % 20000))
+
+          rm -rf "$PGDATA"
+          rm -f "$PG_READY_FILE" "$PG_PID_FILE" "$PG_LOG"
           echo "PGDATA=$PGDATA" >> "$GITHUB_ENV"
-          echo "PGPORT=$PORT" >> "$GITHUB_ENV"
-          echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
-
-          PG_RUN=()
-          if [[ "$(id -u)" -eq 0 ]]; then
-            id postgres >/dev/null 2>&1 || { echo "::error::The postgres OS account is missing."; exit 1; }
-            chown -R postgres:postgres "$PGDATA"
-            PG_RUN=(runuser -u postgres --)
-          fi
-
-          "${PG_RUN[@]}" "$PG_BIN/initdb" -D "$PGDATA" \
-            --username=postgres --auth-local=trust --auth-host=trust \
-            --encoding=UTF8 --no-locale
-          "${PG_RUN[@]}" "$PG_BIN/pg_ctl" -D "$PGDATA" \
-            -l "$PGDATA/server.log" \
-            -o "-h 127.0.0.1 -p $PORT -k $PGSOCKET" -w start
-
-          PGPASSWORD= "$PG_BIN/psql" -X -h 127.0.0.1 -p "$PORT" -U postgres -d postgres \
-            -v ON_ERROR_STOP=1 -c "ALTER USER postgres WITH PASSWORD 'postgres';"
-          PGPASSWORD=postgres "$PG_BIN/createdb" -h 127.0.0.1 -p "$PORT" -U postgres ilearn_test
-
+          echo "PG_READY_FILE=$PG_READY_FILE" >> "$GITHUB_ENV"
+          echo "PG_PID_FILE=$PG_PID_FILE" >> "$GITHUB_ENV"
+          echo "PG_LOG=$PG_LOG" >> "$GITHUB_ENV"
+          echo "PGPORT=$PGPORT" >> "$GITHUB_ENV"
           echo "PGHOST=127.0.0.1" >> "$GITHUB_ENV"
           echo "PGDATABASE=ilearn_test" >> "$GITHUB_ENV"
           echo "PGUSER=postgres" >> "$GITHUB_ENV"
           echo "PGPASSWORD=postgres" >> "$GITHUB_ENV"
-          echo "PSQL=$PG_BIN/psql" >> "$GITHUB_ENV"
+          echo "PSQL=$PGTOOLS_DIR/bin/psql" >> "$GITHUB_ENV"
+          echo "PSQL_BIN=$PGTOOLS_DIR/bin/psql" >> "$GITHUB_ENV"
           echo "DB=ilearn_test" >> "$GITHUB_ENV"
           echo "DB_USER=postgres" >> "$GITHUB_ENV"
           echo "DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
-          echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:$PORT/ilearn_test?schema=public" >> "$GITHUB_ENV"
-          echo "Disposable PostgreSQL cluster is ready on loopback port $PORT."
+          echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:$PGPORT/ilearn_test?schema=public" >> "$GITHUB_ENV"
 
+          PGDATA="$PGDATA" PGPORT="$PGPORT" PG_READY_FILE="$PG_READY_FILE" \
+            node "$PGTOOLS_DIR/start.mjs" > "$PG_LOG" 2>&1 &
+          echo $! > "$PG_PID_FILE"
+
+          ready=false
+          for attempt in $(seq 1 60); do
+            if [[ -f "$PG_READY_FILE" ]]; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$(cat "$PG_PID_FILE")" 2>/dev/null; then
+              cat "$PG_LOG"
+              echo "::error::The rootless PostgreSQL bootstrap process exited before becoming ready."
+              exit 1
+            fi
+            sleep 2
+          done
+
+          if [[ "$ready" != "true" ]]; then
+            cat "$PG_LOG"
+            echo "::error::The isolated PostgreSQL 17 cluster did not become ready."
+            exit 1
+          fi
+          echo "Disposable PostgreSQL 17 is listening on 127.0.0.1:$PGPORT."
       - name: Validate Prisma schema
         run: npx prisma validate --schema apps/api/prisma/schema.prisma
 
@@ -225,7 +267,7 @@ jobs:
         uses: browser-actions/setup-chrome@v2
         with:
           chrome-version: stable
-          install-dependencies: true
+          install-dependencies: false
 
       - name: Ensure browser route coverage list is complete
         run: node scripts/verify/browser-pass/coverage.mjs
@@ -338,9 +380,20 @@ jobs:
             fi
           done
 
-          if [[ -n "${PGDATA:-}" && -d "$PGDATA" && "$PGDATA" == /tmp/ilearn-pg-* ]]; then
-            PG_RUN=()
-            if [[ "$(id -u)" -eq 0 ]]; then PG_RUN=(runuser -u postgres --); fi
-            "${PG_RUN[@]}" "$PG_BIN/pg_ctl" -D "$PGDATA" -m fast -w stop >/dev/null 2>&1
-            rm -rf "$PGDATA"
+          if [[ -n "${PG_PID_FILE:-}" && -f "$PG_PID_FILE" ]]; then
+            PG_NODE_PID="$(cat "$PG_PID_FILE")"
+            kill -INT "$PG_NODE_PID" >/dev/null 2>&1
+            for attempt in $(seq 1 20); do
+              kill -0 "$PG_NODE_PID" >/dev/null 2>&1 || break
+              sleep 1
+            done
+            kill -TERM "$PG_NODE_PID" >/dev/null 2>&1 || true
+            rm -f "$PG_PID_FILE"
           fi
+
+          case "${PGDATA:-}" in
+            "$RUNNER_TEMP"/ilearn-pg-data-*)
+              rm -rf "$PGDATA"
+              ;;
+          esac
+          rm -f "${PG_READY_FILE:-}" "${PG_LOG:-}"
