@@ -253,6 +253,29 @@ async function main() {
       accepted.targetAcademicYearId === maria.targetAcademicYearId &&
       accepted.guardianConsentRequired === true);
 
+    const parentView = requireStatus(
+      'linked parent can read the consent summary for their own child',
+      await call(parent.token, `/student-transfers/${mariaRequest.id}/guardian-view`),
+      [200],
+    );
+    check('parent consent view contains the child, destination, reason and effective date',
+      parentView.childName === 'Maria Santos' &&
+      parentView.sourceCampusName &&
+      parentView.destinationCampusName &&
+      parentView.reason === mariaRequestBody.reason &&
+      parentView.effectiveDate === mariaRequestBody.effectiveDate &&
+      parentView.status === 'DESTINATION_ACCEPTED' &&
+      parentView.canAcknowledge === true);
+    check('parent consent view omits office-only student, enrollment and event identifiers',
+      !('studentId' in parentView) &&
+      !('sourceEnrollmentId' in parentView) &&
+      !('destinationEnrollmentId' in parentView) &&
+      !('events' in parentView));
+    check('faculty cannot read a parent consent summary',
+      (await call(faculty.token, `/student-transfers/${mariaRequest.id}/guardian-view`)).status === 403);
+    check('linked parent cannot probe a nonexistent transfer',
+      (await call(parent.token, `/student-transfers/${randomUUID()}/guardian-view`)).status === 404);
+
     const parentAck = requireStatus(
       'linked parent can acknowledge the transfer from the home campus',
       await call(parent.token, `/student-transfers/${mariaRequest.id}/guardian-acknowledge`, {
@@ -265,6 +288,16 @@ async function main() {
       parentAck.status === 'READY_TO_FINALIZE' &&
       parentAck.guardianAcknowledgedById === parent.user.id &&
       Boolean(parentAck.guardianAcknowledgedAt));
+
+    const parentViewAfterAck = requireStatus(
+      'linked parent can see that acknowledgement was recorded',
+      await call(parent.token, `/student-transfers/${mariaRequest.id}/guardian-view`),
+      [200],
+    );
+    check('parent consent view disables acknowledgement after it is recorded',
+      parentViewAfterAck.status === 'READY_TO_FINALIZE' &&
+      Boolean(parentViewAfterAck.guardianAcknowledgedAt) &&
+      parentViewAfterAck.canAcknowledge === false);
 
     check('a second guardian acknowledgement cannot append a duplicate approval',
       (await call(parent.token, `/student-transfers/${mariaRequest.id}/guardian-acknowledge`, {
