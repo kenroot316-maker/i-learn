@@ -199,6 +199,7 @@ export class EnrollmentService {
       if (academicYearId !== section.academicYearId) {
         throw new BadRequestException('That section belongs to another school year.');
       }
+      await this.lockEnrollmentIdentity(tx, campusId, dto.studentId, academicYearId);
       const duplicate = await tx.enrollment.findFirst({
         where: { studentId: dto.studentId, academicYearId },
         select: { id: true },
@@ -236,11 +237,18 @@ export class EnrollmentService {
       }
       const created: Array<{ studentId: string; enrollmentId: string }> = [];
       const skipped: Array<{ studentId: string; reason: string }> = [];
+      const uniqueStudentIds = [...new Set(dto.studentIds)];
+      // Batch requests can overlap. Lock each student/year identity in stable
+      // order before any uniqueness reads so concurrent batches cannot race the
+      // same learner into two sections or deadlock while claiming shared IDs.
+      for (const studentId of [...uniqueStudentIds].sort()) {
+        await this.lockEnrollmentIdentity(tx, campusId, studentId, academicYearId);
+      }
       let enrolled = await tx.enrollment.count({
         where: { sectionId: section.id, status: EnrollmentStatus.ENROLLED },
       });
 
-      for (const studentId of [...new Set(dto.studentIds)]) {
+      for (const studentId of uniqueStudentIds) {
         const student = await tx.student.findUnique({
           where: { id: studentId },
           include: { person: { select: { firstName: true, lastName: true } } },
@@ -549,6 +557,18 @@ export class EnrollmentService {
     });
     if (!section) throw new NotFoundException('Section not found');
     return section;
+  }
+
+  private async lockEnrollmentIdentity(
+    tx: Tx,
+    campusId: string,
+    studentId: string,
+    academicYearId: string,
+  ): Promise<void> {
+    const key = `aass:enrollment:${campusId}:${studentId}:${academicYearId}`;
+    await tx.$queryRaw<Array<{ locked: boolean }>>`
+      SELECT (pg_advisory_xact_lock(hashtextextended(${key}, 0)) IS NOT NULL) AS locked
+    `;
   }
 
   private async lockSectionCapacity(
