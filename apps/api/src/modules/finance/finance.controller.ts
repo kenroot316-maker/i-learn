@@ -756,14 +756,31 @@ export class FinanceController {
       if (dto.reissueOfId) {
         const original = await tx.payment.findFirst({
           where: { id: dto.reissueOfId, status: PaymentStatus.VOIDED },
-          select: { id: true, orNumber: true },
+          select: { id: true, orNumber: true, studentId: true },
         });
         if (!original) {
           throw new NotFoundException(
             'The original payment to reissue was not found or is not voided.',
           );
         }
-        reissueOf = original;
+        if (original.studentId !== dto.studentId) {
+          throw new BadRequestException('A replacement receipt must belong to the same learner.');
+        }
+
+        // A voided receipt may only have one direct replacement. Otherwise,
+        // two active receipts can be cut from one cancelled OR. Replacements
+        // form a chain: if this replacement is later voided, reissue that
+        // latest receipt instead of issuing another child from this original.
+        const existingReplacement = await tx.payment.findFirst({
+          where: { reissueOfId: original.id },
+          select: { id: true, orNumber: true },
+        });
+        if (existingReplacement) {
+          throw new ConflictException(
+            `This receipt was already replaced by ${existingReplacement.orNumber}. Void that replacement before reissuing it.`,
+          );
+        }
+        reissueOf = { id: original.id, orNumber: original.orNumber };
       }
 
       // This records money as settled immediately, so the balance has to hold:
