@@ -887,6 +887,17 @@ export class FinanceController {
         where: { id, status: PaymentStatus.CONFIRMED },
       });
       if (!payment) throw new NotFoundException('Confirmed payment not found');
+
+      // Refund removes settled money from the ledger. Serialize it with
+      // payment recording, confirmation and voiding for the same student,
+      // then re-read after the lock so a concurrent reversal cannot refund
+      // the same receipt twice.
+      await lockStudentLedger(tx, payment.studentId);
+      const current = await tx.payment.findFirst({
+        where: { id, status: PaymentStatus.CONFIRMED },
+      });
+      if (!current) throw new NotFoundException('Confirmed payment not found');
+
       const refunded = await tx.payment.update({
         where: { id },
         data: { status: PaymentStatus.REFUNDED, note: dto.note },
