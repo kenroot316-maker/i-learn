@@ -145,6 +145,31 @@ export async function allocateConfirmedPayment(
   allocations: Array<{ assessmentItemId: string; itemName: string; amount: number }>;
   unallocated: number;
 }> {
+  // The caller normally invokes this at the exact transition to CONFIRMED.
+  // Still make the adapter genuinely idempotent: retries/repair jobs must not
+  // append a second set of PaymentAllocation rows for the same receipt.
+  const persisted = await tx.paymentAllocation.findMany({
+    where: { paymentId: payment.id },
+    orderBy: { createdAt: 'asc' },
+    select: {
+      assessmentItemId: true,
+      amount: true,
+      assessmentItem: { select: { name: true } },
+    },
+  });
+  if (persisted.length) {
+    const allocations = persisted.map((row) => ({
+      assessmentItemId: row.assessmentItemId,
+      itemName: row.assessmentItem.name,
+      amount: row.amount,
+    }));
+    const applied = round2(allocations.reduce((sum, row) => sum + row.amount, 0));
+    return {
+      allocations,
+      unallocated: Math.max(0, round2(payment.amount - applied)),
+    };
+  }
+
   const assessments = await tx.assessment.findMany({
     where: {
       studentId: payment.studentId,
