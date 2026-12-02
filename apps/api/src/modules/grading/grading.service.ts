@@ -1241,6 +1241,24 @@ export class GradingService {
       const scope = await this.resolveScope(tx, caller, request.sectionSubjectId);
       const ids = await this.enrollmentIds(tx, scope.sectionId);
 
+      // Claim the pending request with a conditional write before changing
+      // any grade locks. Concurrent approvers may both have read PENDING above;
+      // only one may transition it. The transaction rolls this claim back if
+      // the subsequent grade update fails.
+      const claim = await tx.gradeUnlockRequest.updateMany({
+        where: { id: requestId, status: GradeUnlockStatus.PENDING },
+        data: {
+          status: dto.decision,
+          decidedById: caller.sub,
+          decidedByName: caller.name ?? caller.email,
+          decidedAt: new Date(),
+          ...(dto.decisionNote ? { decisionNote: dto.decisionNote } : {}),
+        },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictException('This unlock request has already been decided.');
+      }
+
       let unlocked = 0;
       if (dto.decision === 'APPROVED') {
         const updated = await tx.grade.updateMany({
@@ -1250,15 +1268,8 @@ export class GradingService {
         unlocked = updated.count;
       }
 
-      const decided = await tx.gradeUnlockRequest.update({
+      const decided = await tx.gradeUnlockRequest.findUniqueOrThrow({
         where: { id: requestId },
-        data: {
-          status: dto.decision,
-          decidedById: caller.sub,
-          decidedByName: caller.name ?? caller.email,
-          decidedAt: new Date(),
-          ...(dto.decisionNote ? { decisionNote: dto.decisionNote } : {}),
-        },
       });
       return { request: decided, scope, unlocked };
     });
