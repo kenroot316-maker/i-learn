@@ -573,8 +573,11 @@ async function main() {
   const facultySf2 = await call(faculty.token, `/attendance/sf2?sectionId=${ctx.sectionId}&month=${sf2Month}`);
   checkEq('a teacher can print SF2 for a section they teach', facultySf2.status, 200);
 
-  const otherFacultySf2 = await call(faculty2.token, `/attendance/sf2?sectionId=${ctx.sectionId}&month=${sf2Month}`);
-  checkEq('a teacher cannot print SF2 for another teacher’s section', otherFacultySf2.status, 403);
+  // faculty2 also has an ENG-G7 and MAPEH load in Amethyst, so this
+  // fixture is assigned to both teachers. Use it to prove co-teaching access;
+  // do not incorrectly treat the second teacher as an unrelated caller.
+  const coTeacherSf2 = await call(faculty2.token, `/attendance/sf2?sectionId=${ctx.sectionId}&month=${sf2Month}`);
+  checkEq('a co-teacher can print SF2 for their assigned section', coTeacherSf2.status, 200);
 
   const oversightSf2 = await call(campusAdmin.token, `/attendance/sf2?sectionId=${ctx.sectionId}&month=${sf2Month}`);
   checkEq('campus oversight can print SF2 for any section in its campus', oversightSf2.status, 200);
