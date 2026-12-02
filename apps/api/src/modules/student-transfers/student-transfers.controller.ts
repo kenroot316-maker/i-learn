@@ -43,6 +43,16 @@ export class StudentTransfersController {
     return this.transfers.detail(requireTenantCampusId(), id);
   }
 
+  /** Linked parents may read a minimal consent summary for their own child. */
+  @Get(':id/guardian-view')
+  @Roles(Role.PARENT)
+  guardianView(
+    @Param('id') id: string,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.transfers.guardianView(requireTenantCampusId(), id, req.user);
+  }
+
   /** Open a transfer request from the source campus registrar workspace. */
   @Post()
   @Roles(...TRANSFER_OFFICE_ROLES)
