@@ -7,6 +7,7 @@ on:
       - fix/enrollment-capacity-serialization-2026-12-02
       - fix/database-role-separation-2026-12-02
       - feature/student-transfer-office-workspace-2026-12-02
+      - test/student-transfer-11-role-matrix-2026-12-03
 
 permissions:
   contents: read
@@ -402,6 +403,12 @@ jobs:
         id: capacity
         continue-on-error: true
         run: node scripts/verify/enrollment-capacity.mjs
+
+      - name: Let the shared login rate-limit window reset before transfer role QA
+        run: sleep 65
+
+      - name: Verify student-transfer authorization across all eleven roles
+        run: node scripts/verify/student-transfer-role-matrix.mjs
 
       - name: Fail validation if any feature matrix failed
         if: always()

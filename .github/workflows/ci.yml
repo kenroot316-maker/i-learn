@@ -370,6 +370,12 @@ jobs:
       - name: Verify enrollment capacity locking and lifecycle safety
         run: node scripts/verify/enrollment-capacity.mjs
 
+      - name: Let the shared login rate-limit window reset before transfer role QA
+        run: sleep 65
+
+      - name: Verify student-transfer authorization across all eleven roles
+        run: node scripts/verify/student-transfer-role-matrix.mjs
+
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
         run: |
