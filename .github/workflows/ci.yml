@@ -179,14 +179,10 @@ jobs:
       - name: Seed demo tenants as the migration role
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api
 
       - name: Apply tenant RLS policies and indexes as the migration role
         env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
 
       - name: Verify migration/runtime database-role boundary
@@ -278,8 +274,6 @@ jobs:
       - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
 
       # The login limiter is per source IP and intentionally protects a campus NAT.
@@ -291,8 +285,6 @@ jobs:
       - name: Run Tasks submission, grading, ownership, and deadline matrix
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -301,8 +293,6 @@ jobs:
       - name: Run Attendance session, scanner, deduplication, and tenant matrix
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -311,8 +301,6 @@ jobs:
       - name: Run Admissions public-boundary, application, and review matrix
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -321,8 +309,6 @@ jobs:
       - name: Run finance, statements, receipts, allocations, and reconciliation matrix
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/finance.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -331,8 +317,6 @@ jobs:
       - name: Run academic setup, enrollment, gradebook, and governance matrix
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/academic-grading.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -341,8 +325,6 @@ jobs:
       - name: Run Faith Formation lifecycle and campus-integrity matrix
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/faith.mjs
 
       # Reset the shared IP-based login throttle before the family portal matrix.
@@ -352,8 +334,6 @@ jobs:
       - name: Run family portal, excuse and notification privacy matrix
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
 
       # Clear the per-IP login budget before the account lifecycle matrix.
@@ -363,8 +343,6 @@ jobs:
       - name: Run account, profile and session security matrix
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/user-profile-security.mjs
 
       - name: Reset login throttle before network integration
@@ -373,8 +351,6 @@ jobs:
       - name: Verify network and tenancy administration
         env:
           MIGRATION_DATABASE_URL: postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:5432/ilearn_test?schema=public
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
 
       # Transfer rows/events are an immutable ledger and intentionally retain

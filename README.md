@@ -30,21 +30,22 @@ enterprise-school-system/
 docker compose up -d                 # postgres, redis, nats, minio, mailpit
 npm install
 export DATABASE_URL='postgresql://aass_app:aass_app_pw@localhost:5432/aass?schema=public'
-export MIGRATION_DATABASE_URL='postgresql://aass_migrator:aass_migrator_pw@localhost:5432/aass?schema=public'
-npm run db:push                      # schema DDL uses MIGRATION_DATABASE_URL
-npm run db:rls                       # apply RLS/index SQL as aass_migrator
-npm run db:seed                      # demo data uses MIGRATION_DATABASE_URL
+MIGRATION_DATABASE_URL='postgresql://aass_migrator:aass_migrator_pw@localhost:5432/aass?schema=public' npm run db:push
+MIGRATION_DATABASE_URL='postgresql://aass_migrator:aass_migrator_pw@localhost:5432/aass?schema=public' npm run db:seed
+MIGRATION_DATABASE_URL='postgresql://aass_migrator:aass_migrator_pw@localhost:5432/aass?schema=public' npm run db:rls
 npm run dev                          # API :4000 + Web :3000 (DATABASE_URL only)
 ```
 
-**Path B — no Docker:** create the `aass` database, then run `docker/postgres/init/01-app-user.sql` as its bootstrap administrator. It creates `aass_migrator` (database/schema owner for DDL) and `aass_app` (non-owner runtime DML role). Set separate local URLs: `DATABASE_URL=postgresql://aass_app:aass_app_pw@localhost:5432/aass` and `MIGRATION_DATABASE_URL=postgresql://aass_migrator:aass_migrator_pw@localhost:5432/aass`. The safe `db:push`/`db:seed` wrappers use the migration URL; the API uses only `DATABASE_URL`.
+> The Docker init SQL runs only when PostgreSQL initializes a new data volume. An existing volume is not changed by this file; do not delete a volume to force it to rerun. Existing databases need a separately reviewed role migration.
+
+**Path B — no Docker:** create the `aass` database, then run `docker/postgres/init/01-app-user.sql` as its bootstrap administrator. It creates `aass_migrator` (database/schema owner for DDL) and `aass_app` (non-owner runtime DML role). Point `DATABASE_URL` at `aass_app`. Set `MIGRATION_DATABASE_URL` only on the `db:push`, `db:seed`, and `db:rls` command invocations, then leave it unset when starting the API.
 
 **Sign in** at http://localhost:3000 — `registrar@aass.local` or `superadmin@aass.local`, password `ChangeMe_123`. The dashboard lists campuses (switch tenant via header `x-tenant-id`), shows the **M11 Faith Formation toggle ON for hr-main (Catholic) and OFF for hr-north (non-Catholic)**, and lets you enroll students scoped to the active campus.
 
-> Always apply `npm run db:rls` after `db:push` — `prisma db push` recreates tables and
-> drops their policies **and** the partial unique indexes, which live outside the schema
-> file. The command applies `001-rls.sql`, `002-indexes.sql`, and
-> `003-student-transfers.sql` as the separate migration principal. Never put
+> Always run `db:push` and `db:seed` before `db:rls`. The seed wrapper also runs
+> `prisma db push`, which recreates tables and drops their policies and partial
+> unique indexes. The final `db:rls` step applies `001-rls.sql`, `002-indexes.sql`,
+> and `003-student-transfers.sql` as the migration principal. Never put
 > `MIGRATION_DATABASE_URL` in the API/Vercel runtime environment.
 
 ## Verified (2026-10-09, this machine)

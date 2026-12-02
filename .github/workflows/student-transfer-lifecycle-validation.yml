@@ -215,15 +215,9 @@ jobs:
         run: npm run db:push --workspace apps/api
 
       - name: Seed synthetic tenants as the migration role
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api
 
       - name: Apply tenant RLS policies and indexes as the migration role
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
 
       - name: Verify migration/runtime database-role boundary
@@ -315,9 +309,6 @@ jobs:
       - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
         id: elections
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -326,9 +317,6 @@ jobs:
       - name: Run Tasks submission, grading, ownership, and deadline matrix
         id: tasks
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -337,9 +325,6 @@ jobs:
       - name: Run Attendance session, scanner, deduplication, and tenant matrix
         id: attendance
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -348,9 +333,6 @@ jobs:
       - name: Run Admissions public-boundary, application, and review matrix
         id: admissions
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -359,9 +341,6 @@ jobs:
       - name: Run finance, statements, receipts, allocations, and reconciliation matrix
         id: finance
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/finance.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -370,9 +349,6 @@ jobs:
       - name: Run academic setup, enrollment, gradebook, and governance matrix
         id: academic
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/academic-grading.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -381,9 +357,6 @@ jobs:
       - name: Run Faith Formation lifecycle and campus-integrity matrix
         id: faith
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/faith.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -392,9 +365,6 @@ jobs:
       - name: Run family portal, excuse and notification privacy matrix
         id: family
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -403,9 +373,6 @@ jobs:
       - name: Run account, profile and session security matrix
         id: security
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/user-profile-security.mjs
 
       - name: Reset login throttle before network integration
@@ -414,9 +381,6 @@ jobs:
       - name: Verify network and tenancy administration
         id: network
         continue-on-error: true
-        env:
-          PGUSER: aass_migrator
-          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
 
       - name: Let the shared login rate-limit window reset

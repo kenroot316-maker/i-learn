@@ -78,7 +78,13 @@ and read env values from a **gitignored** local file `.env.vercel.<project>`
 3. **Copy the DIRECT connection string** (no `-pooler` host) too — it is for
    schema work only, from a machine that has `psql`.
 
-### 2a. Schema, RLS, indexes, seed (run from a machine with psql)
+### 2a. Schema, RLS, indexes, seed (disposable DB / reviewed Neon branch only)
+
+**Do not run this `db:push` procedure directly against the production Neon branch.**
+It is a bootstrap/validation path, not a reviewed production migration. First
+complete a read-only role/ownership audit, use a disposable Neon branch or
+staging database, inspect the schema diff, and obtain approval for a production
+migration plan. This PR does not provision or alter the production database.
 
 Order matters. `prisma db push` recreates tables and **drops every RLS policy
 and the partial unique indexes** — so the raw SQL must be re-applied after the
@@ -86,22 +92,15 @@ LAST push. `db:seed` itself contains a `prisma db push`, so seed first:
 
 ```sh
 # Use a dedicated migration principal and the DIRECT Neon endpoint.
-# DATABASE_URL remains the restricted runtime login; do not replace it here.
-export MIGRATION_DATABASE_URL='postgresql://<migration-role>:<password>@ep-xxxxx-123456.ap-southeast-1.aws.neon.tech/neondb?sslmode=require'
-export PGHOST='ep-xxxxx-123456.ap-southeast-1.aws.neon.tech'
-export PGDATABASE=neondb
-export PGUSER='<migration-role>'
-export PGPASSWORD='<migration-password>'
+# Keep this URL scoped to operator commands; never export it into the API process.
+MIGRATION_DATABASE_URL='postgresql://<migration-role>:<password>@ep-xxxxx-123456.ap-southeast-1.aws.neon.tech/neondb?sslmode=require' npm run db:push -w apps/api
 
-# 2. schema push (from apps/api; push-safe uses MIGRATION_DATABASE_URL)
-npm run db:push -w apps/api
+# Optional demo data only on a disposable database, never production.
+# MIGRATION_DATABASE_URL='postgresql://<migration-role>:<password>@ep-xxxxx-123456.ap-southeast-1.aws.neon.tech/neondb?sslmode=require' npm run db:seed -w apps/api
 
-# 3. optional demo data only on a disposable database, never production
-# npm run db:seed -w apps/api
-
-# 4. all RLS policies, indexes and transfer sidecar as migration role
-npm run db:rls
-node scripts/db/apply-rls-neon.mjs
+# Apply all RLS policies, indexes and transfer sidecar using the migration URL.
+MIGRATION_DATABASE_URL='postgresql://<migration-role>:<password>@ep-xxxxx-123456.ap-southeast-1.aws.neon.tech/neondb?sslmode=require' npm run db:rls
+MIGRATION_DATABASE_URL='postgresql://<migration-role>:<password>@ep-xxxxx-123456.ap-southeast-1.aws.neon.tech/neondb?sslmode=require' node scripts/db/apply-rls-neon.mjs
 ```
 
 `scripts/db/apply-rls.mjs` applies `001-rls.sql`, `002-indexes.sql`, and
