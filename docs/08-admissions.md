@@ -46,9 +46,11 @@ Four product decisions fix the shape of everything below:
    form is **generated** from `AdmissionRequirement` rows rather than from a
    fixed template — which is how the checkout shape changes without a schema
    change.
-4. **Approval provisions Person + Student + a login invite + a draft
-   Enrollment in one transaction.** Nothing about the applicant is written to a
-   permanent, tenant-scoped identity table before acceptance.
+4. **Approval provisions Person + Student + Guardian/Parent linkage in one
+   transaction.** When guardian details are supplied, the guardian can receive a
+   PARENT account; the registrar assigns the learner to a section separately
+   through the Enrollment workspace after approval. Nothing about the applicant
+   is written to a permanent, tenant-scoped identity table before acceptance.
 
 The last of these is new work, not wiring. As of the reconnaissance recorded in
 [SHARED-MEMORY.md](agents/SHARED-MEMORY.md), nothing in the product composes
