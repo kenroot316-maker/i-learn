@@ -510,6 +510,25 @@ export class GradingService {
         if (rawScore === null) cleared += 1;
         else saved += 1;
       }
+
+      // A review certifies a specific set of scores. Any real edit after
+      // REVIEWED invalidates that sign-off, even before the teacher locks the
+      // record; the updated record must be finalized and reviewed again.
+      if (saved + cleared > 0) {
+        await tx.classRecordReview.updateMany({
+          where: {
+            sectionSubjectId: scope.loadId,
+            termId: scope.termId,
+            status: ClassRecordReviewStatus.REVIEWED,
+          },
+          data: {
+            status: ClassRecordReviewStatus.FINALIZED,
+            reviewedById: null,
+            reviewedAt: null,
+            reviewedByName: null,
+          },
+        });
+      }
       return { scope, saved, cleared, submitted: wanted.size, filledBefore };
     });
 
