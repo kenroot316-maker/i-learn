@@ -1,4 +1,4 @@
-name: Self-hosted WSL runner smoke test
+name: I-LEARN self-hosted build validation
 
 on:
   push:
@@ -8,29 +8,48 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: i-learn-wsl-runner-validation
+  cancel-in-progress: true
+
 jobs:
-  runner-smoke-test:
-    name: Verify WSL runner execution
+  build-validation:
+    name: Install, type-check, and build I-LEARN
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 5
+    timeout-minutes: 35
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: "--max-old-space-size=3072"
     steps:
-      - name: Verify operating system and runner environment
+      - name: Checkout isolated test branch
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set project Node.js version
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Report toolchain and WSL resources
         shell: bash
         run: |
           set -euo pipefail
-          echo "Runner name: ${RUNNER_NAME:-unknown}"
-          echo "Operating system: $(uname -s)"
-          echo "Kernel: $(uname -r)"
-          if ! grep -qi microsoft /proc/version; then
-            echo "::error::Expected a WSL2 Linux kernel; Microsoft marker not found."
-            exit 1
-          fi
-          echo "WSL2 kernel marker: verified"
-          echo
-          echo "Memory:"
+          echo "Runner: ${RUNNER_NAME:-unknown}"
+          node --version
+          npm --version
+          uname -a
           free -h
-          echo
-          echo "Root filesystem:"
           df -h /
-          echo
-          echo "SELF-HOSTED RUNNER SMOKE TEST PASSED"
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Type-check all workspaces
+        run: npm run typecheck
+
+      - name: Build shared package, API, and web
+        run: npm run build
