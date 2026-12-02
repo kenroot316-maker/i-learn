@@ -4,12 +4,13 @@ on:
   push:
     branches:
       - feature/student-transfer-lifecycle-2026-12-02
+      - fix/enrollment-capacity-serialization-2026-12-02
 
 permissions:
   contents: read
 
 concurrency:
-  group: i-learn-student-transfer-lifecycle-validation
+  group: i-learn-student-transfer-lifecycle-validation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -374,6 +375,14 @@ jobs:
         continue-on-error: true
         run: node scripts/verify/student-transfer-workflow.mjs
 
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Verify enrollment capacity locking and lifecycle safety
+        id: capacity
+        continue-on-error: true
+        run: node scripts/verify/enrollment-capacity.mjs
+
       - name: Fail validation if any feature matrix failed
         if: always()
         env:
@@ -388,6 +397,7 @@ jobs:
           SECURITY_OUTCOME: ${{ steps.security.outcome }}
           NETWORK_OUTCOME: ${{ steps.network.outcome }}
           TRANSFERS_OUTCOME: ${{ steps.transfers.outcome }}
+          CAPACITY_OUTCOME: ${{ steps.capacity.outcome }}
         run: |
           failed=0
           for entry in \
@@ -396,7 +406,7 @@ jobs:
             "Finance:$FINANCE_OUTCOME" "Academic:$ACADEMIC_OUTCOME" \
             "FaithFormation:$FAITH_OUTCOME" "FamilyPortal:$FAMILY_OUTCOME" \
             "AccountSecurity:$SECURITY_OUTCOME" "NetworkTenancy:$NETWORK_OUTCOME" \
-            "StudentTransfers:$TRANSFERS_OUTCOME"; do
+            "StudentTransfers:$TRANSFERS_OUTCOME" "EnrollmentCapacity:$CAPACITY_OUTCOME"; do
             name="${entry%%:*}"
             outcome="${entry#*:}"
             echo "$name matrix: $outcome"

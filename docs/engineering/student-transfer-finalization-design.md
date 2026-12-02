@@ -32,7 +32,7 @@ Before any mutation, the service must verify all of the following inside the dat
 6. The transfer's guardian-consent requirement is satisfied. When consent was required, the acknowledgement actor and home-campus Guardian–Student link must still be valid.
 7. There is no destination Enrollment for the Student and selected AcademicYear.
 8. The destination section still has capacity at the instant of finalization, not merely when it was accepted.
-9. Any linked student login is actually the Student's linked `User`, has the expected `STUDENT` role, and is still owned by the source campus. If a linked login exists but those checks fail, finalization must stop rather than silently detach or reassign it.
+9. Classify the Student's linked `User` before moving any account. The current admissions provisioning code may link an existing account found by guardian email to `Student.userId` without checking its role. A `STUDENT` account owned by the source campus may move with the Student. A `PARENT` account must stay at its home campus and may be retained only when it is the verified linked Guardian login for this child; destination access is granted through `GuardianCampusAccess`, never by moving the parent's account. Any other role, campus mismatch, or ambiguous link must fail closed for manual data correction.
 
 The source office is the final actor because the Student still belongs to the source campus until the atomic operation commits. Destination acceptance remains a separately recorded prerequisite, not an implied source-office permission to choose a different placement.
 
@@ -42,7 +42,7 @@ The implementation must use one Prisma interactive transaction on the normal non
 
 ### Proposed narrow RLS mechanism
 
-Use a transaction-local `app.student_transfer_finalize_id` context value, set by server code only after the source-campus actor has been authenticated and the matching transfer row has been locked and revalidated. The value must never be accepted from a request body, query parameter, or header.
+Use a transaction-local `app.student_transfer_finalize_id` context value, set by server code only after the source-campus actor has been authenticated and the matching transfer row has been locked and revalidated. The value must never be accepted from a request body, query parameter, or header. A custom PostgreSQL setting is not a credential: a database session can generally set custom `app.*` settings itself. The setting must never be the sole authorization condition. A direct-SQL adversarial test must try to set it manually. The final database capability must combine the exact locked transfer, Student, source/destination campus, and state checks with a server-authenticated execution path that an ordinary `aass_app` SQL session cannot forge. If the normal runtime role can authorize a move merely by setting this GUC, reject this design and use a separately protected, non-`BYPASSRLS` executor role/function with narrow grants or another proof-carrying capability.
 
 A separately reviewed policy change may permit exactly one Student row, identified by the locked transfer's `studentId`, to be read/updated from its declared source campus to its declared destination campus while:
 
@@ -51,7 +51,7 @@ A separately reviewed policy change may permit exactly one Student row, identifi
 - the transfer remains `READY_TO_FINALIZE`;
 - the Student's old campus is the transfer source and its new campus is the transfer destination.
 
-The User policy exception must be even narrower: it may permit only the linked User row for that exact Student, only with role `STUDENT`, and only from the same source to destination pair. Update the linked User before changing the Student row so the RLS check can prove the pre-move User–Student link while the Student remains source-visible. If the Student has no linked User, skip that update.
+The User policy exception may permit only a dedicated `STUDENT` User row linked to the exact Student and only from the same source to destination pair. Update that account before changing the Student row so the pre-move link remains provable while the Student is source-visible. A linked `PARENT` account is not moved: validate that it is the child's linked Guardian login, retain its home-campus identity, and add destination access through GuardianCampusAccess. If the link is ambiguous or another role is present, abort. If the Student has no linked User, skip the User update.
 
 The ordinary policy path remains unchanged for every other row and every other transaction. The exception must not expose other students, accounts, enrollments, or historical records. If this exact policy shape cannot be proven with forced RLS tests under `aass_app`, do not implement finalization using an alternate privileged role.
 
@@ -65,7 +65,7 @@ Keep a consistent lock order so cancellation, retries, and concurrent finalizati
 2. Lock the StudentTransfer row `FOR UPDATE`. A retry after successful completion returns the existing completed result without repeating work.
 3. Lock and revalidate the Student and source Enrollment rows. Lock the destination Section row and revalidate its AcademicYear and capacity.
 4. Collect the Student's linked guardian IDs and any guardian User IDs while the source-campus relationships are visible. Build the immutable transfer packet from an explicit source-record allow-list.
-5. Set the transaction-local finalization context. Update the linked student User from source to destination (when one exists), then update the Student campus from source to destination. Do not move Guardian records or guardian User accounts.
+5. Set the validated finalization capability. Move a linked User only when it is a dedicated `STUDENT` account owned by the source campus; keep a verified linked `PARENT` account at home campus. Then update the Student campus from source to destination. Do not move Guardian records or guardian User accounts.
 6. Mark the old source Enrollment `TRANSFERRED_OUT`.
 7. Switch `app.tenant_id` locally to the destination campus, revalidate destination-owned placement, and create exactly one destination Enrollment for the selected AcademicYear and Section.
 8. Grant/re-activate `GuardianCampusAccess` for linked guardians who have portal accounts. Respect the unique `[guardianId, campusId]` key: do not create duplicate memberships. Existing active memberships are retained; previously revoked memberships may be reactivated with the new transfer provenance.
@@ -79,7 +79,7 @@ All status, destination Enrollment, packet, guardian membership, event, and audi
 
 A count performed at acceptance time is not sufficient. Finalization must recheck capacity while coordinating with **every** Enrollment creation/reactivation path. Locking the Section row in the finalization service alone is not a global guarantee if another Enrollment writer does not acquire the same lock.
 
-Before enabling finalization, inspect all Enrollment writes and introduce one shared database-enforced or universally shared locking rule for transitions into `ENROLLED`. The rule must serialize the seat check with the insert/update and must account for moves between sections. Validate behavior when an existing section is already over capacity; do not silently delete or demote existing enrollments.
+Before enabling finalization, every Enrollment writer must use one shared capacity lock protocol. The code audit identified these paths: `EnrollmentService.create` and `batch` count then insert; `EnrollmentService.update` rechecks section moves but currently allows reactivation to `ENROLLED` without a capacity recheck; `AdmissionsService.provision` counts then creates an enrollment; and `AcademicService.updateSection` can reduce capacity without comparing it to current `ENROLLED` count. The companion capacity change introduces `lockSectionCapacityRows`, which locks affected Section rows in stable order before the count/write in manual create, batch, reassignment/reactivation, admissions auto-placement, and capacity reductions. The broader API-service scan found no fourth Enrollment writer; the other API modules only read enrollment/roster data, while `StudentTransferService.accept` performs a destination capacity preflight but does not reserve or create an Enrollment. Normal batch enrollment still respects capacity; the explicit registrar `overrideCapacity` remains a deliberate override and must never be used by transfer finalization. Keep the lock and count in one transaction, and prove both create and cross-section reassignment last-seat races with independent API transactions. If an existing section is already over capacity, do not demote or delete learners to hide it.
 
 The destination database unique key on `[studentId, academicYearId]` remains the final duplicate-enrollment guard. Translate uniqueness and capacity conflicts into safe API conflicts, with the entire transaction rolled back.
 
@@ -95,9 +95,9 @@ Guardian records remain home-campus-owned. The transfer may grant the linked gua
 
 All tests run against a disposable PostgreSQL database using the same non-superuser `aass_app` role with `FORCE ROW LEVEL SECURITY`. No Neon/production database or student records are used.
 
-**Success cases:** consent-required and consent-not-required transfers; Student with and without a linked login; multiple guardians; guardian with no portal account; existing active membership; revoked membership reactivation; correct source and destination enrollments; immutable packet hash; contiguous event sequence; atomic audit entry; idempotent retry.
+**Success cases:** consent-required and consent-not-required transfers; Student with no linked login; dedicated `STUDENT` login moved with the Student; linked `PARENT` login retained at home campus; multiple guardians and siblings; guardian with no portal account; existing active membership; revoked membership reactivation; correct source and destination enrollments; immutable packet hash; contiguous event sequence; atomic audit entry; idempotent retry.
 
-**Authorization/RLS negatives:** wrong source tenant, destination tenant attempting to finalize, unrelated campus, wrong organization, wrong transfer ID in the transaction setting, setting omitted, forged destination, another Student ID, another User ID, User role not `STUDENT`, non-ready transfer, missing guardian consent, stale Guardian–Student link, and direct SQL attempts under the runtime role.
+**Authorization/RLS negatives:** wrong source tenant, destination tenant attempting to finalize, unrelated campus, wrong organization, wrong transfer ID in the transaction setting, a manually forged GUC, setting omitted, forged destination, another Student ID, another User ID, non-`STUDENT`/non-`PARENT` linked user, parent account not linked to the child's Guardian, non-ready transfer, missing guardian consent, stale Guardian–Student link, and direct SQL attempts under the ordinary runtime role.
 
 **Race and rollback cases:** two concurrent finalizers; finalization racing cancellation; two students competing for the last seat; a destination enrollment created after acceptance; source Enrollment status changed after release; Student disabled after acceptance; duplicate destination Enrollment; failure injected after each mutation stage (source Enrollment, User, Student, destination Enrollment, guardian membership, packet, status/event, and audit). Every injected failure must leave the database exactly as it was before the transaction.
 
@@ -105,7 +105,7 @@ All tests run against a disposable PostgreSQL database using the same non-superu
 
 ## 8. Delivery gates
 
-1. Finish the enrollment-write/capacity audit and the exact packet field allow-list.
+1. Verify the shared Section-row capacity lock across all new Enrollment writers and finish the exact packet field allow-list.
 2. Implement the RLS policy and trigger changes in a separate migration step with direct SQL positive/negative tests.
 3. Implement the transaction service and endpoint; keep the route unavailable until all forced-RLS and rollback tests pass.
 4. Run the standard CI matrix and the WSL self-hosted matrix on the same commit.

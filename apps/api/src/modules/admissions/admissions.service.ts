@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../common/prisma.service';
 import { withTenant } from '../../common/with-tenant';
+import { lockSectionCapacityRows } from '../../common/section-capacity-lock';
 import { AuthUser } from '../auth/jwt-auth.guard';
 import { AuditService } from '../audit/audit.service';
 import { AdmissionsPublicService } from './admissions.public.service';
@@ -914,18 +915,25 @@ export class AdmissionsService {
         select: { id: true, capacity: true },
       });
       if (section) {
-        const enrolled = await tx.enrollment.count({
-          where: { sectionId: section.id, status: 'ENROLLED' },
+        await lockSectionCapacityRows(tx, [section.id]);
+        const lockedSection = await tx.section.findUnique({
+          where: { id: section.id },
+          select: { id: true, capacity: true },
         });
-        if (enrolled < section.capacity) {
-          await tx.enrollment.create({
-            data: {
-              campusId,
-              studentId: student.id,
-              sectionId: section.id,
-              academicYearId: window_.academicYearId,
-            },
+        if (lockedSection) {
+          const enrolled = await tx.enrollment.count({
+            where: { sectionId: lockedSection.id, status: 'ENROLLED' },
           });
+          if (enrolled < lockedSection.capacity) {
+            await tx.enrollment.create({
+              data: {
+                campusId,
+                studentId: student.id,
+                sectionId: lockedSection.id,
+                academicYearId: window_.academicYearId,
+              },
+            });
+          }
         }
       }
     }
