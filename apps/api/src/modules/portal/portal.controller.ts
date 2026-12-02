@@ -262,6 +262,42 @@ export class PortalController {
     });
   }
 
+
+  /* ----------------------------- /campuses (PARENT) --------------------------- */
+
+  /**
+   * Returns only the parent's home campus and campuses with an active
+   * GuardianCampusAccess membership. Each membership lookup is executed
+   * inside that campus's tenant transaction.
+   */
+  @Get('campuses')
+  @Roles(Role.PARENT)
+  async parentCampuses(@Req() req: { user: AuthUser }) {
+    const campuses = await this.prisma.campus.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, name: true, slug: true, status: true },
+      orderBy: { name: 'asc' },
+    });
+    const visible = await Promise.all(
+      campuses.map(async (campus) => {
+        if (campus.id === req.user.campusId) return campus;
+        const membership = await withTenant(this.prisma, campus.id, (tx) =>
+          tx.guardianCampusAccess.findFirst({
+            where: {
+              userId: req.user.sub,
+              campusId: campus.id,
+              revokedAt: null,
+              guardian: { is: { userId: req.user.sub } },
+            },
+            select: { id: true },
+          }),
+        );
+        return membership ? campus : null;
+      }),
+    );
+    return visible.filter((campus) => campus !== null);
+  }
+
   /* ----------------------------- /children (PARENT) --------------------------- */
 
   @Get('children')

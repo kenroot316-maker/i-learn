@@ -3,6 +3,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { authVersionForUser } from './auth-version';
+import { tenantStorage } from '../../common/tenant-context';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
 describe('JwtAuthGuard current-account validation', () => {
@@ -18,7 +19,15 @@ describe('JwtAuthGuard current-account validation', () => {
     sessionGeneration: 0,
   };
   const jwt = { verifyAsync: jest.fn() };
-  const prisma = { user: { findUnique: jest.fn() } };
+  const accessLookup = { findFirst: jest.fn() };
+  const tx = {
+    $executeRaw: jest.fn(),
+    guardianCampusAccess: accessLookup,
+  };
+  const prisma = {
+    user: { findUnique: jest.fn() },
+    $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
+  };
   let guard: JwtAuthGuard;
   let request: { headers: Record<string, string>; user?: unknown };
 
@@ -38,6 +47,8 @@ describe('JwtAuthGuard current-account validation', () => {
       authVersion: authVersionForUser(account.passwordHash, account.role, account.campusId, 0),
     });
     prisma.user.findUnique.mockResolvedValue({ ...account });
+    accessLookup.findFirst.mockResolvedValue({ id: 'guardian-campus-access-1' });
+    tx.$executeRaw.mockResolvedValue(1);
     guard = new JwtAuthGuard(jwt as never, prisma as never);
   });
 
@@ -154,3 +165,78 @@ describe('JwtAuthGuard current-account validation', () => {
     await expect(guard.canActivate(context())).rejects.toThrow('database unavailable');
   });
 });
+
+  it('allows a parent to select a granted campus without changing the account home campus', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      ...account,
+      role: 'PARENT',
+      campusId: 'campus-home',
+    });
+    jwt.verifyAsync.mockResolvedValueOnce({
+      sub: account.id,
+      authVersion: authVersionForUser(account.passwordHash, 'PARENT', 'campus-home', 0),
+    });
+    request.headers['x-tenant-id'] = 'campus-destination';
+    const store = { requestedCampusId: 'campus-destination' };
+
+    await tenantStorage.run(store, () => guard.canActivate(context()));
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(accessLookup.findFirst).toHaveBeenCalledWith({
+      where: {
+        userId: account.id,
+        campusId: 'campus-destination',
+        revokedAt: null,
+        guardian: { is: { userId: account.id } },
+      },
+      select: { id: true },
+    });
+    expect(store.campusId).toBe('campus-destination');
+    expect(request.user).toEqual({
+      sub: account.id,
+      email: account.email,
+      role: 'PARENT',
+      campusId: 'campus-home',
+      name: account.name,
+    });
+  });
+
+  it('refuses a parent campus switch without an active GuardianCampusAccess record', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      ...account,
+      role: 'PARENT',
+      campusId: 'campus-home',
+    });
+    jwt.verifyAsync.mockResolvedValueOnce({
+      sub: account.id,
+      authVersion: authVersionForUser(account.passwordHash, 'PARENT', 'campus-home', 0),
+    });
+    accessLookup.findFirst.mockResolvedValueOnce(null);
+    request.headers['x-tenant-id'] = 'unrelated-campus';
+    const store = { requestedCampusId: 'unrelated-campus' };
+
+    await expect(
+      tenantStorage.run(store, () => guard.canActivate(context())),
+    ).rejects.toThrow('no active access to the requested campus');
+    expect(store.campusId).toBeUndefined();
+  });
+
+  it('does not need a membership lookup when a parent uses their home campus', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      ...account,
+      role: 'PARENT',
+      campusId: 'campus-home',
+    });
+    jwt.verifyAsync.mockResolvedValueOnce({
+      sub: account.id,
+      authVersion: authVersionForUser(account.passwordHash, 'PARENT', 'campus-home', 0),
+    });
+    request.headers['x-tenant-id'] = 'campus-home';
+    const store = { requestedCampusId: 'campus-home' };
+
+    await tenantStorage.run(store, () => guard.canActivate(context()));
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(store.campusId).toBe('campus-home');
+  });
+

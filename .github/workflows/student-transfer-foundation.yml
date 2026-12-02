@@ -1,0 +1,60 @@
+name: I-LEARN student-transfer foundation validation
+
+on:
+  push:
+    branches:
+      - feature/student-transfer-foundation-2026-12-02
+
+permissions:
+  contents: read
+
+concurrency:
+  group: i-learn-student-transfer-foundation
+  cancel-in-progress: true
+
+jobs:
+  validation:
+    name: Prisma validation, type-check, API tests, and build on WSL runner
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 45
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: "--max-old-space-size=3072"
+    steps:
+      - name: Checkout isolated feature branch
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set project Node.js version
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Report runner resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Runner: ${RUNNER_NAME:-unknown}"
+          node --version
+          npm --version
+          free -h
+          df -h /
+
+      - name: Install locked dependencies and generate Prisma client
+        run: npm ci --no-audit --no-fund
+
+      - name: Validate Prisma schema
+        run: npx prisma validate --schema apps/api/prisma/schema.prisma
+
+      - name: Type-check all workspaces
+        run: npm run typecheck
+
+      - name: Run API unit tests
+        run: npm run test --workspace apps/api -- --runInBand
+
+      - name: Build all workspaces
+        run: npm run build
