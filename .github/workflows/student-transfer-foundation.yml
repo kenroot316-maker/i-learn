@@ -21,6 +21,9 @@ jobs:
       CI: "true"
       NEXT_TELEMETRY_DISABLED: "1"
       NODE_OPTIONS: "--max-old-space-size=3072"
+      # Prisma validate needs a syntactically valid URL; it does not connect.
+      # Never use production credentials in this schema-only validation job.
+      DATABASE_URL: "postgresql://prisma:prisma@127.0.0.1:5432/prisma_validate?schema=public"
     steps:
       - name: Checkout isolated feature branch
         uses: actions/checkout@v7
