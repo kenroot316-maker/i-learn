@@ -107,8 +107,8 @@ export class AttendanceController {
   /** DepEd SF2 — Daily Attendance Report of Learners (section × month). */
   @Get('sf2')
   @Roles(...ATTENDANCE_READ)
-  sf2(@Query() query: Sf2QueryDto) {
-    return this.attendance.sf2(requireTenantCampusId(), query);
+  sf2(@Query() query: Sf2QueryDto, @Req() req: { user: AuthUser }) {
+    return this.attendance.sf2(requireTenantCampusId(), query, req.user);
   }
 
   /* ------------------------------ Phase 2 sessions --------------------------- */
@@ -152,14 +152,14 @@ export class AttendanceController {
 
   /** The kiosk's own ticker. */
   @Get('scans/recent')
-  @Roles(...ATTENDANCE_READ)
+  @Roles(...ATTENDANCE_OVERSIGHT)
   recentScans(@Query() query: ScanLogQueryDto) {
     return this.scans.recent(requireTenantCampusId(), query.limit);
   }
 
   /** The ledger, read back — refusals included, which is the point of it. */
   @Get('scan-log')
-  @Roles(...ATTENDANCE_READ)
+  @Roles(...ATTENDANCE_OVERSIGHT)
   scanLog(@Query() query: ScanLogQueryDto) {
     return this.sessions.scanLog(requireTenantCampusId(), query);
   }
