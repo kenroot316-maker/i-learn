@@ -1634,6 +1634,15 @@ export class GradingService {
    * lock before reading lock state or touching grades.
    */
   private async lockGradeScope(tx: Tx, scope: GradeScope): Promise<void> {
+    // Every MAPEH component finalization writes the same parent-subject FINAL
+    // rows. Serialize sibling component operations on a family-wide key first
+    // (including first-time parent rollup inserts), then lock this load row.
+    if (scope.mapehFamily) {
+      const familyKey = `${scope.sectionId}:${scope.termId}:${scope.mapehFamily.parentSubjectId}`;
+      await tx.$queryRaw<Array<{ pg_advisory_xact_lock: null }>>`
+        SELECT pg_advisory_xact_lock(hashtextextended(${familyKey}, 0))
+      `;
+    }
     await tx.$queryRaw<Array<{ id: string }>>`
       SELECT "id"
       FROM "SectionSubject"
