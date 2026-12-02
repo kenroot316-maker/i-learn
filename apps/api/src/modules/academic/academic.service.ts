@@ -7,6 +7,7 @@ import {
 import { AcademicLevelType, EnrollmentStatus, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { withTenant } from '../../common/with-tenant';
+import { lockSectionCapacityRows } from '../../common/section-capacity-lock';
 import { AuthUser } from '../auth/jwt-auth.guard';
 import { AuditService } from '../audit/audit.service';
 import {
@@ -376,11 +377,6 @@ export class AcademicService {
   }
 
   async updateSection(campusId: string, id: string, dto: UpdateSectionDto, caller: AuthUser) {
-    const before = await withTenant(this.prisma, campusId, (tx) =>
-      tx.section.findUnique({ where: { id }, select: { id: true, name: true, adviserId: true } }),
-    );
-    if (!before) throw new NotFoundException('Section not found');
-
     const data: Prisma.SectionUncheckedUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name.trim();
     if (dto.gradeLevel !== undefined) data.gradeLevel = dto.gradeLevel.trim();
@@ -389,21 +385,41 @@ export class AcademicService {
     if (dto.capacity !== undefined) data.capacity = dto.capacity;
     if (dto.adviserId !== undefined) data.adviserId = dto.adviserId;
 
-    let section;
+    let result;
     try {
-      section = await withTenant(this.prisma, campusId, async (tx) => {
+      result = await withTenant(this.prisma, campusId, async (tx) => {
+        if (dto.capacity !== undefined) {
+          await lockSectionCapacityRows(tx, [id]);
+        }
+        const before = await tx.section.findUnique({
+          where: { id },
+          select: { id: true, name: true, adviserId: true },
+        });
+        if (!before) throw new NotFoundException('Section not found');
+
+        if (dto.capacity !== undefined) {
+          const enrolled = await tx.enrollment.count({
+            where: { sectionId: id, status: EnrollmentStatus.ENROLLED },
+          });
+          if (dto.capacity < enrolled) {
+            throw new ConflictException(
+              `Section capacity cannot be reduced below its ${enrolled} currently enrolled learners.`,
+            );
+          }
+        }
         if (dto.adviserId) await this.assertFaculty(tx, dto.adviserId);
-        return tx.section.update({ where: { id }, data });
+        const section = await tx.section.update({ where: { id }, data });
+        return { before, section };
       });
     } catch (error) {
       throw this.mapWriteError(error, 'Another section already uses that name for this level.');
     }
-    await this.record(campusId, caller, 'section.updated', 'Section', section.id, {
-      name: section.name,
-      adviserChanged: before.adviserId !== section.adviserId,
+    await this.record(campusId, caller, 'section.updated', 'Section', result.section.id, {
+      name: result.section.name,
+      adviserChanged: result.before.adviserId !== result.section.adviserId,
       fields: Object.keys(data),
     });
-    return section;
+    return result.section;
   }
 
   /* -------------------------------- subjects ------------------------------- */

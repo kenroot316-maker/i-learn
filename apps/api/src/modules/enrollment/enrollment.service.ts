@@ -7,6 +7,7 @@ import {
 import { EnrollmentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { withTenant } from '../../common/with-tenant';
+import { lockSectionCapacityRows } from '../../common/section-capacity-lock';
 import { AuthUser } from '../auth/jwt-auth.guard';
 import { AuditService } from '../audit/audit.service';
 import { isoDay } from '../academic/academic.util';
@@ -185,6 +186,7 @@ export class EnrollmentService {
 
   async create(campusId: string, dto: EnrollStudentDto, caller: AuthUser) {
     const created = await withTenant(this.prisma, campusId, async (tx) => {
+      await lockSectionCapacityRows(tx, [dto.sectionId]);
       const section = await this.loadSection(tx, dto.sectionId);
       const student = await tx.student.findUnique({
         where: { id: dto.studentId },
@@ -221,6 +223,7 @@ export class EnrollmentService {
 
   async batch(campusId: string, dto: BatchEnrollDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      await lockSectionCapacityRows(tx, [dto.sectionId]);
       const section = await this.loadSection(tx, dto.sectionId);
       const academicYearId = dto.academicYearId ?? section.academicYearId;
       if (academicYearId !== section.academicYearId) {
@@ -286,11 +289,24 @@ export class EnrollmentService {
 
   async update(campusId: string, id: string, dto: UpdateEnrollmentDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      // Read the current section first, then lock both the source and proposed
+      // destination in a stable order. Re-read after the locks: another
+      // registrar may have moved this enrollment while this request waited.
+      const snapshot = await tx.enrollment.findUnique({
+        where: { id },
+        select: { id: true, sectionId: true },
+      });
+      if (!snapshot) throw new NotFoundException('Enrollment not found');
+
+      await lockSectionCapacityRows(tx, [snapshot.sectionId, dto.sectionId ?? snapshot.sectionId]);
       const enrollment = await tx.enrollment.findUnique({
         where: { id },
         include: { section: true, academicYear: true },
       });
       if (!enrollment) throw new NotFoundException('Enrollment not found');
+      if (enrollment.sectionId !== snapshot.sectionId) {
+        throw new ConflictException('This enrollment changed sections while the update was being prepared. Reload and try again.');
+      }
 
       const data: Prisma.EnrollmentUncheckedUpdateInput = {};
       let movedTo: SectionRow | null = null;
@@ -301,11 +317,23 @@ export class EnrollmentService {
             'A learner can only move between sections of the same school year.',
           );
         }
-        await this.assertCapacity(tx, section, 1);
         data.sectionId = section.id;
         movedTo = section;
       }
       if (dto.status) data.status = dto.status;
+
+      // A seat is consumed when a non-enrolled record is reactivated OR an
+      // enrolled learner is reassigned. Merely editing an already-enrolled
+      // record does not consume a second seat.
+      const finalStatus = dto.status ?? enrollment.status;
+      const finalSectionId = movedTo?.id ?? enrollment.sectionId;
+      const allocatesSeat =
+        finalStatus === EnrollmentStatus.ENROLLED &&
+        (enrollment.status !== EnrollmentStatus.ENROLLED || finalSectionId !== enrollment.sectionId);
+      if (allocatesSeat) {
+        const destination = movedTo ?? await this.loadSection(tx, finalSectionId);
+        await this.assertCapacity(tx, destination, 1);
+      }
 
       const updated = await tx.enrollment.update({
         where: { id },
