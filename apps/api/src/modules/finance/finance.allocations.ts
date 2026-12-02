@@ -261,8 +261,10 @@ export async function buildStudentStatement(
     tx.payment.findMany({
       where: { studentId },
       // Payment carries no createdAt — paidAt is the ledger's clock.
+      // Keep the full ledger here: these rows drive both displayed history and
+      // coverage/paid/credit totals. A silent cap under-reports balances after
+      // a learner accumulates more than 200 receipts.
       orderBy: { paidAt: 'desc' },
-      take: 200,
       select: {
         id: true,
         orNumber: true,
