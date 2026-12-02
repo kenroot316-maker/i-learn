@@ -875,6 +875,14 @@ export class AdmissionsService {
     if (guardianName) {
       let parentUser: { id: string; role: Role; campusId: string | null } | null = null;
       if (guardianEmail) {
+        // Siblings can be accepted concurrently with the same guardian email.
+        // Lock by normalized email (global because User.email is globally
+        // unique), so the second transaction reuses the first account instead
+        // of racing into a raw P2002 on User or Guardian.userId.
+        const guardianKey = `aass:admission-parent:${guardianEmail}`;
+        await tx.$queryRaw<Array<{ locked: boolean }>>`
+          SELECT (pg_advisory_xact_lock(hashtextextended(${guardianKey}, 0)) IS NOT NULL) AS locked
+        `;
         parentUser = await tx.user.findUnique({
           where: { email: guardianEmail },
           select: { id: true, role: true, campusId: true },
