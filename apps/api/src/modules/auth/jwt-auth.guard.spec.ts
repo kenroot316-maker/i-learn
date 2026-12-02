@@ -164,7 +164,6 @@ describe('JwtAuthGuard current-account validation', () => {
 
     await expect(guard.canActivate(context())).rejects.toThrow('database unavailable');
   });
-});
 
   it('allows a parent to select a granted campus without changing the account home campus', async () => {
     prisma.user.findUnique.mockResolvedValue({
@@ -239,4 +238,4 @@ describe('JwtAuthGuard current-account validation', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(store.campusId).toBe('campus-home');
   });
-
+});
