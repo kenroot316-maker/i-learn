@@ -531,8 +531,11 @@ async function main() {
 
   section('7. The ledger reads back, refusals included');
 
-  const log = await call(faculty.token, '/attendance/scan-log?limit=200');
-  checkEq('GET /attendance/scan-log answers', log.status, 200);
+  const facultyLogDenied = await call(faculty.token, '/attendance/scan-log?limit=200');
+  checkEq('a faculty account cannot read the campus-wide raw scan ledger', facultyLogDenied.status, 403);
+
+  const log = await call(campusAdmin.token, '/attendance/scan-log?limit=200');
+  checkEq('campus oversight can read /attendance/scan-log', log.status, 200);
   check('it counts what it returns',
     log.body.summary.total === log.body.scans.length,
     `${log.body.summary.total} vs ${log.body.scans.length}`);
@@ -548,16 +551,33 @@ async function main() {
   check('a refusal names nobody it could not resolve',
     (log.body.scans ?? []).find((s) => s.idValue === '999999999999')?.personName === null);
 
-  const scoped = await call(faculty.token, `/attendance/scan-log?sessionId=${ctx.open.id}`);
+  const scoped = await call(campusAdmin.token, `/attendance/scan-log?sessionId=${ctx.open.id}`);
   check('filtering by session narrows to that session',
     (scoped.body.scans ?? []).every((s) => s.sessionId === ctx.open.id) &&
     scoped.body.scans.length < log.body.scans.length,
     `${scoped.body.scans.length} of ${log.body.scans.length}`);
 
-  const recent = await call(faculty.token, '/attendance/scans/recent');
-  checkEq('the kiosk ticker answers', recent.status, 200);
+  const facultyRecentDenied = await call(faculty.token, '/attendance/scans/recent');
+  checkEq('a faculty account cannot read the campus-wide scan ticker', facultyRecentDenied.status, 403);
+
+  const recent = await call(campusAdmin.token, '/attendance/scans/recent');
+  checkEq('campus oversight can read the kiosk ticker', recent.status, 200);
   check('newest first', (recent.body.scans ?? []).length === 0 ||
     Date.parse(recent.body.scans[0].scannedAt) >= Date.parse(recent.body.scans.at(-1).scannedAt));
+
+  /* --------------------------- SF2 section scope ------------------------- */
+
+  section('7b. Faculty SF2 is limited to assigned sections');
+
+  const sf2Month = manilaDay().slice(0, 7);
+  const facultySf2 = await call(faculty.token, `/attendance/sf2?sectionId=${ctx.sectionId}&month=${sf2Month}`);
+  checkEq('a teacher can print SF2 for a section they teach', facultySf2.status, 200);
+
+  const otherFacultySf2 = await call(faculty2.token, `/attendance/sf2?sectionId=${ctx.sectionId}&month=${sf2Month}`);
+  checkEq('a teacher cannot print SF2 for another teacher’s section', otherFacultySf2.status, 403);
+
+  const oversightSf2 = await call(campusAdmin.token, `/attendance/sf2?sectionId=${ctx.sectionId}&month=${sf2Month}`);
+  checkEq('campus oversight can print SF2 for any section in its campus', oversightSf2.status, 200);
 
   /* --------------------------- 8. the feature gate ------------------------ */
 
