@@ -75,6 +75,18 @@ function asArray(value) {
   return Array.isArray(value) ? value : [];
 }
 
+async function expectDatabaseRejection(name, statement, values = []) {
+  await db.query('BEGIN');
+  try {
+    await db.query(statement, values);
+    await db.query('COMMIT');
+    check(name, false, 'the database accepted a forbidden transfer-ledger mutation');
+  } catch (error) {
+    await db.query('ROLLBACK').catch(() => undefined);
+    check(name, true);
+  }
+}
+
 async function main() {
   console.log('\nI-LEARN inter-campus student-transfer lifecycle integration matrix');
 
@@ -379,6 +391,48 @@ async function main() {
       noMove.rows[0].sourceEnrollmentStatus === 'ENROLLED' &&
       noMove.rows[0].destinationEnrollmentExists === false &&
       noMove.rows[0].destinationGuardianMembershipExists === false);
+
+    // Direct database-write probes must fail even when bypassing API validation.
+    // Each probe is rolled back and runs only against this disposable CI database.
+    await expectDatabaseRejection(
+      'database prevents edits to the original transfer request and consent basis',
+      `UPDATE "StudentTransfer" SET reason = reason || ' (forged edit)' WHERE id = $1`,
+      [mariaRequest.id],
+    );
+    await expectDatabaseRejection(
+      'database prevents backward or skipped transfer state transitions',
+      `UPDATE "StudentTransfer" SET status = 'SOURCE_RELEASED' WHERE id = $1`,
+      [mariaRequest.id],
+    );
+    await expectDatabaseRejection(
+      'database prevents state changes that omit their matching immutable event',
+      `UPDATE "StudentTransfer" SET status = 'CANCELLED' WHERE id = $1`,
+      [mariaRequest.id],
+    );
+    await expectDatabaseRejection(
+      'database rejects gaps in the append-only transfer event sequence',
+      `INSERT INTO "StudentTransferEvent"
+        (id, "transferId", sequence, "eventType", "fromStatus", "toStatus",
+         "actorUserId", "actorName", "actorRole", note)
+       VALUES ($1, $2, 99, 'SOURCE_RELEASED', 'REQUESTED', 'SOURCE_RELEASED',
+         $3, 'Synthetic CI actor', 'REGISTRAR', 'Forged sequence')`,
+      [randomUUID(), mariaRequest.id, registrar.user.id],
+    );
+    await expectDatabaseRejection(
+      'database rejects forged events that do not match the current workflow state',
+      `INSERT INTO "StudentTransferEvent"
+        (id, "transferId", sequence, "eventType", "fromStatus", "toStatus",
+         "actorUserId", "actorName", "actorRole", note)
+       VALUES ($1, $2, 6, 'SOURCE_RELEASED', 'REQUESTED', 'SOURCE_RELEASED',
+         $3, 'Synthetic CI actor', 'REGISTRAR', 'Forged transition')`,
+      [randomUUID(), mariaRequest.id, registrar.user.id],
+    );
+    await expectDatabaseRejection(
+      'database preserves event rows against direct UPDATE',
+      `UPDATE "StudentTransferEvent" SET note = 'forged event edit'
+       WHERE "transferId" = $1 AND sequence = 1`,
+      [mariaRequest.id],
+    );
 
     // Rejected transfers are retained, but must not block a later attempt on
     // the same source enrollment. This verifies the non-unique sourceEnrollment

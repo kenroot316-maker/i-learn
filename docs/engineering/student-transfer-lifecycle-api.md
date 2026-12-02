@@ -16,6 +16,7 @@ The endpoints are under `/v1/student-transfers`:
 
 - `GET /` and `GET /:id` — campus office ledger and event detail.
 - `GET /:id/guardian-view` — minimal consent summary for the linked parent at the student's home campus.
+- `GET /guardian-pending` — parent consent inbox; the linked-parent page is available at `/parent/transfers`.
 - `GET /guardian-pending` — a linked parent's pending consent inbox, limited to their own children at the home campus.
 - `POST /` — create an idempotent request from the source campus.
 - `POST /:id/source-release` — verify and release the source enrollment.
@@ -45,7 +46,7 @@ Request idempotency is scoped to source campus, requesting user, and client key.
 
 ## Validation
 
-The CI integration suite uses seeded synthetic users and a disposable PostgreSQL database with the non-owner runtime role and FORCE RLS enabled. It covers authorization, source/destination visibility, idempotency, source release, destination target ownership, guardian consent, rejection, retry after rejection, event ordering, and a database assertion that the student and source enrollment have not been moved before finalization.
+The CI integration suite uses seeded synthetic users and a disposable PostgreSQL database with the non-owner runtime role and FORCE RLS enabled. It covers authorization, source/destination visibility, idempotency, source release, destination target ownership, guardian consent, rejection, retry after rejection, event ordering, direct-database tampering attempts, required state/event pairing, and a database assertion that the student and source enrollment have not been moved before finalization. SQL triggers also freeze request provenance, enforce valid lifecycle transitions, validate contiguous event order, and prevent a state change from committing without its matching event.
 
 The WSL runner workflow validates Prisma, typechecks all workspaces, runs API unit tests, and builds all workspaces.
 
@@ -59,6 +60,6 @@ This phase stops at `READY_TO_FINALIZE`. It does not:
 - build or expose the immutable allow-listed transfer packet;
 - mark a transfer `COMPLETED`;
 - implement expiry scheduling or a production migration/rollback plan;
-- add the registrar/parent transfer UI or production rollout.
+- add the registrar office transfer-management UI or production rollout.
 
 Finalization needs a separate, narrowly scoped database authorization mechanism and adversarial PostgreSQL tests for forged transfer IDs, wrong tenants, concurrent attempts, and injected rollback. No generic RLS broadening or `BYPASSRLS` role is acceptable.
