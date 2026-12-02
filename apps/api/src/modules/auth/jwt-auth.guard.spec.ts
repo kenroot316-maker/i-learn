@@ -176,7 +176,7 @@ describe('JwtAuthGuard current-account validation', () => {
       authVersion: authVersionForUser(account.passwordHash, 'PARENT', 'campus-home', 0),
     });
     request.headers['x-tenant-id'] = 'campus-destination';
-    const store = { requestedCampusId: 'campus-destination' };
+    const store: { requestedCampusId: string; campusId?: string } = { requestedCampusId: 'campus-destination' };
 
     await tenantStorage.run(store, () => guard.canActivate(context()));
 
@@ -212,7 +212,7 @@ describe('JwtAuthGuard current-account validation', () => {
     });
     accessLookup.findFirst.mockResolvedValueOnce(null);
     request.headers['x-tenant-id'] = 'unrelated-campus';
-    const store = { requestedCampusId: 'unrelated-campus' };
+    const store: { requestedCampusId: string; campusId?: string } = { requestedCampusId: 'unrelated-campus' };
 
     await expect(
       tenantStorage.run(store, () => guard.canActivate(context())),
@@ -231,7 +231,7 @@ describe('JwtAuthGuard current-account validation', () => {
       authVersion: authVersionForUser(account.passwordHash, 'PARENT', 'campus-home', 0),
     });
     request.headers['x-tenant-id'] = 'campus-home';
-    const store = { requestedCampusId: 'campus-home' };
+    const store: { requestedCampusId: string; campusId?: string } = { requestedCampusId: 'campus-home' };
 
     await tenantStorage.run(store, () => guard.canActivate(context()));
 
