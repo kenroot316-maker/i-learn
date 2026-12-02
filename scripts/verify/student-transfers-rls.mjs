@@ -27,7 +27,19 @@ const failures = [];
 function check(name, condition, detail = '') {
   if (condition) {
     passed += 1;
-    console.log(`  PASS  ${name}`);
+    const restoredIdentity = await client.query(`
+    SELECT s."campusId" AS campus_id, e.status::text AS enrollment_status
+    FROM public."Student" s
+    JOIN public."Enrollment" e ON e.id = $2 AND e."studentId" = s.id
+    WHERE s.id = $1
+  `, [f.studentId, f.sourceEnrollmentId]);
+  check('post-move RLS simulation fully rolls back the Student and source Enrollment',
+    restoredIdentity.rows.length === 1 &&
+    restoredIdentity.rows[0].campus_id === f.sourceCampusId &&
+    restoredIdentity.rows[0].enrollment_status === 'ENROLLED',
+    JSON.stringify(restoredIdentity.rows[0] ?? null));
+
+  console.log(`  PASS  ${name}`);
   } else {
     failures.push({ name, detail });
     console.error(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`);
@@ -254,6 +266,51 @@ async function main() {
     [packetId],
     'P0001',
   );
+
+  // Simulate only the post-move row-visibility state inside this disposable
+  // transaction. This is NOT the finalization implementation: the owner updates
+  // prove existing FORCE RLS behavior after a Student moves. A real finalizer
+  // must create the immutable transfer packet before this point.
+  await client.query('RESET ROLE');
+  await client.query(
+    `UPDATE public."Enrollment" SET status = 'TRANSFERRED_OUT' WHERE id = $1`,
+    [f.sourceEnrollmentId],
+  );
+  await client.query(
+    `UPDATE public."Student" SET "campusId" = $2 WHERE id = $1`,
+    [f.studentId, f.destinationCampusId],
+  );
+  await client.query(`SET LOCAL ROLE "${role}"`);
+
+  await tenant(f.sourceCampusId);
+  check('after a simulated move, source retains its TRANSFERRED_OUT enrollment but not the live Student',
+    await rowCount(`SELECT count(*)::int AS n FROM "Enrollment" WHERE id=$1 AND status='TRANSFERRED_OUT'`, [f.sourceEnrollmentId]) === 1 &&
+    await rowCount(`SELECT count(*)::int AS n FROM "Student" WHERE id=$1`, [f.studentId]) === 0);
+  const sourceJoin = await client.query(`
+    SELECT count(e.id)::int AS enrollment_rows, count(s.id)::int AS hydrated_students
+    FROM "Enrollment" e
+    LEFT JOIN "Student" s ON s.id = e."studentId"
+    WHERE e.id = $1
+  `, [f.sourceEnrollmentId]);
+  check('source historical enrollment cannot hydrate the moved Student through RLS',
+    Number(sourceJoin.rows[0]?.enrollment_rows) === 1 &&
+    Number(sourceJoin.rows[0]?.hydrated_students) === 0,
+    JSON.stringify(sourceJoin.rows[0]));
+  check('source campus retains access to the immutable transfer archive packet',
+    await rowCount(`SELECT count(*)::int AS n FROM "StudentTransferPacket" WHERE id=$1`, [packetId]) === 1);
+
+  await tenant(f.destinationCampusId);
+  check('destination sees the moved Student but not the source-campus historical Enrollment',
+    await rowCount(`SELECT count(*)::int AS n FROM "Student" WHERE id=$1`, [f.studentId]) === 1 &&
+    await rowCount(`SELECT count(*)::int AS n FROM "Enrollment" WHERE id=$1`, [f.sourceEnrollmentId]) === 0);
+  check('destination can read the same immutable transfer archive packet',
+    await rowCount(`SELECT count(*)::int AS n FROM "StudentTransferPacket" WHERE id=$1`, [packetId]) === 1);
+
+  await tenant(thirdCampusId);
+  check('unrelated campus still cannot read the moved Student, source Enrollment, or archive packet',
+    await rowCount(`SELECT count(*)::int AS n FROM "Student" WHERE id=$1`, [f.studentId]) === 0 &&
+    await rowCount(`SELECT count(*)::int AS n FROM "Enrollment" WHERE id=$1`, [f.sourceEnrollmentId]) === 0 &&
+    await rowCount(`SELECT count(*)::int AS n FROM "StudentTransferPacket" WHERE id=$1`, [packetId]) === 0);
 
   await client.query('RESET ROLE');
   await client.query('ROLLBACK');
