@@ -597,6 +597,83 @@ export class StudentTransfersService {
     return transfer;
   }
 
+  /**
+   * Return only the proposal details a linked parent needs before acknowledging.
+   * The parent remains scoped to the student's source/home campus; no office
+   * event ledger, enrollment identifiers, or destination academic records are exposed.
+   */
+  async guardianView(campusId: string, id: string, caller: AuthUser) {
+    return withTenant(this.prisma, campusId, async (tx) => {
+      if (caller.campusId !== campusId) {
+        throw new NotFoundException('Student transfer not found.');
+      }
+
+      const transfer = await tx.studentTransfer.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          studentId: true,
+          sourceCampusId: true,
+          destinationCampusId: true,
+          status: true,
+          reason: true,
+          effectiveDate: true,
+          guardianConsentRequired: true,
+          guardianAcknowledgedAt: true,
+          sourceCampus: { select: { name: true } },
+          destinationCampus: { select: { name: true } },
+        },
+      });
+      if (!transfer || transfer.sourceCampusId !== campusId) {
+        throw new NotFoundException('Student transfer not found.');
+      }
+
+      const guardian = await tx.guardian.findFirst({
+        where: {
+          userId: caller.sub,
+          campusId,
+          children: { some: { studentId: transfer.studentId } },
+        },
+        select: { id: true },
+      });
+      if (!guardian) {
+        // Use the same response as a missing transfer so unrelated parents
+        // cannot probe which children have a transfer request.
+        throw new NotFoundException('Student transfer not found.');
+      }
+
+      const student = await tx.student.findUnique({
+        where: { id: transfer.studentId },
+        select: {
+          person: { select: { firstName: true, middleName: true, lastName: true } },
+        },
+      });
+      if (!student) throw new NotFoundException('Student transfer not found.');
+
+      const childName = [
+        student.person.firstName,
+        student.person.middleName,
+        student.person.lastName,
+      ].filter(Boolean).join(' ');
+
+      return {
+        id: transfer.id,
+        childName,
+        sourceCampusName: transfer.sourceCampus.name,
+        destinationCampusName: transfer.destinationCampus.name,
+        reason: transfer.reason,
+        effectiveDate: dateKey(transfer.effectiveDate),
+        status: transfer.status,
+        guardianConsentRequired: transfer.guardianConsentRequired,
+        guardianAcknowledgedAt: transfer.guardianAcknowledgedAt,
+        canAcknowledge:
+          transfer.guardianConsentRequired &&
+          transfer.status === StudentTransferStatus.DESTINATION_ACCEPTED &&
+          transfer.guardianAcknowledgedAt === null,
+      };
+    });
+  }
+
   async guardianAcknowledge(
     campusId: string,
     id: string,
