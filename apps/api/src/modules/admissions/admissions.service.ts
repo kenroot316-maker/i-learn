@@ -353,13 +353,20 @@ export class AdmissionsService {
             campusId,
             applicationId: id,
             kind: 'DECIDED',
-            meta: { action: 'ACCEPT', provisioned: true } as Prisma.InputJsonValue,
+            meta: {
+              action: 'ACCEPT',
+              provisioned: true,
+              guardianLinked: Boolean(provisioned.guardianProvisioning?.linked),
+              parentPortalReady: Boolean(provisioned.guardianProvisioning?.parentPortalReady),
+              parentAccountCreated: Boolean(provisioned.guardianProvisioning?.parentAccountCreated),
+            } as Prisma.InputJsonValue,
           },
         });
         return {
           status: updated.status,
           provisionedStudentId: updated.provisionedStudentId,
           student: provisioned.student,
+          guardianProvisioning: provisioned.guardianProvisioning,
         };
       }
 
@@ -834,7 +841,15 @@ export class AdmissionsService {
       gradeLevel: string;
     },
     _caller: AuthUser,
-  ): Promise<{ studentId: string; student: { id: string; lrn: string | null; name: string } | null }> {
+  ): Promise<{
+    studentId: string;
+    student: { id: string; lrn: string | null; name: string } | null;
+    guardianProvisioning: {
+      linked: boolean;
+      parentPortalReady: boolean;
+      parentAccountCreated: boolean;
+    } | null;
+  }> {
     const person = await tx.person.create({
       data: {
         firstName: application.firstName,
@@ -877,7 +892,13 @@ export class AdmissionsService {
     // STUDENT login. Create/reuse a campus guardian identity and link this child.
     const guardianName = application.guardianName?.trim() ?? '';
     const guardianEmail = application.guardianEmail?.trim().toLowerCase() ?? '';
+    let guardianProvisioning: {
+      linked: boolean;
+      parentPortalReady: boolean;
+      parentAccountCreated: boolean;
+    } | null = null;
     if (guardianName) {
+      let parentAccountCreated = false;
       let parentUser: { id: string; role: Role; campusId: string | null; active: boolean } | null = null;
       if (guardianEmail) {
         // Siblings can be accepted concurrently with the same guardian email.
@@ -921,6 +942,7 @@ export class AdmissionsService {
             },
             select: { id: true, role: true, campusId: true, active: true },
           });
+          parentAccountCreated = true;
         }
       }
 
@@ -970,6 +992,11 @@ export class AdmissionsService {
           relationship: application.guardianRelation?.trim() || 'Guardian',
         },
       });
+      guardianProvisioning = {
+        linked: true,
+        parentPortalReady: Boolean(parentUser),
+        parentAccountCreated,
+      };
     }
 
     // Acceptance creates the learner and guardian identities only. The
@@ -985,6 +1012,7 @@ export class AdmissionsService {
         lrn: student.lrn,
         name: [application.lastName, application.firstName].filter(Boolean).join(', '),
       },
+      guardianProvisioning,
     };
   }
 
