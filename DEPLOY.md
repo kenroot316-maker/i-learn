@@ -85,25 +85,30 @@ and the partial unique indexes** — so the raw SQL must be re-applied after the
 LAST push. `db:seed` itself contains a `prisma db push`, so seed first:
 
 ```sh
-# 1. point at the DIRECT Neon url (schema work needs the direct endpoint)
+# Use a dedicated migration principal and the DIRECT Neon endpoint.
+# DATABASE_URL remains the restricted runtime login; do not replace it here.
+export MIGRATION_DATABASE_URL='postgresql://<migration-role>:<password>@ep-xxxxx-123456.ap-southeast-1.aws.neon.tech/neondb?sslmode=require'
 export PGHOST='ep-xxxxx-123456.ap-southeast-1.aws.neon.tech'
 export PGDATABASE=neondb
-export PGUSER='<neon-owner-user>'
-export PGPASSWORD='<password>'
+export PGUSER='<migration-role>'
+export PGPASSWORD='<migration-password>'
 
-# 2. schema push (from apps/api, DATABASE_URL can also carry the direct url)
+# 2. schema push (from apps/api; push-safe uses MIGRATION_DATABASE_URL)
 npm run db:push -w apps/api
 
-# 3. optional: demo data (also pushes; skip for a clean production tenant set)
-npm run db:seed -w apps/api
+# 3. optional demo data only on a disposable database, never production
+# npm run db:seed -w apps/api
 
-# 4. RLS policies (001) + partial unique indexes (002) — idempotent, both files
+# 4. all RLS policies, indexes and transfer sidecar as migration role
 npm run db:rls
+node scripts/db/apply-rls-neon.mjs
 ```
 
-`scripts/db/apply-rls.mjs` (root `db:rls`) applies `scripts/db/001-rls.sql`
-then `scripts/db/002-indexes.sql` via psql with `ON_ERROR_STOP`; CI runs the
-exact same command. If seeding after `db:rls` instead, **re-run `db:rls`**.
+`scripts/db/apply-rls.mjs` applies `001-rls.sql`, `002-indexes.sql`, and
+`003-student-transfers.sql` via psql with `ON_ERROR_STOP`; CI runs the same
+sequence. The Neon helper uses the direct `MIGRATION_DATABASE_URL` and applies
+file 003 as one transaction. If seeding after `db:rls`, **re-run it**. Keep
+the migration URL out of Vercel.
 
 > **Standing rule: `db:push` drops RLS.** Never push without re-running
 > `npm run db:rls` afterwards. This is the migration discipline `docs/04`
@@ -345,8 +350,9 @@ system of record.
 
 ## 8. Windows notes (the original team machine)
 
-* `npm run dev`, `npm run db:push`, and `npm run db:seed` work in PowerShell
-  as before.
+* `npm run dev` uses `DATABASE_URL`; `db:push` and `db:seed` use
+  `MIGRATION_DATABASE_URL` when set and fall back to `DATABASE_URL` only in
+  legacy local environments. The API must never receive the migration URL.
 * `npm run db:rls` is portable: `scripts/db/apply-rls.mjs` probes `psql` at
   `C:/pgsql/pgsql/bin/psql.exe` and the common EDB install paths, or honours
   `PSQL_BIN`. **Wait ≥10s after `docker compose up postgres`** before running
@@ -365,7 +371,8 @@ system of record.
 
 | Variable | Local (`apps/*/.env`) | Vercel aass-api | Vercel aass-web |
 |---|---|---|---|
-| `DATABASE_URL` | `postgresql://aass_app:aass_app_pw@localhost:5432/aass` | Neon **pooled** + pgbouncer params | — |
+| `DATABASE_URL` | `postgresql://aass_app:aass_app_pw@localhost:5432/aass` | Neon pooled runtime principal (DML-only) | — |
+| `MIGRATION_DATABASE_URL` | `postgresql://aass_migrator:aass_migrator_pw@localhost:5432/aass` | Direct, operator-only migration principal; never Vercel runtime | — |
 | `JWT_SECRET` | `dev-secret-change-me` | fresh random | — |
 | `MEDIA_SIGNING_SECRET` | unset (falls back) | fresh random ≠ JWT_SECRET | — |
 | `CORS_ORIGIN` | `http://localhost:3000` | `https://aass-web.vercel.app` | — |

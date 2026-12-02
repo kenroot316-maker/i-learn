@@ -5,6 +5,7 @@ on:
     branches:
       - feature/student-transfer-lifecycle-2026-12-02
       - fix/enrollment-capacity-serialization-2026-12-02
+      - fix/database-role-separation-2026-12-02
 
 permissions:
   contents: read
@@ -141,6 +142,7 @@ jobs:
           echo "DB_USER=postgres" >> "$GITHUB_ENV"
           echo "DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:$PGPORT/ilearn_test?schema=public" >> "$GITHUB_ENV"
+          echo "MIGRATION_DATABASE_URL=postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:$PGPORT/ilearn_test?schema=public" >> "$GITHUB_ENV"
 
           PGDATA="$PGDATA" PGPORT="$PGPORT" PG_READY_FILE="$PG_READY_FILE" \
             node "$PGTOOLS_DIR/start.mjs" > "$PG_LOG" 2>&1 &
@@ -176,38 +178,56 @@ jobs:
         run: npm run test --workspace apps/api -- --runInBand
 
       - name: Build shared package, API, and web app
+        env:
+          MIGRATION_DATABASE_URL: ""
         run: npm run build
 
-      - name: Prepare schema in disposable self-hosted PostgreSQL
-        run: npm run db:push --workspace apps/api
-
-      - name: Seed synthetic tenants in disposable self-hosted PostgreSQL
-        run: npm run db:seed --workspace apps/api
-
-      - name: Create a least-privilege runtime database role
+      - name: Create separate migration and runtime database roles
         run: |
-          "$PSQL" -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          "$PSQL" -h "$PGHOST" -p "$PGPORT" -U postgres -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_migrator') THEN
+              CREATE ROLE aass_migrator LOGIN PASSWORD 'aass_migrator_pw'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+            END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
               CREATE ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
-                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
             END IF;
           END $$;
+          ALTER ROLE aass_migrator LOGIN PASSWORD 'aass_migrator_pw'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
           ALTER ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+          ALTER DATABASE ilearn_test OWNER TO aass_migrator;
+          ALTER SCHEMA public OWNER TO aass_migrator;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
           GRANT CONNECT ON DATABASE ilearn_test TO aass_app;
           GRANT USAGE ON SCHEMA public TO aass_app;
-          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO aass_app;
-          GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO aass_app;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+          ALTER DEFAULT PRIVILEGES FOR ROLE aass_migrator IN SCHEMA public
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+          ALTER DEFAULT PRIVILEGES FOR ROLE aass_migrator IN SCHEMA public
             GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
           SQL
 
-      - name: Apply tenant RLS policies and indexes
+      - name: Prepare schema as the migration role
+        run: npm run db:push --workspace apps/api
+
+      - name: Seed synthetic tenants as the migration role
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
+        run: npm run db:seed --workspace apps/api
+
+      - name: Apply tenant RLS policies and indexes as the migration role
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+
+      - name: Verify migration/runtime database-role boundary
+        run: node scripts/verify/database-role-boundary.mjs
 
       - name: Verify admission-table RLS denies cross-campus access
         run: node scripts/verify/admissions-rls.mjs
@@ -227,6 +247,7 @@ jobs:
           JWT_SECRET: ci-only-ilearn-jwt-secret-never-used-in-deployments-2026
           MEDIA_SIGNING_SECRET: ci-only-ilearn-media-signing-secret-never-used-in-deployments
           ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
+          MIGRATION_DATABASE_URL: ""
           CORS_ORIGIN: http://127.0.0.1:3000
           PAYMENTS_MOCK: "true"
           STORAGE_DRIVER: disk
@@ -250,6 +271,7 @@ jobs:
         env:
           NODE_ENV: production
           PORT: "3000"
+          MIGRATION_DATABASE_URL: ""
         run: |
           npm run start --workspace apps/web > /tmp/ilearn-web.log 2>&1 &
           echo $! > /tmp/ilearn-web.pid
@@ -293,6 +315,9 @@ jobs:
       - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
         id: elections
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -301,6 +326,9 @@ jobs:
       - name: Run Tasks submission, grading, ownership, and deadline matrix
         id: tasks
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -309,6 +337,9 @@ jobs:
       - name: Run Attendance session, scanner, deduplication, and tenant matrix
         id: attendance
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -317,6 +348,9 @@ jobs:
       - name: Run Admissions public-boundary, application, and review matrix
         id: admissions
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -325,6 +359,9 @@ jobs:
       - name: Run finance, statements, receipts, allocations, and reconciliation matrix
         id: finance
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/finance.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -333,6 +370,9 @@ jobs:
       - name: Run academic setup, enrollment, gradebook, and governance matrix
         id: academic
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/academic-grading.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -341,6 +381,9 @@ jobs:
       - name: Run Faith Formation lifecycle and campus-integrity matrix
         id: faith
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/faith.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -349,6 +392,9 @@ jobs:
       - name: Run family portal, excuse and notification privacy matrix
         id: family
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -357,6 +403,9 @@ jobs:
       - name: Run account, profile and session security matrix
         id: security
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/user-profile-security.mjs
 
       - name: Reset login throttle before network integration
@@ -365,6 +414,9 @@ jobs:
       - name: Verify network and tenancy administration
         id: network
         continue-on-error: true
+        env:
+          PGUSER: aass_migrator
+          PGPASSWORD: aass_migrator_pw
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
 
       - name: Let the shared login rate-limit window reset
@@ -417,6 +469,7 @@ jobs:
       - name: Upload browser screenshots and server logs
         if: always()
         timeout-minutes: 5
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           compression-level: 1

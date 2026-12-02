@@ -18,7 +18,49 @@ The existing tenant rules make a direct campus move fail closed:
 
 A sequence of separately committed source and destination operations is unacceptable: a failure between commits could leave a released student with no destination enrollment, or a destination enrollment without the matching source release and ledger event.
 
-## 2. Required authorization contract
+## 2. Database identity split is a prerequisite
+
+The runtime and schema-owner identities must be separate before cross-campus
+finalization is introduced. The original local bootstrap made `aass_app` the
+database/schema owner, while CI started its API as a non-owner only after
+creating the schema through a privileged connection. Local development and CI
+therefore did not exercise the same DDL boundary.
+
+The database-role separation change establishes:
+
+- `aass_migrator`: operator-only database/schema/table owner for reviewed schema
+  pushes, seed fixtures, and RLS/index sidecars. It must remain `NOSUPERUSER`,
+  `NOBYPASSRLS`, and `NOINHERIT`. Its URL is `MIGRATION_DATABASE_URL`; it
+  must never be present in the API/Vercel runtime.
+- `aass_app`: API runtime login, non-owner, `NOBYPASSRLS`, `NOINHERIT`, with
+  only required DML and sequence privileges. It must have no ownership, no
+  CREATE/TRUNCATE/DDL grants, and no membership in `aass_migrator` or any
+  future transfer-executor role.
+- RLS SQL is applied by the migration identity and tenant-owned tables remain
+  `FORCE ROW LEVEL SECURITY`. The runtime role cannot change policies, RLS
+  flags, triggers, table ownership, or database role memberships.
+
+The disposable PostgreSQL role-boundary matrix checks role attributes,
+database/schema/table ownership, DML grants, absence of memberships, and
+direct-SQL denials for DDL/RLS/trigger/role changes. Production Neon role
+attributes and ownership still require a separate non-destructive catalog
+audit; they are not inferred from CI or local Docker state. No credentials or
+student rows are needed for that audit.
+
+A finalization executor, if required, must be a distinct `NOLOGIN`,
+`NOBYPASSRLS`, non-owner role with narrowly scoped grants and no ability for
+`aass_app` to `SET ROLE` to it. A narrowly granted `SECURITY DEFINER` function
+could be owned by that role; it must use a hardened trusted `search_path`
+(for example `pg_catalog, app_private, pg_temp`, with `pg_temp` last), schema-
+qualify sensitive objects, and revoke default `PUBLIC EXECUTE` in the same
+transaction before granting execution only to the intended runtime role. It
+must validate a short-lived, one-time HMAC-signed capability binding actor,
+role, transfer, student, source/destination campuses, expiry, and nonce. A
+caller-settable GUC alone is never authorization. These are design constraints,
+not an implemented bypass/finalization feature; prove them against forced RLS
+and adversarial direct-SQL tests before enabling cross-campus movement.
+
+## 3. Required authorization contract
 
 The proposed finalization action is initiated in the **source-campus context** by a source-campus `REGISTRAR` or `CAMPUS_ADMIN`. A `SUPER_ADMIN` may act only after the authenticated tenant context has explicitly selected the transfer's source campus. The controller must still enforce the authenticated role and source-campus binding; a caller-supplied tenant header or transfer ID is never authority by itself.
 
@@ -36,7 +78,7 @@ Before any mutation, the service must verify all of the following inside the dat
 
 The source office is the final actor because the Student still belongs to the source campus until the atomic operation commits. Destination acceptance remains a separately recorded prerequisite, not an implied source-office permission to choose a different placement.
 
-## 3. One transaction; no RLS bypass
+## 4. One transaction; no RLS bypass
 
 The implementation must use one Prisma interactive transaction on the normal non-owner application connection. It must not use a superuser, `BYPASSRLS`, `SET row_security = off`, or a broad cross-campus policy.
 
@@ -57,7 +99,7 @@ The ordinary policy path remains unchanged for every other row and every other t
 
 A custom PostgreSQL setting is transaction context, not an end-user credential. Its use is safe only inside the trusted API transaction after authentication and row-lock validation; the application must never expose raw SQL access or accept the setting from clients. Adversarial tests must attempt to forge, reuse, mismatch, and omit the setting.
 
-## 4. Proposed atomic operation order
+## 5. Proposed atomic operation order
 
 Keep a consistent lock order so cancellation, retries, and concurrent finalization serialize predictably:
 
@@ -75,7 +117,7 @@ Keep a consistent lock order so cancellation, retries, and concurrent finalizati
 
 All status, destination Enrollment, packet, guardian membership, event, and audit writes belong to this same transaction. An audit write after commit is insufficient for this operation because it could fail after the student move has already committed.
 
-## 5. Capacity and concurrency are hard gates
+## 6. Capacity and concurrency are hard gates
 
 A count performed at acceptance time is not sufficient. Finalization must recheck capacity while coordinating with **every** Enrollment creation/reactivation path. Locking the Section row in the finalization service alone is not a global guarantee if another Enrollment writer does not acquire the same lock.
 
@@ -83,7 +125,7 @@ Before enabling finalization, every Enrollment writer must use one shared capaci
 
 The destination database unique key on `[studentId, academicYearId]` remains the final duplicate-enrollment guard. Translate uniqueness and capacity conflicts into safe API conflicts, with the entire transaction rolled back.
 
-## 6. Records, packet, and guardian handling
+## 7. Records, packet, and guardian handling
 
 Historical grades, attendance, tasks, finance, receipts, and other source-campus records remain in their original campus tables. Do not bulk-reassign those rows to the destination or widen their tenant policies. The destination receives only the versioned transfer packet and its approved allow-listed records.
 
@@ -91,7 +133,7 @@ The packet allow-list must be explicitly reviewed against the actual Prisma mode
 
 Guardian records remain home-campus-owned. The transfer may grant the linked guardian's portal account access to the destination through `GuardianCampusAccess`; it must not move the Guardian or Parent User to the destination campus. A guardian without a portal User does not receive a portal membership row.
 
-## 7. Required adversarial integration tests
+## 8. Required adversarial integration tests
 
 All tests run against a disposable PostgreSQL database using the same non-superuser `aass_app` role with `FORCE ROW LEVEL SECURITY`. No Neon/production database or student records are used.
 
@@ -103,7 +145,7 @@ All tests run against a disposable PostgreSQL database using the same non-superu
 
 **Post-transfer visibility:** destination can see the moved Student, destination Enrollment, and allowed packet; source cannot read the moved Student through ordinary tenant access; unrelated campuses cannot see the Student, User, Enrollment, guardian memberships, or packet. Historical source-campus records remain source-scoped.
 
-## 8. Delivery gates
+## 9. Delivery gates
 
 1. Verify the shared Section-row capacity lock across all new Enrollment writers and finish the exact packet field allow-list.
 2. Implement the RLS policy and trigger changes in a separate migration step with direct SQL positive/negative tests.

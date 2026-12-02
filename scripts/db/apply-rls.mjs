@@ -14,8 +14,9 @@
  *   3. common install locations (Linux, macOS, Windows pgsql, EDB)
  *
  * Connection defaults match docker/postgres/init (host localhost, db aass,
- * owner aass_owner). Everything is overridable: PGHOST, PGPORT, PGDATABASE,
- * PGUSER, PGPASSWORD.
+ * migration role aass_migrator). Everything is overridable: PGHOST, PGPORT,
+ * PGDATABASE, PGUSER, PGPASSWORD. MIGRATION_DATABASE_URL supplies the defaults
+ * when present. Never run this script with the aass_app runtime identity.
  *
  * NO-PSQL MACHINES (fresh CI runners, schema workstations without a Postgres
  * install): this script deliberately does NOT bundle a pure-JS Postgres client
@@ -52,9 +53,9 @@ if (process.argv.includes('-h') || process.argv.includes('--help')) {
   console.log(`usage: node scripts/db/apply-rls.mjs [--dry-run]
 
 Applies scripts/db/001-rls.sql, 002-indexes.sql, and 003-student-transfers.sql to the database
-pointed at by PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD (defaults: localhost,
-5432, aass, aass_owner). psql is found via $PSQL_BIN, then $PATH, then common
-install locations.
+pointed at by MIGRATION_DATABASE_URL or PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD
+(defaults: localhost, 5432, aass, aass_migrator). psql is found via $PSQL_BIN,
+then $PATH, then common install locations.
 
   --dry-run   Print the exact psql command(s) that WOULD run plus a per-file
               contents summary, then exit. Works on machines without psql.`);
@@ -68,17 +69,32 @@ for (const f of files) {
   }
 }
 
+let migrationConnection = null;
+if (process.env.MIGRATION_DATABASE_URL) {
+  try {
+    migrationConnection = new URL(process.env.MIGRATION_DATABASE_URL);
+    if (!['postgres:', 'postgresql:'].includes(migrationConnection.protocol)) {
+      throw new Error('unsupported protocol');
+    }
+  } catch {
+    console.error('apply-rls: MIGRATION_DATABASE_URL must be a valid PostgreSQL connection URL.');
+    process.exit(1);
+  }
+}
+const connHost = process.env.PGHOST ?? migrationConnection?.hostname ?? 'localhost';
+const connPort = process.env.PGPORT ?? migrationConnection?.port ?? '5432';
+const connUser = process.env.PGUSER ?? (migrationConnection?.username
+  ? decodeURIComponent(migrationConnection.username)
+  : 'aass_migrator');
+const connDatabase = process.env.PGDATABASE ?? (migrationConnection?.pathname
+  ? decodeURIComponent(migrationConnection.pathname.replace(/^\\//, ''))
+  : 'aass');
+const connPassword = process.env.PGPASSWORD ?? (migrationConnection?.password
+  ? decodeURIComponent(migrationConnection.password)
+  : 'aass_migrator_pw');
 const connArgs = [
-  '-h',
-  process.env.PGHOST ?? 'localhost',
-  '-p',
-  process.env.PGPORT ?? '5432',
-  '-U',
-  process.env.PGUSER ?? 'aass_owner',
-  '-d',
-  process.env.PGDATABASE ?? 'aass',
-  '-v',
-  'ON_ERROR_STOP=1',
+  '-h', connHost, '-p', connPort, '-U', connUser, '-d', connDatabase,
+  '-v', 'ON_ERROR_STOP=1',
 ];
 
 /* ------------------------------- dry run --------------------------------- */
@@ -102,7 +118,7 @@ if (DRY_RUN) {
   console.log('apply-rls: DRY RUN — nothing was executed. The plan:');
   console.log('');
   console.log('psql discovery: $PSQL_BIN → $PATH → common install locations');
-  console.log(`connection: host=${process.env.PGHOST ?? 'localhost'} port=${process.env.PGPORT ?? '5432'} db=${process.env.PGDATABASE ?? 'aass'} user=${process.env.PGUSER ?? 'aass_owner'} (password via PGPASSWORD — never printed)`);
+  console.log(`connection: host=${connHost} port=${connPort} db=${connDatabase} user=${connUser} (password via PGPASSWORD / MIGRATION_DATABASE_URL — never printed)`);
   for (const file of files) {
     console.log('');
     console.log(`would run:  psql ${connArgs.join(' ')} -f ${file}`);
@@ -179,7 +195,7 @@ console.log(`apply-rls: ${psql} ${connArgs.join(' ')} ${files.join(' ')}`);
 for (const file of files) {
   const res = spawnSync(psql, [...connArgs, '-f', file], {
     stdio: 'inherit',
-    env: { ...process.env, PGPASSWORD: process.env.PGPASSWORD ?? 'aass_owner_pw' },
+    env: { ...process.env, PGPASSWORD: connPassword },
   });
   if (res.status !== 0) {
     console.error(`apply-rls: FAILED on ${file}`);
