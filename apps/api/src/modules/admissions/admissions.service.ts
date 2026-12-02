@@ -898,6 +898,7 @@ export class AdmissionsService {
       linked: boolean;
       parentAccountLinked: boolean;
       parentAccountCreated: boolean;
+      credentialSetupRequired: boolean;
     } | null = null;
     if (guardianName) {
       let parentAccountCreated = false;
