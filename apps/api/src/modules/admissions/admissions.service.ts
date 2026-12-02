@@ -357,8 +357,9 @@ export class AdmissionsService {
               action: 'ACCEPT',
               provisioned: true,
               guardianLinked: Boolean(provisioned.guardianProvisioning?.linked),
-              parentPortalReady: Boolean(provisioned.guardianProvisioning?.parentPortalReady),
+              parentAccountLinked: Boolean(provisioned.guardianProvisioning?.parentAccountLinked),
               parentAccountCreated: Boolean(provisioned.guardianProvisioning?.parentAccountCreated),
+              credentialSetupRequired: Boolean(provisioned.guardianProvisioning?.credentialSetupRequired),
             } as Prisma.InputJsonValue,
           },
         });
@@ -846,8 +847,9 @@ export class AdmissionsService {
     student: { id: string; lrn: string | null; name: string } | null;
     guardianProvisioning: {
       linked: boolean;
-      parentPortalReady: boolean;
+      parentAccountLinked: boolean;
       parentAccountCreated: boolean;
+      credentialSetupRequired: boolean;
     } | null;
   }> {
     const person = await tx.person.create({
@@ -894,7 +896,7 @@ export class AdmissionsService {
     const guardianEmail = application.guardianEmail?.trim().toLowerCase() ?? '';
     let guardianProvisioning: {
       linked: boolean;
-      parentPortalReady: boolean;
+      parentAccountLinked: boolean;
       parentAccountCreated: boolean;
     } | null = null;
     if (guardianName) {
@@ -994,8 +996,9 @@ export class AdmissionsService {
       });
       guardianProvisioning = {
         linked: true,
-        parentPortalReady: Boolean(parentUser),
+        parentAccountLinked: Boolean(parentUser),
         parentAccountCreated,
+        credentialSetupRequired: parentAccountCreated,
       };
     }
 
