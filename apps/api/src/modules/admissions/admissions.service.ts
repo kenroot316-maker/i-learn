@@ -920,7 +920,7 @@ export class AdmissionsService {
         );
       }
       if (!guardian) {
-        const nameParts = guardianName.split(/\\s+/);
+        const nameParts = guardianName.split(/\s+/);
         const firstName = nameParts.shift() || 'Guardian';
         const lastName = nameParts.join(' ') || 'Guardian';
         const guardianPerson = await tx.person.create({
