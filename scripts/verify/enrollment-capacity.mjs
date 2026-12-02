@@ -237,6 +237,76 @@ async function main() {
     }
   }
 
+  // Reassignment uses the same section locks and rejects a destination that
+  // is already full without changing the source roster.
+  {
+    const source = await makeSection(registrar.campusId, yearId, levelType, 1);
+    const destination = await makeSection(registrar.campusId, yearId, levelType, 1);
+    const [moving, occupying] = await makeStudents(registrar.campusId, 2, 'MoveFull');
+    const movingEnrollment = await makeEnrollment(registrar.campusId, yearId, source, moving, 'ENROLLED');
+    await makeEnrollment(registrar.campusId, yearId, destination, occupying, 'ENROLLED');
+
+    const response = await request(token, registrar.campusId, `/enrollment/${movingEnrollment}`, {
+      method: 'PATCH', body: { sectionId: destination },
+    });
+    const stored = await pool.query(
+      'SELECT "sectionId", "status"::text AS status FROM public."Enrollment" WHERE "id" = $1',
+      [movingEnrollment],
+    );
+    check('reassignment into a full destination section is rejected',
+      response.status === 409,
+      `expected 409, got ${response.status}: ${detail(response)}`);
+    check('rejected reassignment preserves the original source enrollment',
+      stored.rows[0]?.sectionId === source && stored.rows[0]?.status === 'ENROLLED' &&
+        await countEnrolled(destination) === 1,
+      `source=${stored.rows[0]?.sectionId}, status=${stored.rows[0]?.status}, destination count=${await countEnrolled(destination)}`);
+  }
+
+  // Two different source sections race to reassign their students into one
+  // empty final seat. Both requests must queue on the common destination lock;
+  // after one commits, the second must see the occupied seat and return 409.
+  {
+    const sourceOne = await makeSection(registrar.campusId, yearId, levelType, 1);
+    const sourceTwo = await makeSection(registrar.campusId, yearId, levelType, 1);
+    const destination = await makeSection(registrar.campusId, yearId, levelType, 1);
+    const [one, two] = await makeStudents(registrar.campusId, 2, 'MoveRace');
+    const enrollmentOne = await makeEnrollment(registrar.campusId, yearId, sourceOne, one, 'ENROLLED');
+    const enrollmentTwo = await makeEnrollment(registrar.campusId, yearId, sourceTwo, two, 'ENROLLED');
+    const lockClient = await pool.connect();
+    let committed = false;
+    try {
+      await lockClient.query('BEGIN');
+      await lockClient.query(
+        'SELECT "id" FROM public."Section" WHERE "id" = $1 FOR UPDATE', [destination],
+      );
+      const pending = [
+        request(token, registrar.campusId, `/enrollment/${enrollmentOne}`, {
+          method: 'PATCH', body: { sectionId: destination },
+        }),
+        request(token, registrar.campusId, `/enrollment/${enrollmentTwo}`, {
+          method: 'PATCH', body: { sectionId: destination },
+        }),
+      ];
+      const blocked = await waitForLockWaiters(2);
+      check('concurrent reassignments queue behind the common destination-section lock',
+        blocked, 'both reassignment requests did not reach the shared database lock');
+      await lockClient.query('COMMIT');
+      committed = true;
+      const settled = await Promise.allSettled(pending);
+      const responses = settled.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+      const winners = responses.filter((r) => r.status === 200 || r.status === 201).length;
+      const conflicts = responses.filter((r) => r.status === 409).length;
+      const destinationCount = await countEnrolled(destination);
+      const sourceCount = (await countEnrolled(sourceOne)) + (await countEnrolled(sourceTwo));
+      check('only one concurrent reassignment can consume the final destination seat',
+        winners === 1 && conflicts === 1 && destinationCount === 1 && sourceCount === 1,
+        `statuses=${responses.map((r) => r.status).join(',')}, destination=${destinationCount}, sources=${sourceCount}`);
+    } finally {
+      if (!committed) await lockClient.query('ROLLBACK').catch(() => undefined);
+      lockClient.release();
+    }
+  }
+
   // The normal batch path respects capacity; its explicit office override is
   // retained and remains a visibly separate, deliberate action.
   {
