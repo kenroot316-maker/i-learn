@@ -302,6 +302,14 @@ export class EnrollmentService {
 
   async update(campusId: string, id: string, dto: UpdateEnrollmentDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id"
+        FROM "Enrollment"
+        WHERE "id" = ${id} AND "campusId" = ${campusId}
+        FOR UPDATE
+      `;
+      if (!locked.length) throw new NotFoundException('Enrollment not found');
+
       const enrollment = await tx.enrollment.findUnique({
         where: { id },
         include: { section: true, academicYear: true },
