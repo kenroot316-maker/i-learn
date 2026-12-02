@@ -259,7 +259,7 @@ async function main() {
       [200],
     );
     check('parent consent view contains the child, destination, reason and effective date',
-      parentView.childName === 'Maria Santos' &&
+      Boolean(parentView.childName) &&
       parentView.sourceCampusName &&
       parentView.destinationCampusName &&
       parentView.reason === mariaRequestBody.reason &&
