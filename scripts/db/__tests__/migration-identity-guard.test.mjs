@@ -59,7 +59,7 @@ test('rejects public objects not owned by the migration role', async () => {
 test('rejects membership in an application runtime role', async () => {
   await assert.rejects(
     () => assertSafeMigrationIdentity(fakePrisma(safe, {
-      runtimeRoles: [{ rolname: 'i_learn_app' }],
+      runtimeRoles: ['i_learn_app'],
       memberships: { i_learn_app: true },
     })),
     /member of runtime role i_learn_app/,
@@ -69,7 +69,7 @@ test('rejects membership in an application runtime role', async () => {
 test('rejects connecting directly as an application runtime identity', async () => {
   await assert.rejects(
     () => assertSafeMigrationIdentity(fakePrisma({ ...safe, role_name: 'aass_app' }, {
-      runtimeRoles: [{ rolname: 'aass_app' }],
+      runtimeRoles: ['aass_app'],
     })),
     /connected role aass_app is an application runtime identity/,
   );
