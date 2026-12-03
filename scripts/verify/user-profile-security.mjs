@@ -71,7 +71,7 @@ async function currentUser(token) {
 async function main() {
   console.log('\nI-LEARN account administration, profile privacy and session matrix');
 
-  const [superadmin, campusAdmin, northAdmin, registrar, faculty, maria, juan, pedro] =
+  const [superadmin, campusAdmin, northAdmin, registrar, faculty, principal, dean, hr, maria, juan, pedro] =
     await Promise.all([
       login('superadmin'),
       login('campusadmin'),

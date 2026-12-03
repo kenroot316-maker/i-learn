@@ -181,6 +181,7 @@ export function ReportsPanel() {
   }, [report, debouncedStudentQuery]);
 
   useEffect(() => {
+    if ((report === 'sf1' || report === 'sf2') && !sectionId) return;
     if (report === 'sf2' && !/^\d{4}-\d{2}$/.test(month)) return;
     if (report === 'sf10' && !studentId) return;
     if ((report === 'sf9' || report === 'sf5') && (!sectionId || !termId)) return;

@@ -577,6 +577,38 @@ async function main() {
     );
     await sleep(700);
     const phoneOverflow = await hOverflow();
+    const phoneOverflowElements = phoneOverflow > 0
+      ? await evaluate(`(() => {
+          const de = document.documentElement;
+          const offenders = [];
+          for (const el of document.querySelectorAll('body *')) {
+            const style = getComputedStyle(el);
+            if (style.position === 'fixed') continue;
+            let clipped = false;
+            for (let p = el.parentElement; p && p !== de; p = p.parentElement) {
+              const overflow = getComputedStyle(p).overflowX;
+              if (overflow !== 'visible' && overflow !== 'clip') { clipped = true; break; }
+            }
+            if (clipped) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && r.right > de.clientWidth + 2) {
+              offenders.push({
+                tag: el.tagName,
+                className: typeof el.className === 'string' ? el.className.slice(0, 100) : '',
+                right: Math.round(r.right),
+                width: Math.round(r.width),
+                text: (el.innerText || '').trim().slice(0, 90),
+              });
+              if (offenders.length >= 8) break;
+            }
+          }
+          return offenders;
+        })()`)
+      : [];
+    if (phoneOverflow > 0) {
+      console.log(`  phone overflow elements: ${JSON.stringify(phoneOverflowElements)}`);
+      await shoot(`${step.label}-phone.png`);
+    }
     await cdp.send('Emulation.clearDeviceMetricsOverride', {}, sessionId);
     await sleep(200);
 
@@ -587,6 +619,7 @@ async function main() {
       status: log.docStatus,
       ...info,
       phoneOverflowPx: phoneOverflow,
+      phoneOverflowElements,
       heightPx: h,
       exceptions: log.exceptions.slice(0, 4),
       consoleErrors: log.errors.slice(0, 4),
@@ -646,6 +679,7 @@ async function main() {
   browserLog.end();
   await sleep(500);
   await rm(profile, { recursive: true, force: true }).catch(() => {});
+  if (bad.length) process.exitCode = 1;
 }
 
 main().catch((e) => {

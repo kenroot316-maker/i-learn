@@ -147,8 +147,8 @@ export function StudentProfile({ studentId }: { studentId: string }) {
         />
       </div>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <div className="space-y-5">
+      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <div className="min-w-0 space-y-5">
           <Card>
             <CardHeader title="Learner information" />
             <div className="px-5 pb-5">
@@ -244,7 +244,7 @@ export function StudentProfile({ studentId }: { studentId: string }) {
           </Card>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <div className="mb-4">
             <Tabs
               value={tab}
