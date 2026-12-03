@@ -2,7 +2,8 @@
 import pg from 'pg';
 
 const API = process.env.API_BASE ?? 'http://127.0.0.1:4000/v1';
-const PASSWORD = 'ChangeMe_123';
+const PASSWORD = process.env.AASS_PASSWORD;
+if (!PASSWORD) throw new Error('AASS_PASSWORD must be provided by the CI environment.');
 const failures = [];
 let passed = 0;
 
@@ -41,6 +42,12 @@ const forbiddenOfficeActions = [
   { name: 'destination acceptance', method: 'POST', path: () => `/student-transfers/${cryptoRandomId()}/accept`, body: {} },
   { name: 'destination rejection', method: 'POST', path: () => `/student-transfers/${cryptoRandomId()}/reject`, body: {} },
   { name: 'participant cancellation', method: 'POST', path: () => `/student-transfers/${cryptoRandomId()}/cancel`, body: {} },
+];
+
+const parentOnlyActions = [
+  { name: 'guardian consent inbox', method: 'GET', path: '/student-transfers/guardian-pending' },
+  { name: 'guardian consent detail', method: 'GET', path: () => `/student-transfers/${cryptoRandomId()}/guardian-view` },
+  { name: 'guardian acknowledgement', method: 'POST', path: () => `/student-transfers/${cryptoRandomId()}/guardian-acknowledge`, body: {} },
 ];
 
 function cryptoRandomId() {
@@ -165,13 +172,19 @@ async function main() {
       const expected = action.name === 'office detail' ? 404 : 200;
       await expectStatus(identity, campusId, action, expected, `may access ${action.name}`);
     }
-    await expectStatus(
-      identity,
-      campusId,
-      { method: 'GET', path: '/student-transfers/guardian-pending' },
-      403,
-      'cannot use the parent-only consent inbox',
-    );
+  }
+
+  for (const identity of sessions.values()) {
+    if (identity.role === 'PARENT') continue;
+    for (const action of parentOnlyActions) {
+      await expectStatus(
+        identity,
+        campusId,
+        action,
+        403,
+        'is denied ' + action.name,
+      );
+    }
   }
 
   for (const identity of sessions.values()) {
@@ -202,13 +215,12 @@ async function main() {
         404,
         'may reach the parent consent detail route without exposing a nonexistent transfer',
       );
-    } else {
       await expectStatus(
         identity,
         campusId,
-        { method: 'GET', path: '/student-transfers/guardian-pending' },
-        403,
-        'is denied the parent-only consent inbox',
+        { method: 'POST', path: () => `/student-transfers/${cryptoRandomId()}/guardian-acknowledge`, body: {} },
+        404,
+        'may reach guardian acknowledgement without exposing a nonexistent transfer',
       );
     }
   }
