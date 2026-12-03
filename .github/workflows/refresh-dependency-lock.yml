@@ -25,21 +25,29 @@ jobs:
           const fs = require('node:fs');
           const root = JSON.parse(fs.readFileSync('package.json', 'utf8'));
           const api = JSON.parse(fs.readFileSync('apps/api/package.json', 'utf8'));
+          root.devDependencies['cross-spawn'] = '7.1.0';
           root.overrides = { ...(root.overrides || {}), 'cross-spawn': '7.1.0' };
           api.devDependencies['@nestjs/cli'] = '^12.0.15';
-          api.devDependencies.jest = '30.4.2';
+          api.devDependencies.jest = '30.5.2';
           fs.writeFileSync('package.json', JSON.stringify(root, null, 2) + '\n');
           fs.writeFileSync('apps/api/package.json', JSON.stringify(api, null, 2) + '\n');
           NODE
           npm install --package-lock-only --ignore-scripts --no-audit
+          npm update cross-spawn --package-lock-only --ignore-scripts --no-audit
 
       - name: Recheck dependency advisories
         run: |
           npm audit --json > npm-audit-refresh.json || true
           node <<'NODE'
           const fs = require('node:fs');
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
           const report = JSON.parse(fs.readFileSync('npm-audit-refresh.json', 'utf8'));
-          console.log(JSON.stringify(report.metadata?.vulnerabilities || {}, null, 2));
+          console.log('resolved tooling:', JSON.stringify({
+            crossSpawn: lock.packages['node_modules/cross-spawn']?.version,
+            nestCli: lock.packages['apps/api/node_modules/@nestjs/cli']?.version,
+            jest: lock.packages['node_modules/jest']?.version,
+          }));
+          console.log('audit totals:', JSON.stringify(report.metadata?.vulnerabilities || {}));
           for (const [name, item] of Object.entries(report.vulnerabilities || {})) {
             console.log(`${item.severity.toUpperCase()} ${name} range=${item.range}`);
           }
