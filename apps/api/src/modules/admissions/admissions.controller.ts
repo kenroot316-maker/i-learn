@@ -36,6 +36,8 @@ const ADMISSIONS_READ: Role[] = [
 ];
 /** Deciding on a family's application is a registrar act — leadership is read-only. */
 const ADMISSIONS_WRITE: Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR];
+/** Full application detail includes family contacts, sensitive personal data and signed document URLs. */
+const ADMISSIONS_DETAIL_READ: Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR];
 
 /**
  * The registrar review desk behind the applicant portal: intake windows and the
@@ -63,9 +65,9 @@ export class AdmissionsController {
     return this.admissions.listApplications(requireTenantCampusId(), query);
   }
 
-  /** The review desk: one application whole. */
+  /** Full private review file; academic leadership receives summary queue access only. */
   @Get('applications/:id')
-  @Roles(...ADMISSIONS_READ)
+  @Roles(...ADMISSIONS_DETAIL_READ)
   detail(@Param('id') id: string) {
     return this.admissions.detail(requireTenantCampusId(), id);
   }
