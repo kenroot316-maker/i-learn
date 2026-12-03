@@ -604,8 +604,8 @@ async function main() {
       ['GET /attendance/sessions/:id', `/attendance/sessions/${ctx.open.id}`, {}],
       ['GET /attendance/sessions', '/attendance/sessions', {}],
       ['POST /attendance/scan', '/attendance/scan', { method: 'POST', body: { sessionId: ctx.open.id, idValue: ctx.students.Maria.lrn, kind: 'IN' } }],
-      ['GET /attendance/scans/recent', '/attendance/scans/recent', {}],
-      ['GET /attendance/scan-log', '/attendance/scan-log', {}],
+      ['GET /attendance/scans/recent', '/attendance/scans/recent', {}, campusAdmin.token],
+      ['GET /attendance/scan-log', '/attendance/scan-log', {}, campusAdmin.token],
       ['POST /attendance/staff/scan', '/attendance/staff/scan', { method: 'POST', body: { kind: 'IN' } }],
       ['GET /attendance/staff/me', '/attendance/staff/me', {}],
       // The oversight route is 403 for a teacher by *role* as well as by gate,
@@ -636,7 +636,7 @@ async function main() {
       sql(hrMain, `SELECT "featureFlags"->'attendance'->>'idScan' FROM "Campus" WHERE id = '${hrMain}'`), 'true');
   }
 
-  const reopened = await call(faculty.token, '/attendance/scans/recent');
+  const reopened = await call(campusAdmin.token, '/attendance/scans/recent');
   checkEq('and the module works again once the flag is back', reopened.status, 200);
 
   /* ------------------------------ summary ------------------------------- */
