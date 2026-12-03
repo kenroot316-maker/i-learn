@@ -27,6 +27,7 @@ import {
   Toggle,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import { LEVEL_TYPES, dayLabel, levelLabel, useDebounced } from '@/components/registrar/types';
 import { DecisionDialog, type DecisionPayload, type RequirementOption } from './DecisionDialog';
 import { WindowBanner } from './WindowBanner';
@@ -72,6 +73,9 @@ interface Notice {
  */
 export function AdmissionsQueue() {
   const router = useRouter();
+  const { user } = useSession();
+  const canReadDetail = ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'REGISTRAR'].includes(user?.role ?? '');
+  const canDecide = ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'REGISTRAR'].includes(user?.role ?? '');
 
   const [windows, setWindows] = useState<AdmissionWindow[]>([]);
   const [rows, setRows] = useState<ApplicationRow[]>([]);
@@ -165,6 +169,7 @@ export function AdmissionsQueue() {
 
   /** Open a decision. REQUEST_DOCS needs the checklist, so it is fetched first. */
   async function openDecision(row: ApplicationRow, action: DecisionAction) {
+    if (!canDecide) return;
     setDialogFor(row);
     setDialogAction(action);
     setDialogRequirements([]);
@@ -192,7 +197,7 @@ export function AdmissionsQueue() {
   }
 
   async function submitDecision(payload: DecisionPayload) {
-    if (!dialogFor || !dialogAction) return;
+    if (!canDecide || !dialogFor || !dialogAction) return;
     const result = toDecisionResult(
       await api<unknown>(`/admissions/applications/${dialogFor.id}/decision`, {
         method: 'POST',
@@ -241,6 +246,13 @@ export function AdmissionsQueue() {
             : `${total} application${total === 1 ? '' : 's'} match${total === 1 ? 'es' : ''} the filters`
         }
       />
+
+      {!canReadDetail && (
+        <div className="mb-4 rounded-xl border border-hairline bg-surface/60 px-4 py-3 text-[13px] text-ink-2">
+          Academic leadership can review application summaries here. Private family details,
+          uploaded documents, and application decisions are restricted to the registrar and campus administrators.
+        </div>
+      )}
 
       <WindowBanner win={win} onRefresh={reload} />
 
@@ -371,16 +383,18 @@ export function AdmissionsQueue() {
                   <TH>Documents</TH>
                   <TH>Status</TH>
                   <TH>Submitted</TH>
-                  <TH>
-                    <span className="sr-only">Actions</span>
-                  </TH>
+                  {(canReadDetail || canDecide) && (
+                    <TH>
+                      <span className="sr-only">Actions</span>
+                    </TH>
+                  )}
                 </TR>
               </THead>
               <TBody>
                 {rows.map((row) => (
                   <TR
                     key={row.id}
-                    onClick={() => router.push(`/registrar/admissions/${row.id}`)}
+                    onClick={canReadDetail ? () => router.push(`/registrar/admissions/${row.id}`) : undefined}
                   >
                     <TD>
                       <div className="flex items-center gap-3">
@@ -411,47 +425,51 @@ export function AdmissionsQueue() {
                     <TD className="whitespace-nowrap text-ink-2">
                       {row.submittedAt ? dayLabel(row.submittedAt) : '—'}
                     </TD>
-                    <TD align="right">
-                      {/* A click here must not also open the row's detail page. */}
-                      <div onClick={(event) => event.stopPropagation()}>
-                        <Menu
-                          items={[
-                            {
-                              label: 'Open application',
-                              icon: 'chevronRight',
-                              onSelect: () => router.push(`/registrar/admissions/${row.id}`),
-                            },
-                            ...(!isDecided(row.status)
-                              ? [
-                                  {
-                                    label: 'Accept',
-                                    icon: 'userCheck' as const,
-                                    onSelect: () => void openDecision(row, 'ACCEPT'),
-                                  },
-                                  {
-                                    label: 'Waitlist',
-                                    icon: 'hourglass' as const,
-                                    onSelect: () => void openDecision(row, 'WAITLIST'),
-                                  },
-                                  {
-                                    label: 'Request documents',
-                                    icon: 'send' as const,
-                                    onSelect: () => void openDecision(row, 'REQUEST_DOCS'),
-                                  },
-                                  {
-                                    label: 'Reject',
-                                    icon: 'x' as const,
-                                    danger: true,
-                                    onSelect: () => void openDecision(row, 'REJECT'),
-                                  },
-                                ]
-                              : []),
-                          ]}
-                        >
-                          <IconButton icon="ellipsis" label={`Actions for ${fullNameOf(row)}`} />
-                        </Menu>
-                      </div>
-                    </TD>
+                    {(canReadDetail || canDecide) && (
+                      <TD align="right">
+                        {/* A click here must not also open the row's detail page. */}
+                        <div onClick={(event) => event.stopPropagation()}>
+                          <Menu
+                            items={[
+                              ...(canReadDetail
+                                ? [{
+                                    label: 'Open application',
+                                    icon: 'chevronRight' as const,
+                                    onSelect: () => router.push(`/registrar/admissions/${row.id}`),
+                                  }]
+                                : []),
+                              ...(canDecide && !isDecided(row.status)
+                                ? [
+                                    {
+                                      label: 'Accept',
+                                      icon: 'userCheck' as const,
+                                      onSelect: () => void openDecision(row, 'ACCEPT'),
+                                    },
+                                    {
+                                      label: 'Waitlist',
+                                      icon: 'hourglass' as const,
+                                      onSelect: () => void openDecision(row, 'WAITLIST'),
+                                    },
+                                    {
+                                      label: 'Request documents',
+                                      icon: 'send' as const,
+                                      onSelect: () => void openDecision(row, 'REQUEST_DOCS'),
+                                    },
+                                    {
+                                      label: 'Reject',
+                                      icon: 'x' as const,
+                                      danger: true,
+                                      onSelect: () => void openDecision(row, 'REJECT'),
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          >
+                            <IconButton icon="ellipsis" label={`Actions for ${fullNameOf(row)}`} />
+                          </Menu>
+                        </div>
+                      </TD>
+                    )}
                   </TR>
                 ))}
               </TBody>
