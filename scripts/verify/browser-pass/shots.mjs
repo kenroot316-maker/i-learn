@@ -289,8 +289,46 @@ async function main() {
     { role: 'hr', path: '/admin/network', label: 'hr-network-control', expect: /Network Overview/ },
     { role: 'accounting', path: '/finance', label: 'accounting-finance-portal', expect: /Overview/ },
     { role: 'registrar', path: '/registrar', label: 'registrar-dashboard', expect: /Registrar/ },
-    { role: 'principal', path: '/registrar/academic', label: 'principal-academic-read' },
+    { role: 'admin', path: '/registrar', label: 'campus-admin-registrar-dashboard', expect: /Registrar/ },
+    { role: 'admin', path: '/registrar/academic', label: 'campus-admin-academic-setup', expect: /Academic setup/ },
+    { role: 'admin', path: '/registrar/admissions', label: 'campus-admin-admissions', expect: /Admissions[\\s\\S]*Rotate/ },
+    { role: 'admin', path: '/registrar/enrollment', label: 'campus-admin-enrollment' },
+    { role: 'admin', path: '/registrar/approvals', label: 'campus-admin-grade-approvals' },
+    { role: 'admin', path: '/registrar/reports', label: 'campus-admin-registrar-reports' },
+    { role: 'admin', path: '/registrar/students', label: 'campus-admin-student-records' },
+    {
+      role: 'principal',
+      path: '/registrar/academic',
+      label: 'principal-academic-read',
+      expect: /Read-only view: school years, sections, subjects, and teaching loads are visible/,
+    },
+    {
+      role: 'principal',
+      path: '/registrar/admissions',
+      label: 'principal-admissions-summary-only',
+      expect: /Academic leadership can review application summaries here/,
+      expectNot: /Rotate/,
+    },
+    {
+      role: 'principal',
+      path: '/registrar/enrollment',
+      label: 'principal-enrollment-read-only',
+      expect: /Read-only view: you can review the class roster and enrollment status/,
+    },
     { role: 'dean', path: '/registrar/reports', label: 'dean-registrar-reports' },
+    {
+      role: 'dean',
+      path: '/registrar/admissions',
+      label: 'dean-admissions-summary-only',
+      expect: /Academic leadership can review application summaries here/,
+      expectNot: /Rotate/,
+    },
+    {
+      role: 'dean',
+      path: '/registrar/enrollment',
+      label: 'dean-enrollment-read-only',
+      expect: /Read-only view: you can review the class roster and enrollment status/,
+    },
     // /notifications is a shared page, but each role must get its own
     // portal shell and own-user inbox context.
     { role: 'admin', path: '/notifications', label: 'admin-notifications' },
@@ -474,9 +512,13 @@ async function main() {
 
   const results = [];
 
-  for (const step of plan) {
+  // Establish the origin once; each route below can set this origin's role token
+  // and navigate straight to its target instead of reloading the home page.
+  await nav(`${WEB}/`);
+
+  for (const [index, step] of plan.entries()) {
     const { token, tenant } = roles[step.role];
-    await nav(`${WEB}/`);
+    console.log(`[${index + 1}/${plan.length}] ${step.role} ${step.path} — starting`);
     await evaluate(
       `localStorage.setItem('aass.token', ${JSON.stringify(token)});
        localStorage.setItem('aass.tenant', ${JSON.stringify(tenant)});
@@ -487,9 +529,10 @@ async function main() {
     const info = await probe();
     // A route may declare the one thing it exists to prove; a page can render
     // cleanly and still be missing the panel under test.
-    if (step.expect) {
+    if (step.expect || step.expectNot) {
       const text = await evaluate('document.body ? document.body.innerText : ""');
-      if (!step.expect.test(text)) info.missing = step.expect.source;
+      if (step.expect && !step.expect.test(text)) info.missing = step.expect.source;
+      if (step.expectNot && step.expectNot.test(text)) info.unexpected = step.expectNot.source;
     }
     const h = await shoot(`${step.label}.png`);
 
@@ -530,6 +573,7 @@ async function main() {
     if (row.errorBoundary) flags.push('ERROR-BOUNDARY');
     if (row.exceptions.length) flags.push('EXCEPTION');
     if (row.missing) flags.push(`MISSING /${row.missing}/`);
+    if (row.unexpected) flags.push(`UNEXPECTED /${row.unexpected}/`);
     if (row.brokenImages) flags.push('BROKEN-IMG');
     if (row.phoneOverflowPx > 0) flags.push(`PHONE-OVERFLOW ${row.phoneOverflowPx}px`);
     if (row.overflowPx > 0) flags.push(`DESKTOP-OVERFLOW ${row.overflowPx}px`);
@@ -547,6 +591,7 @@ async function main() {
       r.errorBoundary ||
       r.exceptions.length ||
       r.missing ||
+      r.unexpected ||
       r.brokenImages ||
       r.consoleErrors.length ||
       r.phoneOverflowPx > 0 ||
@@ -560,6 +605,8 @@ async function main() {
       console.log(`\n--- ${r.label} (${r.path}) ---`);
       if (r.status >= 400) console.log(`  http ${r.status}`);
       if (r.exceptions.length) console.log(`  exceptions: ${r.exceptions.join(' | ')}`);
+      if (r.missing) console.log(`  missing text: ${r.missing}`);
+      if (r.unexpected) console.log(`  forbidden text present: ${r.unexpected}`);
       if (r.brokenImages) console.log(`  broken images: ${r.brokenImages}`);
       if (r.consoleErrors.length) console.log(`  console errors: ${r.consoleErrors.join(' | ')}`);
       if (r.phoneOverflowPx > 0) console.log(`  phone overflow: ${r.phoneOverflowPx}px`);

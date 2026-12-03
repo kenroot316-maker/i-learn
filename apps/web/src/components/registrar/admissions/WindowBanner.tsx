@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Icon } from '@/components/icons';
 import { Badge, Button, Card, ErrorNote, Modal, cn } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import {
   isAccepting,
   levelTypeLabel,
@@ -51,6 +52,8 @@ export function WindowBanner({
   /** Called after a successful rotation so the queue re-reads its window. */
   onRefresh: () => void;
 }) {
+  const { user } = useSession();
+  const canRotateCode = ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'REGISTRAR'].includes(user?.role ?? '');
   const [confirming, setConfirming] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +64,7 @@ export function WindowBanner({
   const accepting = win ? isAccepting(win) : false;
 
   async function rotate() {
+    if (!canRotateCode || rotating) return;
     setRotating(true);
     setError(null);
     try {
@@ -161,10 +165,12 @@ export function WindowBanner({
                     {copied ? 'Copied' : 'Copy'}
                   </Button>
                 )}
-                <Button variant="secondary" size="sm" onClick={() => setConfirming(true)}>
-                  <Icon name="refresh" className="h-3.5 w-3.5" />
-                  Rotate
-                </Button>
+                {canRotateCode && (
+                  <Button variant="secondary" size="sm" onClick={() => setConfirming(true)}>
+                    <Icon name="refresh" className="h-3.5 w-3.5" />
+                    Rotate
+                  </Button>
+                )}
               </div>
               <p className="mt-1.5 text-[12px] text-ink-3">
                 Share this with families. It only lets someone start an application — it is not a
@@ -199,7 +205,7 @@ export function WindowBanner({
       )}
 
       <Modal
-        open={confirming}
+        open={canRotateCode && confirming}
         onClose={() => !rotating && setConfirming(false)}
         title="Rotate the admission code?"
         footer={

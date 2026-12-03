@@ -459,6 +459,15 @@ async function main() {
   check('duplicate ACCEPT leaves the student count unchanged',
     afterDuplicateRows.length === afterRows.length);
 
+  const [principalRotate, deanRotate] = await Promise.all([
+    call(principal.accessToken, '/admissions/campus-code/rotate', { method: 'POST' }),
+    call(dean.accessToken, '/admissions/campus-code/rotate', { method: 'POST' }),
+  ]);
+  check('principal cannot rotate the public campus admission code', principalRotate.status === 403,
+    `received ${principalRotate.status}: ${message(principalRotate)}`);
+  check('dean cannot rotate the public campus admission code', deanRotate.status === 403,
+    `received ${deanRotate.status}: ${message(deanRotate)}`);
+
   const rotated = expectStatus('registrar can rotate the public campus code',
     await call(registrar.accessToken, '/admissions/campus-code/rotate', { method: 'POST' }), [200]);
   check('code rotation returns a fresh code different from the one printed before rotation',
