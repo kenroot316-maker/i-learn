@@ -273,7 +273,7 @@ jobs:
             setsid npm run start --workspace apps/api > "$API_LOG" 2>&1 &
           echo $! > "$API_PID_FILE"
           for attempt in $(seq 1 90); do
-            if curl --fail --silent "http://127.0.0.1:$API_PORT/v1/health/ready"; then
+            if curl --fail --silent --show-error --connect-timeout 3 --max-time 10 "http://127.0.0.1:$API_PORT/v1/health/ready"; then
               echo
               exit 0
             fi
@@ -291,7 +291,7 @@ jobs:
           PORT="$WEB_PORT" setsid npm run start --workspace apps/web > "$WEB_LOG" 2>&1 &
           echo $! > "$WEB_PID_FILE"
           for attempt in $(seq 1 60); do
-            if curl --fail --silent "http://127.0.0.1:$WEB_PORT/sign-in" > /dev/null; then
+            if curl --fail --silent --show-error --connect-timeout 3 --max-time 10 "http://127.0.0.1:$WEB_PORT/sign-in" > /dev/null; then
               echo "Next.js is serving the production build on port $WEB_PORT."
               exit 0
             fi
