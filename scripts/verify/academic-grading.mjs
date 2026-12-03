@@ -361,7 +361,7 @@ async function main() {
       method: 'POST',
       body: {
         loadId: gradeLoadId,
-        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 83, baseScore: 100 }],
+        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 84, baseScore: 100 }],
       },
     }), [201]);
   check('post-approval grade edit saves one corrected cell',
