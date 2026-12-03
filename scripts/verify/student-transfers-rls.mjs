@@ -27,19 +27,7 @@ const failures = [];
 function check(name, condition, detail = '') {
   if (condition) {
     passed += 1;
-    const restoredIdentity = await client.query(`
-    SELECT s."campusId" AS campus_id, e.status::text AS enrollment_status
-    FROM public."Student" s
-    JOIN public."Enrollment" e ON e.id = $2 AND e."studentId" = s.id
-    WHERE s.id = $1
-  `, [f.studentId, f.sourceEnrollmentId]);
-  check('post-move RLS simulation fully rolls back the Student and source Enrollment',
-    restoredIdentity.rows.length === 1 &&
-    restoredIdentity.rows[0].campus_id === f.sourceCampusId &&
-    restoredIdentity.rows[0].enrollment_status === 'ENROLLED',
-    JSON.stringify(restoredIdentity.rows[0] ?? null));
-
-  console.log(`  PASS  ${name}`);
+    console.log(`  PASS  ${name}`);
   } else {
     failures.push({ name, detail });
     console.error(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`);
@@ -314,6 +302,20 @@ async function main() {
 
   await client.query('RESET ROLE');
   await client.query('ROLLBACK');
+
+  // Verify the simulated move and enrollment status were fully rolled back
+  // before checking that the disposable fixtures themselves left no residue.
+  const restoredIdentity = await client.query(`
+    SELECT s."campusId" AS campus_id, e.status::text AS enrollment_status
+    FROM public."Student" s
+    JOIN public."Enrollment" e ON e.id = $2 AND e."studentId" = s.id
+    WHERE s.id = $1
+  `, [f.studentId, f.sourceEnrollmentId]);
+  check('post-move RLS simulation fully rolls back the Student and source Enrollment',
+    restoredIdentity.rows.length === 1 &&
+    restoredIdentity.rows[0].campus_id === f.sourceCampusId &&
+    restoredIdentity.rows[0].enrollment_status === 'ENROLLED',
+    JSON.stringify(restoredIdentity.rows[0] ?? null));
 
   // A fresh owner query proves all synthetic rows were rolled back.
   const residue = await client.query(`
