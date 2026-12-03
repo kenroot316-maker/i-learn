@@ -34,6 +34,8 @@ const ENROLLMENT_READ: Role[] = [
   Role.PRINCIPAL,
   Role.DEAN,
 ];
+/** Full learner 360° includes guardian contacts and finance; keep to operational record custodians. */
+const ENROLLMENT_DETAIL_READ: Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR];
 /** Enrollment movement is a registrar act — leadership is read-only. */
 const ENROLLMENT_WRITE: Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR];
 
@@ -59,9 +61,9 @@ export class EnrollmentController {
     return this.enrollment.directory(requireTenantCampusId(), query);
   }
 
-  /** 360° profile: identity, enrollment history, attendance, grades, balance. */
+  /** 360° profile includes private guardian contacts and financial balances. */
   @Get('students/:id')
-  @Roles(...ENROLLMENT_READ)
+  @Roles(...ENROLLMENT_DETAIL_READ)
   profile(@Param('id') id: string) {
     return this.enrollment.profile(requireTenantCampusId(), id);
   }

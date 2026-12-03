@@ -77,9 +77,12 @@ function query(params) {
 async function main() {
   console.log('\nI-LEARN academic, enrollment and gradebook integration verification');
 
-  const [registrar, faculty] = await Promise.all([
+  const [registrar, faculty, campusAdmin, principal, dean] = await Promise.all([
     login('registrar'),
     login('faculty'),
+    login('campusadmin'),
+    login('principal'),
+    login('dean'),
   ]);
 
   // Read model smoke: every major academic/registrar directory is served from
@@ -117,6 +120,16 @@ async function main() {
   const students = requireStatus('student directory loads', directoryResponse, [200]);
   const candidates = requireStatus('unenrolled student candidates load', candidatesResponse, [200]);
   const registrarLoads = requireStatus('registrar can inspect all teaching loads', registrarLoadsResponse, [200]);
+  const [principalRoster, deanRoster, principalDirectory, deanDirectory] = await Promise.all([
+    call(principal.token, '/enrollment'),
+    call(dean.token, '/enrollment'),
+    call(principal.token, '/enrollment/students'),
+    call(dean.token, '/enrollment/students'),
+  ]);
+  check('principal retains read-only enrollment roster access', principalRoster.status === 200);
+  check('dean retains read-only enrollment roster access', deanRoster.status === 200);
+  check('principal retains read-only student directory access', principalDirectory.status === 200);
+  check('dean retains read-only student directory access', deanDirectory.status === 200);
   const teacherLoads = requireStatus('faculty can inspect only own teaching loads', teacherLoadsResponse, [200]);
 
   check('seeded campus exposes the active school year and term',
@@ -149,6 +162,14 @@ async function main() {
     call(registrar.token, `/enrollment/sf1.csv?${query({ sectionId: targetSection.id })}`),
   ]);
   const profile = requireStatus('registrar can open the complete learner 360 profile', profileResponse, [200]);
+  const [campusAdminProfile, principalProfile, deanProfile] = await Promise.all([
+    call(campusAdmin.token, `/enrollment/students/${maria.id}`),
+    call(principal.token, `/enrollment/students/${maria.id}`),
+    call(dean.token, `/enrollment/students/${maria.id}`),
+  ]);
+  check('campus administrator can open the complete learner 360 profile', campusAdminProfile.status === 200);
+  check('principal cannot retrieve private learner guardian contacts or financial balances', principalProfile.status === 403);
+  check('dean cannot retrieve private learner guardian contacts or financial balances', deanProfile.status === 403);
   const sf1 = requireStatus('registrar can open the DepEd SF1 roster', sf1Response, [200]);
   check('SF1 includes the seeded learner and a correct non-empty summary',
     sf1.rows?.some((row) => row.studentId === maria.id) && sf1.summary?.total > 0);

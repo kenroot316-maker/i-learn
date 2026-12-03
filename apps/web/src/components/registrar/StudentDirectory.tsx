@@ -24,6 +24,7 @@ import {
   TableWrap,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import {
   ENROLLMENT_STATUSES,
   LEVEL_SHORT,
@@ -38,6 +39,8 @@ import {
 /** /registrar/students — the learner directory across every level. */
 export function StudentDirectory() {
   const router = useRouter();
+  const { user } = useSession();
+  const canOpenPrivateProfile = ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'REGISTRAR'].includes(user?.role ?? '');
   const [rows, setRows] = useState<DirectoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +84,12 @@ export function StudentDirectory() {
         title="Students"
         sub={loading ? 'Loading the learner register…' : `${rows.length} learners on this campus`}
       />
+
+      {!canOpenPrivateProfile && (
+        <div className="mb-4 rounded-xl border border-hairline bg-surface/60 px-4 py-3 text-[13px] text-ink-2">
+          Read-only directory: learner summaries are visible here. Private guardian contacts and financial balances in the 360° profile are restricted to the registrar and campus administrators.
+        </div>
+      )}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative w-full max-w-xs">
@@ -188,7 +197,10 @@ export function StudentDirectory() {
             </THead>
             <TBody>
               {rows.map((row) => (
-                <TR key={row.id} onClick={() => router.push(`/registrar/students/${row.id}`)}>
+                <TR
+                  key={row.id}
+                  onClick={canOpenPrivateProfile ? () => router.push(`/registrar/students/${row.id}`) : undefined}
+                >
                   <TD>
                     <div className="flex items-center gap-3">
                       <Avatar name={`${row.firstName} ${row.lastName}`} size="sm" />

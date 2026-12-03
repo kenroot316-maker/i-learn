@@ -183,6 +183,14 @@ async function main() {
     );
   }
   {
+    const r = roles.registrar;
+    const list = pickList((await api('/enrollment/students', r.token, r.tenant)).body);
+    const pick = list.find((student) => student.firstName === 'Maria' && student.lastName === 'Santos') ?? list[0];
+    ids.studentProfile = pick?.id ?? null;
+    console.log(`student directory visible to registrar: ${list.length} — picking ${pick?.id ?? 'none'}`);
+    if (!ids.studentProfile) console.log('  !! no student resolved — the 360 profile browser routes will be SKIPPED');
+  }
+  {
     const f = roles.faculty;
     const list = pickList((await api('/tasks', f.token, f.tenant)).body);
     // Prefer a live PUBLISHED task with a board. NOTE: this comment used to claim
@@ -300,6 +308,12 @@ async function main() {
     { role: 'dean', path: '/registrar/announcements', label: 'dean-announcements-read-only', expect: /Your role can read announcements/ },
     { role: 'admin', path: '/registrar/reports', label: 'campus-admin-registrar-reports' },
     { role: 'admin', path: '/registrar/students', label: 'campus-admin-student-records' },
+    { role: 'principal', path: '/registrar/students', label: 'principal-student-directory-read-only', expect: /Read-only directory: learner summaries are visible here/ },
+    { role: 'dean', path: '/registrar/students', label: 'dean-student-directory-read-only', expect: /Read-only directory: learner summaries are visible here/ },
+    ids.studentProfile && { role: 'registrar', path: `/registrar/students/${ids.studentProfile}`, label: 'registrar-private-student-360', expect: /Balance/ },
+    ids.studentProfile && { role: 'admin', path: `/registrar/students/${ids.studentProfile}`, label: 'campus-admin-private-student-360', expect: /Balance/ },
+    ids.studentProfile && { role: 'principal', path: `/registrar/students/${ids.studentProfile}`, label: 'principal-private-student-360-denied', expectPath: '/registrar' },
+    ids.studentProfile && { role: 'dean', path: `/registrar/students/${ids.studentProfile}`, label: 'dean-private-student-360-denied', expectPath: '/registrar' },
     {
       role: 'principal',
       path: '/registrar/academic',
@@ -540,6 +554,10 @@ async function main() {
       if (step.expect && !step.expect.test(text)) info.missing = step.expect.source;
       if (step.expectNot && step.expectNot.test(text)) info.unexpected = step.expectNot.source;
     }
+    if (step.expectPath) {
+      const actualPath = await evaluate('window.location.pathname');
+      if (actualPath !== step.expectPath) info.unexpectedPath = actualPath;
+    }
     const h = await shoot(`${step.label}.png`);
 
     // phone-width overflow check, same page, no reload
@@ -580,6 +598,7 @@ async function main() {
     if (row.exceptions.length) flags.push('EXCEPTION');
     if (row.missing) flags.push(`MISSING /${row.missing}/`);
     if (row.unexpected) flags.push(`UNEXPECTED /${row.unexpected}/`);
+    if (row.unexpectedPath) flags.push(`WRONG-PATH ${row.unexpectedPath}`);
     if (row.brokenImages) flags.push('BROKEN-IMG');
     if (row.phoneOverflowPx > 0) flags.push(`PHONE-OVERFLOW ${row.phoneOverflowPx}px`);
     if (row.overflowPx > 0) flags.push(`DESKTOP-OVERFLOW ${row.overflowPx}px`);
@@ -598,6 +617,7 @@ async function main() {
       r.exceptions.length ||
       r.missing ||
       r.unexpected ||
+      r.unexpectedPath ||
       r.brokenImages ||
       r.consoleErrors.length ||
       r.phoneOverflowPx > 0 ||
@@ -613,6 +633,7 @@ async function main() {
       if (r.exceptions.length) console.log(`  exceptions: ${r.exceptions.join(' | ')}`);
       if (r.missing) console.log(`  missing text: ${r.missing}`);
       if (r.unexpected) console.log(`  forbidden text present: ${r.unexpected}`);
+      if (r.unexpectedPath) console.log(`  expected route redirect, landed on: ${r.unexpectedPath}`);
       if (r.brokenImages) console.log(`  broken images: ${r.brokenImages}`);
       if (r.consoleErrors.length) console.log(`  console errors: ${r.consoleErrors.join(' | ')}`);
       if (r.phoneOverflowPx > 0) console.log(`  phone overflow: ${r.phoneOverflowPx}px`);
