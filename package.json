@@ -23,7 +23,8 @@
     "concurrently": "^9.0.1",
     "pg": "^8.23.1",
     "prettier": "^3.10.1",
-    "typescript": "^5.5.4"
+    "typescript": "^5.5.4",
+    "cross-spawn": "7.1.0"
   },
   "trustedDependencies": [
     "@aass/api",
@@ -31,5 +32,8 @@
   ],
   "dependencies": {
     "@nestjs/common": "^11.2.10"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.0"
   }
 }
