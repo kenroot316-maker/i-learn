@@ -580,6 +580,16 @@ async function main() {
       await call(registrar.token, '/student-transfers', { method: 'POST', body: juanFirstBody }),
       [201],
     );
+    check('unrelated parent cannot infer the status of an existing REQUESTED transfer',
+      (await call(unrelatedParent.token, `/student-transfers/${juanFirst.id}/guardian-acknowledge`, {
+        method: 'POST',
+        body: { acknowledgementNote: 'Unrelated guardian status probe.' },
+      })).status === 404);
+    check('linked parent receives the normal workflow conflict before destination acceptance',
+      (await call(parent.token, `/student-transfers/${juanFirst.id}/guardian-acknowledge`, {
+        method: 'POST',
+        body: {},
+      })).status === 409);
     await requireStatus(
       'source registrar can release Juan first request',
       await call(registrar.token, `/student-transfers/${juanFirst.id}/source-release`, {

@@ -799,15 +799,14 @@ export class StudentTransfersService {
     const transfer = await withTenant(this.prisma, campusId, async (tx) => {
       const current = await this.lockTransfer(tx, id);
       if (current.sourceCampusId !== campusId || caller.campusId !== campusId) {
-        throw new ForbiddenException('Only the linked guardian in the student\'s home campus can acknowledge this transfer.');
-      }
-      if (!current.guardianConsentRequired) {
-        throw new ConflictException('Guardian acknowledgement is not required for this transfer.');
-      }
-      if (current.status !== StudentTransferStatus.DESTINATION_ACCEPTED) {
-        throw new ConflictException('Guardian acknowledgement is available after destination acceptance and before finalization.');
+        // Do not disclose whether a transfer exists outside the guardian's
+        // home-campus context.
+        throw new NotFoundException('Student transfer not found.');
       }
 
+      // Verify the guardian-to-child relationship before checking workflow
+      // state. Otherwise an unrelated parent could infer transfer status from
+      // different Conflict responses (for example REQUESTED vs ACCEPTED).
       const guardian = await tx.guardian.findFirst({
         where: {
           userId: caller.sub,
@@ -817,9 +816,14 @@ export class StudentTransfersService {
         select: { id: true },
       });
       if (!guardian) {
-        // Match guardianView's not-found response so an unrelated parent
-        // cannot distinguish an existing transfer from an unknown transfer ID.
         throw new NotFoundException('Student transfer not found.');
+      }
+
+      if (!current.guardianConsentRequired) {
+        throw new ConflictException('Guardian acknowledgement is not required for this transfer.');
+      }
+      if (current.status !== StudentTransferStatus.DESTINATION_ACCEPTED) {
+        throw new ConflictException('Guardian acknowledgement is available after destination acceptance and before finalization.');
       }
 
       const acknowledged = await tx.studentTransfer.update({
