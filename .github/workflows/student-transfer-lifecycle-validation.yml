@@ -5,6 +5,9 @@ on:
     branches:
       - feature/student-transfer-lifecycle-2026-12-02
       - fix/enrollment-capacity-serialization-2026-12-02
+      - fix/database-role-separation-2026-12-02
+      - feature/student-transfer-office-workspace-2026-12-02
+      - test/student-transfer-11-role-matrix-2026-12-03
 
 permissions:
   contents: read
@@ -24,11 +27,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
       NODE_OPTIONS: "--max-old-space-size=3072"
       DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public"
-      AASS_API: http://127.0.0.1:4000/v1
-      AASS_WEB: http://127.0.0.1:3000
-      API_BASE: http://127.0.0.1:4000/v1
       AASS_PASSWORD: ChangeMe_123
-      AASS_CDP_PORT: "9222"
       UPLOAD_DIR: /tmp/ilearn-runner-uploads
       APP_DB_USER: aass_app
       APP_DB_PASSWORD: aass_app_pw
@@ -44,6 +43,28 @@ jobs:
         with:
           node-version-file: package.json
           package-manager-cache: false
+
+      - name: Allocate isolated application ports and process files
+        shell: bash
+        run: |
+          set -euo pipefail
+          API_PORT=$((20000 + GITHUB_RUN_ID % 10000))
+          WEB_PORT=$((30000 + GITHUB_RUN_ID % 10000))
+          CDP_PORT=$((60000 + GITHUB_RUN_ID % 5000))
+          RUN_SUFFIX="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+          echo "API_PORT=$API_PORT" >> "$GITHUB_ENV"
+          echo "WEB_PORT=$WEB_PORT" >> "$GITHUB_ENV"
+          echo "AASS_API=http://127.0.0.1:$API_PORT/v1" >> "$GITHUB_ENV"
+          echo "AASS_WEB=http://127.0.0.1:$WEB_PORT" >> "$GITHUB_ENV"
+          echo "API_BASE=http://127.0.0.1:$API_PORT/v1" >> "$GITHUB_ENV"
+          echo "AASS_CDP_PORT=$CDP_PORT" >> "$GITHUB_ENV"
+          echo "API_PID_FILE=$RUNNER_TEMP/ilearn-api-$RUN_SUFFIX.pid" >> "$GITHUB_ENV"
+          echo "WEB_PID_FILE=$RUNNER_TEMP/ilearn-web-$RUN_SUFFIX.pid" >> "$GITHUB_ENV"
+          echo "API_LOG=$RUNNER_TEMP/ilearn-api-$RUN_SUFFIX.log" >> "$GITHUB_ENV"
+          echo "WEB_LOG=$RUNNER_TEMP/ilearn-web-$RUN_SUFFIX.log" >> "$GITHUB_ENV"
+
+          echo "Allocated API port $API_PORT, web port $WEB_PORT and browser port $CDP_PORT for this run."
 
       - name: Install locked dependencies and generate Prisma client
         run: npm ci --no-audit --no-fund
@@ -141,6 +162,7 @@ jobs:
           echo "DB_USER=postgres" >> "$GITHUB_ENV"
           echo "DB_HOST=127.0.0.1" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:$PGPORT/ilearn_test?schema=public" >> "$GITHUB_ENV"
+          echo "MIGRATION_DATABASE_URL=postgresql://aass_migrator:aass_migrator_pw@127.0.0.1:$PGPORT/ilearn_test?schema=public" >> "$GITHUB_ENV"
 
           PGDATA="$PGDATA" PGPORT="$PGPORT" PG_READY_FILE="$PG_READY_FILE" \
             node "$PGTOOLS_DIR/start.mjs" > "$PG_LOG" 2>&1 &
@@ -176,38 +198,53 @@ jobs:
         run: npm run test --workspace apps/api -- --runInBand
 
       - name: Build shared package, API, and web app
+        env:
+          MIGRATION_DATABASE_URL: ""
         run: npm run build
 
-      - name: Prepare schema in disposable self-hosted PostgreSQL
-        run: npm run db:push --workspace apps/api
-
-      - name: Seed synthetic tenants in disposable self-hosted PostgreSQL
-        run: npm run db:seed --workspace apps/api
-
-      - name: Create a least-privilege runtime database role
+      - name: Create separate migration and runtime database roles
         run: |
-          "$PSQL" -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          "$PSQL" -h "$PGHOST" -p "$PGPORT" -U postgres -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_migrator') THEN
+              CREATE ROLE aass_migrator LOGIN PASSWORD 'aass_migrator_pw'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+            END IF;
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
               CREATE ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
-                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
             END IF;
           END $$;
+          ALTER ROLE aass_migrator LOGIN PASSWORD 'aass_migrator_pw'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
           ALTER ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+          ALTER DATABASE ilearn_test OWNER TO aass_migrator;
+          ALTER SCHEMA public OWNER TO aass_migrator;
+          CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION aass_migrator;
+          ALTER SCHEMA app OWNER TO aass_migrator;
+          REVOKE CREATE ON SCHEMA app FROM PUBLIC;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
           GRANT CONNECT ON DATABASE ilearn_test TO aass_app;
           GRANT USAGE ON SCHEMA public TO aass_app;
-          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO aass_app;
-          GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO aass_app;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+          ALTER DEFAULT PRIVILEGES FOR ROLE aass_migrator IN SCHEMA public
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+          ALTER DEFAULT PRIVILEGES FOR ROLE aass_migrator IN SCHEMA public
             GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
           SQL
 
-      - name: Apply tenant RLS policies and indexes
+      - name: Prepare schema as the migration role
+        run: npm run db:push --workspace apps/api
+
+      - name: Seed synthetic tenants as the migration role
+        run: npm run db:seed --workspace apps/api
+
+      - name: Apply tenant RLS policies and indexes as the migration role
         run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+
+      - name: Verify migration/runtime database-role boundary
+        run: node scripts/verify/database-role-boundary.mjs
 
       - name: Verify admission-table RLS denies cross-campus access
         run: node scripts/verify/admissions-rls.mjs
@@ -216,51 +253,54 @@ jobs:
         run: node scripts/verify/student-transfers-rls.mjs
 
       - name: Build applications with a local same-origin API proxy
-        env:
-          API_PROXY_TARGET: http://127.0.0.1:4000
-        run: npm run build
+        run: API_PROXY_TARGET="http://127.0.0.1:$API_PORT" npm run build
 
       - name: Start API using the non-owner RLS-enforced database role
         env:
           NODE_ENV: production
-          PORT: "4000"
           JWT_SECRET: ci-only-ilearn-jwt-secret-never-used-in-deployments-2026
           MEDIA_SIGNING_SECRET: ci-only-ilearn-media-signing-secret-never-used-in-deployments
           ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
-          CORS_ORIGIN: http://127.0.0.1:3000
+          MIGRATION_DATABASE_URL: ""
           PAYMENTS_MOCK: "true"
           STORAGE_DRIVER: disk
           UPLOAD_DIR: /tmp/ilearn-runner-uploads
         run: |
+          set -euo pipefail
           mkdir -p "$UPLOAD_DIR"
           export DATABASE_URL="postgresql://aass_app:aass_app_pw@127.0.0.1:$PGPORT/ilearn_test?schema=public"
-          npm run start --workspace apps/api > /tmp/ilearn-api.log 2>&1 &
-          echo $! > /tmp/ilearn-api.pid
+          PORT="$API_PORT" CORS_ORIGIN="http://127.0.0.1:$WEB_PORT" \
+            setsid npm run start --workspace apps/api > "$API_LOG" 2>&1 &
+          echo $! > "$API_PID_FILE"
           for attempt in $(seq 1 90); do
-            if curl --fail --silent http://127.0.0.1:4000/v1/health/ready; then
+            if curl --fail --silent --show-error --connect-timeout 3 --max-time 10 "http://127.0.0.1:$API_PORT/v1/health/ready"; then
               echo
               exit 0
             fi
             sleep 2
           done
-          cat /tmp/ilearn-api.log
+          cat "$API_LOG"
           exit 1
 
       - name: Start Next.js production server
         env:
           NODE_ENV: production
-          PORT: "3000"
+          MIGRATION_DATABASE_URL: ""
         run: |
-          npm run start --workspace apps/web > /tmp/ilearn-web.log 2>&1 &
-          echo $! > /tmp/ilearn-web.pid
+          set -euo pipefail
+          # apps/web's package start script hard-codes port 3000; invoke
+          # the local Next binary with this run's allocated port explicitly.
+          cd apps/web
+          setsid ../../node_modules/.bin/next start -p "$WEB_PORT" > "$WEB_LOG" 2>&1 &
+          echo $! > "$WEB_PID_FILE"
           for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:3000/sign-in > /dev/null; then
-              echo "Next.js is serving the production build."
+            if curl --fail --silent --show-error --connect-timeout 3 --max-time 10 "http://127.0.0.1:$WEB_PORT/sign-in" > /dev/null; then
+              echo "Next.js is serving the production build on port $WEB_PORT."
               exit 0
             fi
             sleep 2
           done
-          cat /tmp/ilearn-web.log
+          cat "$WEB_LOG"
           exit 1
 
       - name: Install Chrome for real client-render and interaction checks
@@ -281,13 +321,11 @@ jobs:
       - name: Verify modal form reachability at desktop and phone sizes
         env:
           AASS_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
-          AASS_CDP_PORT: "9446"
         run: node scripts/verify/browser-pass/modals.mjs
 
       - name: Sweep all static routes for mobile horizontal overflow
         env:
           AASS_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
-          AASS_CDP_PORT: "9448"
         run: node scripts/verify/browser-pass/routes.mjs 400
 
       - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
@@ -417,6 +455,7 @@ jobs:
       - name: Upload browser screenshots and server logs
         if: always()
         timeout-minutes: 5
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           compression-level: 1
@@ -425,8 +464,8 @@ jobs:
             .browser-pass/*.png
             .browser-pass/results.json
             .browser-pass/browser.log
-            /tmp/ilearn-api.log
-            /tmp/ilearn-web.log
+            ${{ runner.temp }}/ilearn-api-${{ github.run_id }}-${{ github.run_attempt }}.log
+            ${{ runner.temp }}/ilearn-web-${{ github.run_id }}-${{ github.run_attempt }}.log
             /tmp/ilearn-pg-${{ github.run_id }}-${{ github.run_attempt }}/server.log
           if-no-files-found: ignore
           include-hidden-files: true
@@ -437,9 +476,17 @@ jobs:
         shell: bash
         run: |
           set +e
-          for pidfile in /tmp/ilearn-api.pid /tmp/ilearn-web.pid; do
-            if [[ -f "$pidfile" ]]; then
-              kill "$(cat "$pidfile")" >/dev/null 2>&1
+          for pidfile in "${API_PID_FILE:-}" "${WEB_PID_FILE:-}"; do
+            if [[ -n "$pidfile" && -f "$pidfile" ]]; then
+              process_group="$(cat "$pidfile")"
+              # Servers run in dedicated sessions; terminate npm and every
+              # child Node process together so no orphan holds a shared port.
+              kill -TERM -- "-$process_group" >/dev/null 2>&1 || true
+              for attempt in $(seq 1 10); do
+                kill -0 -- "-$process_group" >/dev/null 2>&1 || break
+                sleep 1
+              done
+              kill -KILL -- "-$process_group" >/dev/null 2>&1 || true
               rm -f "$pidfile"
             fi
           done

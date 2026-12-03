@@ -1,19 +1,17 @@
 /**
- * Neon-safe RLS applier — runs scripts/db/001-rls.sql + 002-indexes.sql
- * against a remote Postgres (Neon) WITHOUT psql (Neon needs SCRAM, the sandbox
- * shim only speaks trust/md5/cleartext).
+ * Neon RLS applier — applies RLS policies, indexes, and the student-transfer
+ * sidecar through the dedicated migration connection.
  *
- * How: splits each file into individual statements with a dollar-quote-aware
- * scanner (DO $$…$$ blocks stay whole), then executes them one-by-one through
- * Prisma's $executeRawUnsafe over the POOLED Neon URL (pgbouncer=true → simple
- * protocol — no prepared-statement clashes).
+ * MIGRATION_DATABASE_URL must be the direct Neon connection (sslmode=require),
+ * never the pooled runtime DATABASE_URL. The migration credential must not be
+ * configured in the Vercel API runtime environment.
  *
  * Usage:
- *   DATABASE_URL='postgresql://…neon…/neondb?sslmode=require&pgbouncer=true' \
+ *   MIGRATION_DATABASE_URL='postgresql://…neon…/neondb?sslmode=require' \
  *     node scripts/db/apply-rls-neon.mjs
  *
- * Idempotent: both SQL files are idempotent by design (IF EXISTS / DO guards).
- * Run AFTER prisma db push + seed. Order: push → seed → THIS → deploy.
+ * File 003 is executed in one Prisma interactive transaction so its SQL
+ * BEGIN/COMMIT wrapper remains atomic.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -21,8 +19,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-if (!process.env.DATABASE_URL || !process.env.DATABASE_URL.startsWith('postgresql')) {
-  console.error('apply-rls-neon: set DATABASE_URL to the Neon pooled connection string.');
+const migrationUrl = process.env.MIGRATION_DATABASE_URL;
+if (!migrationUrl || !migrationUrl.startsWith('postgresql')) {
+  console.error('apply-rls-neon: set MIGRATION_DATABASE_URL to the direct Neon migration connection URL.');
   process.exit(1);
 }
 
@@ -56,15 +55,39 @@ function splitStatements(sql) {
 }
 
 const { PrismaClient } = await import('@prisma/client').then((m) => m);
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ datasources: { db: { url: migrationUrl } } });
 
-const files = ['scripts/db/001-rls.sql', 'scripts/db/002-indexes.sql'];
+const files = [
+  'scripts/db/001-rls.sql',
+  'scripts/db/002-indexes.sql',
+  'scripts/db/003-student-transfers.sql',
+];
 let applied = 0;
 try {
   for (const file of files) {
     const full = path.join(root, file);
     const statements = splitStatements(readFileSync(full, 'utf8'));
     console.log(`apply-rls-neon: ${file} → ${statements.length} statement(s)`);
+
+    if (file.endsWith('003-student-transfers.sql')) {
+      const transactionalStatements = statements.filter(
+        (statement) => !/^(BEGIN|COMMIT)\s*;?$/i.test(statement),
+      );
+      await prisma.$transaction(async (tx) => {
+        for (const statement of transactionalStatements) {
+          const label = statement.replace(/\s+/g, ' ').slice(0, 72);
+          try {
+            await tx.$executeRawUnsafe(statement);
+            applied += 1;
+          } catch (err) {
+            console.error(`apply-rls-neon: FAILED on: ${label}…`);
+            throw err;
+          }
+        }
+      }, { maxWait: 30_000, timeout: 120_000 });
+      continue;
+    }
+
     for (const statement of statements) {
       const label = statement.replace(/\s+/g, ' ').slice(0, 72);
       try {
