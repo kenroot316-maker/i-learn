@@ -817,7 +817,9 @@ export class StudentTransfersService {
         select: { id: true },
       });
       if (!guardian) {
-        throw new ForbiddenException('Your guardian account is not linked to this student.');
+        // Match guardianView's not-found response so an unrelated parent
+        // cannot distinguish an existing transfer from an unknown transfer ID.
+        throw new NotFoundException('Student transfer not found.');
       }
 
       const acknowledged = await tx.studentTransfer.update({

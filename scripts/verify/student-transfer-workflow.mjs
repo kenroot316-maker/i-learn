@@ -386,11 +386,11 @@ async function main() {
       (await call(parent.token, `/student-transfers/${randomUUID()}/guardian-view`)).status === 404);
     check('unrelated parent cannot read an existing transfer for another family',
       (await call(unrelatedParent.token, `/student-transfers/${mariaRequest.id}/guardian-view`)).status === 404);
-    check('unrelated parent cannot acknowledge an existing transfer for another family',
+    check('unrelated parent cannot distinguish or acknowledge another family\'s existing transfer',
       (await call(unrelatedParent.token, `/student-transfers/${mariaRequest.id}/guardian-acknowledge`, {
         method: 'POST',
         body: { acknowledgementNote: 'Unrelated guardian must not acknowledge this child.' },
-      })).status === 403);
+      })).status === 404);
 
     const parentPending = requireStatus(
       'linked parent can list pending consent requests for their own children',
