@@ -95,7 +95,7 @@ FROM pg_default_acl d
 JOIN pg_roles r ON r.oid=d.defaclrole
 LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
 WHERE r.rolname IN ('i_learn_owner','i_learn_app','i_learn_migrator')
-ORDER BY item, details->>'schema', details->>'object_type';
+ORDER BY r.rolname, n.nspname, d.defaclobjtype;
 
 -- Aggregate runtime table and sequence grants, rather than relying only on
 -- the Student sentinel above.
