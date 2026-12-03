@@ -81,6 +81,9 @@ jobs:
       - name: Run API unit tests
         run: npm run test --workspace apps/api -- --runInBand
 
+      - name: Test Neon migration identity guard
+        run: node --test scripts/db/__tests__/migration-identity-guard.test.mjs
+
       - name: Build shared package, API, and web app
         run: npm run build
 
