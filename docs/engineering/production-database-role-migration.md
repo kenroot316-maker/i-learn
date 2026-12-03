@@ -9,7 +9,7 @@ identity merely because CI uses \`aass_app\`.
 
 The read-only catalog audit found:
 - \`i_learn_owner\` owns current public application objects and has
-  \`CREATEDB\`, \`CREATEROLE\`, and \`BYPASSRLS\`;
+  \`CREATEDB\`, \`CREATEROLE\`, \`REPLICATION\`, and \`BYPASSRLS\`;
 - \`i_learn_app\` is a login without superuser, role-creation, database-creation,
   or RLS-bypass privileges;
 - 48 public RLS policies and 48 forced-RLS tables were present;
