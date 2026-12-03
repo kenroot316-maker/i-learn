@@ -31,10 +31,10 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 const WIDTH = Number(process.argv[2] ?? process.env.AASS_WIDTH ?? 400);
-const PORT = Number(process.env.AASS_CDP_PORT ?? 9448);
 const API = process.env.AASS_API ?? 'http://localhost:4000/v1';
 const WEB = process.env.AASS_WEB ?? 'http://localhost:3000';
 const PASSWORD = process.env.AASS_PASSWORD ?? 'ChangeMe_123';
@@ -69,6 +69,11 @@ for (const [role, email] of Object.entries(ROLES)) {
   }
 }
 
+await mkdir(OUT, { recursive: true });
+const profile = join(OUT, '_p');
+// Clear stale DevToolsActivePort files before asking Chrome for an ephemeral port.
+await rm(profile, { recursive: true, force: true });
+
 const proc = spawn(
   exe,
   [
@@ -76,8 +81,8 @@ const proc = spawn(
     // GitHub-hosted Linux runners may restrict user namespaces/shared memory.
     '--no-sandbox',
     '--disable-dev-shm-usage',
-    `--remote-debugging-port=${PORT}`,
-    `--user-data-dir=${join(OUT, '_p')}`,
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-gpu',
@@ -86,16 +91,29 @@ const proc = spawn(
   { stdio: 'ignore' },
 );
 
+proc.on('error', (error) => console.error('Chrome spawn error:', error.message));
+
 let v = null;
+const activePortFile = join(profile, 'DevToolsActivePort');
 for (let i = 0; i < 120 && !v; i++) {
   try {
-    const r = await fetch(`http://127.0.0.1:${PORT}/json/version`);
-    if (r.ok) v = await r.json();
-  } catch {}
+    const [portText] = (await readFile(activePortFile, 'utf8')).trim().split(/\r?\n/);
+    const port = Number(portText);
+    if (Number.isInteger(port) && port > 0 && port <= 65535) {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+        signal: AbortSignal.timeout(2000),
+      });
+      if (response.ok) v = await response.json();
+    }
+  } catch {
+    /* Chrome may still be starting or writing DevToolsActivePort. */
+  }
+  if (!v && (proc.exitCode !== null || proc.signalCode !== null)) break;
   if (!v) await sleep(250);
 }
 if (!v) {
-  console.log('no debug port');
+  proc.kill();
+  console.log('Chrome did not publish a usable DevToolsActivePort file.');
   process.exit(1);
 }
 
