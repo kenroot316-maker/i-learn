@@ -10,7 +10,8 @@ import pg from 'pg';
  * review gate only.
  */
 const API = process.env.API_BASE ?? 'http://127.0.0.1:4000/v1';
-const PASSWORD = 'ChangeMe_123';
+const PASSWORD = process.env.AASS_PASSWORD;
+if (!PASSWORD) throw new Error('AASS_PASSWORD must be provided by the CI environment.');
 
 let passed = 0;
 const failures = [];
@@ -106,7 +107,7 @@ async function expectTenantDatabaseRejection(database, tenantId, name, statement
 async function main() {
   console.log('\nI-LEARN inter-campus student-transfer lifecycle integration matrix');
 
-  // Five logins, comfortably below the API's per-IP and per-account ceilings.
+  // Keep each authentication batch below the shared per-IP login ceiling.
   const [registrar, northAdmin, parent, faculty, superAdmin] = await Promise.all([
     login('registrar'),
     login('northadmin'),
@@ -114,6 +115,11 @@ async function main() {
     login('faculty'),
     login('superadmin'),
   ]);
+  // parent2 is deliberately linked to Angel, not Maria. Authenticate it only
+  // after the shared login throttle resets so the negative privacy probe does
+  // not make the rest of this disposable suite rate-limit sensitive.
+  await new Promise((resolve) => setTimeout(resolve, 65_000));
+  const unrelatedParent = await login('parent2');
 
   const db = new pg.Client({
     host: process.env.PGHOST ?? '127.0.0.1',
@@ -378,6 +384,13 @@ async function main() {
       (await call(faculty.token, `/student-transfers/${mariaRequest.id}/guardian-view`)).status === 403);
     check('linked parent cannot probe a nonexistent transfer',
       (await call(parent.token, `/student-transfers/${randomUUID()}/guardian-view`)).status === 404);
+    check('unrelated parent cannot read an existing transfer for another family',
+      (await call(unrelatedParent.token, `/student-transfers/${mariaRequest.id}/guardian-view`)).status === 404);
+    check('unrelated parent cannot acknowledge an existing transfer for another family',
+      (await call(unrelatedParent.token, `/student-transfers/${mariaRequest.id}/guardian-acknowledge`, {
+        method: 'POST',
+        body: { acknowledgementNote: 'Unrelated guardian must not acknowledge this child.' },
+      })).status === 403);
 
     const parentPending = requireStatus(
       'linked parent can list pending consent requests for their own children',
@@ -398,6 +411,13 @@ async function main() {
       !('events' in parentPending[0]));
     check('faculty cannot read the parent transfer-consent inbox',
       (await call(faculty.token, '/student-transfers/guardian-pending')).status === 403);
+    const unrelatedParentInbox = requireStatus(
+      'unrelated parent can open only their own consent inbox',
+      await call(unrelatedParent.token, '/student-transfers/guardian-pending'),
+      [200],
+    );
+    check('unrelated parent inbox does not contain another family\'s transfer',
+      Array.isArray(unrelatedParentInbox) && unrelatedParentInbox.length === 0);
 
     const parentAck = requireStatus(
       'linked parent can acknowledge the transfer from the home campus',
