@@ -152,9 +152,15 @@ async function main() {
   for (const [name, email] of [
     ['admin', 'campusadmin@aass.local'],
     ['superadmin', 'superadmin@aass.local'],
+    ['registrar', 'registrar@aass.local'],
+    ['principal', 'principal@aass.local'],
+    ['dean', 'dean@aass.local'],
     ['faculty', 'faculty@aass.local'],
     ['student', 'juan@aass.local'],
     ['parent', 'parent@aass.local'],
+    ['accounting', 'accounting@aass.local'],
+    ['ffc', 'ffc@aass.local'],
+    ['hr', 'hr@aass.local'],
   ]) {
     const r = await login(email);
     roles[name] = { token: r.accessToken, tenant: r.user.campusId ?? 'hr-main', user: r.user };
@@ -277,6 +283,14 @@ async function main() {
     { role: 'admin', path: '/admin/elections', label: 'admin-elections' },
     ids.election && { role: 'admin', path: `/admin/elections/${ids.election}`, label: 'admin-election-detail' },
     { role: 'admin', path: '/admin/attendance', label: 'admin-attendance' },
+    { role: 'admin', path: '/faith', label: 'campus-admin-faith-portal', expect: /Faith Formation/ },
+    { role: 'ffc', path: '/faith', label: 'ffc-faith-overview', expect: /Faith Formation/ },
+    { role: 'ffc', path: '/faith/service', label: 'ffc-service-workspace' },
+    { role: 'hr', path: '/admin/network', label: 'hr-network-control', expect: /Network Overview/ },
+    { role: 'accounting', path: '/finance', label: 'accounting-finance-portal', expect: /Overview/ },
+    { role: 'registrar', path: '/registrar', label: 'registrar-dashboard', expect: /Registrar/ },
+    { role: 'principal', path: '/registrar/academic', label: 'principal-academic-read' },
+    { role: 'dean', path: '/registrar/reports', label: 'dean-registrar-reports' },
     // /notifications is a shared page, but each role must get its own
     // portal shell and own-user inbox context.
     { role: 'admin', path: '/notifications', label: 'admin-notifications' },

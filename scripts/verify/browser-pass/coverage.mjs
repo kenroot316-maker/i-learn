@@ -29,7 +29,21 @@
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROUTES, suggestRole } from './route-list.mjs';
+import { ROLES, ROUTES, suggestRole } from './route-list.mjs';
+
+const EXPECTED_ROLE_KEYS = [
+  'admin',
+  'superadmin',
+  'registrar',
+  'principal',
+  'dean',
+  'faculty',
+  'student',
+  'parent',
+  'accounting',
+  'ffc',
+  'hr',
+];
 
 const here = dirname(fileURLToPath(import.meta.url));
 const APP = resolve(here, '../../../apps/web/src/app');
@@ -75,6 +89,13 @@ if (onDisk.length === 0) {
 
 const missing = onDisk.filter((r) => !listed.includes(r));
 const stale = listed.filter((r) => !onDisk.includes(r));
+const assignedRoles = new Set(ROUTES.map(([, role]) => role).filter((role) => role !== 'public'));
+const configuredRoles = new Set(Object.keys(ROLES));
+const missingRoleAccounts = EXPECTED_ROLE_KEYS.filter((role) => !configuredRoles.has(role));
+const unassignedRoles = EXPECTED_ROLE_KEYS.filter((role) => !assignedRoles.has(role));
+const unexpectedRoleAccounts = [...configuredRoles].filter((role) => !EXPECTED_ROLE_KEYS.includes(role));
+const unknownRouteRoles = [...assignedRoles].filter((role) => !EXPECTED_ROLE_KEYS.includes(role));
+
 
 for (const r of missing) {
   console.log(`MISSING  ${r}  -- on disk, never swept. Add:  ['${r}', '${suggestRole(r)}'],`);
@@ -88,7 +109,18 @@ console.log(
     `${missing.length} missing, ${stale.length} stale`,
 );
 
-if (missing.length || stale.length) {
+console.log(
+  `roles: ${configuredRoles.size}/${EXPECTED_ROLE_KEYS.length} configured, ` +
+    `${missingRoleAccounts.length} missing accounts, ${unassignedRoles.length} unassigned, ` +
+    `${unexpectedRoleAccounts.length} unexpected accounts, ${unknownRouteRoles.length} unknown route roles`,
+);
+for (const role of missingRoleAccounts) console.log(`MISSING ROLE ACCOUNT  ${role}`);
+for (const role of unassignedRoles) console.log(`UNASSIGNED ROLE  ${role}  -- no browser route is exercised as this role`);
+for (const role of unexpectedRoleAccounts) console.log(`UNEXPECTED ROLE ACCOUNT  ${role}`);
+for (const role of unknownRouteRoles) console.log(`UNKNOWN ROUTE ROLE  ${role}`);
+
+
+if (missing.length || stale.length || missingRoleAccounts.length || unassignedRoles.length || unexpectedRoleAccounts.length || unknownRouteRoles.length) {
   console.log('FAIL — the sweep would report a green total over an incomplete list.');
   process.exit(1);
 }

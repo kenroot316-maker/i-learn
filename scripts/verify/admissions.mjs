@@ -77,10 +77,11 @@ async function signIn(username) {
 async function main() {
   console.log('\nI-LEARN Admissions public intake and registrar integration matrix');
 
-  const [registrar, northAdmin, faculty] = await Promise.all([
+  const [registrar, northAdmin, faculty, campusAdmin] = await Promise.all([
     signIn('registrar'),
     signIn('northadmin'),
     signIn('faculty'),
+    signIn('campusadmin'),
   ]);
 
   const [mainWindowsResult, northWindowsResult, facultyWindows] = await Promise.all([
@@ -362,6 +363,53 @@ async function main() {
     accepted.status === 'APPROVED' &&
     typeof accepted.provisionedStudentId === 'string' &&
     accepted.provisionedStudentId.length > 0);
+
+  const guardianProvisioning = accepted.guardianProvisioning;
+  check('acceptance creates and links a separate parent account with credential setup required',
+    guardianProvisioning?.linked === true &&
+    guardianProvisioning?.parentAccountLinked === true &&
+    guardianProvisioning?.parentAccountCreated === true &&
+    guardianProvisioning?.credentialSetupRequired === true);
+
+  const parentAccounts = expectStatus('campus administrator can find the newly provisioned parent account',
+    await call(campusAdmin.accessToken, `/users?q=${encodeURIComponent(values.guardianEmail)}`), [200]);
+  const parentAccount = parentAccounts.find((user) =>
+    user.email === values.guardianEmail &&
+    user.role === 'PARENT' &&
+    user.campusId === registrar.user.campusId
+  );
+  check('parent account is campus-bound and has the PARENT role', Boolean(parentAccount));
+  if (!parentAccount) {
+    throw new Error('Accepted guardian parent account is missing from the campus user directory.');
+  }
+
+  const issuedCredential = expectStatus('campus administrator can issue a one-time parent credential',
+    await call(campusAdmin.accessToken, `/users/${parentAccount.id}/password`, {
+      method: 'PATCH',
+      body: {},
+    }), [200]);
+  check('parent credential is returned once for administrator handoff',
+    typeof issuedCredential.generatedPassword === 'string' &&
+    issuedCredential.generatedPassword.length >= 12);
+  if (!issuedCredential.generatedPassword) {
+    throw new Error('Parent account credential setup did not return a generated password.');
+  }
+
+  const parentLogin = expectStatus('newly issued parent credential authenticates the parent account',
+    await call(null, '/auth/login', {
+      method: 'POST',
+      body: { email: values.guardianEmail, password: issuedCredential.generatedPassword },
+    }), [200]);
+  check('admission-created guardian signs in with the PARENT role',
+    parentLogin.user?.role === 'PARENT' &&
+    parentLogin.user?.campusId === registrar.user.campusId);
+
+  const parentChildren = expectStatus('new parent can open the family portal child list',
+    await call(parentLogin.accessToken, '/portal/children'), [200]);
+  const linkedChildren = parentChildren.children ?? [];
+  check('new parent sees the learner provisioned from this application',
+    linkedChildren.length === 1 &&
+    linkedChildren[0]?.id === accepted.provisionedStudentId);
 
   const studentsAfter = expectStatus('registrar can read the student register after admission approval',
     await call(registrar.accessToken, '/students'), [200]);

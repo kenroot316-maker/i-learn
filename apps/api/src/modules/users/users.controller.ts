@@ -331,7 +331,21 @@ export class UsersController {
       }
     }
 
-    const data: Prisma.UserUpdateInput = {};
+    // Use a conditional update, not a read-then-write by id alone. A
+    // concurrent network administrator may move this account after the read
+    // above; PostgreSQL rechecks the campus and role predicates when the row
+    // lock is acquired for UPDATE.
+    if (nextCampusId && nextCampusId !== target.campusId) {
+      const campus = await this.prisma.campus.findUnique({
+        where: { id: nextCampusId },
+        select: { id: true },
+      });
+      if (!campus) throw new NotFoundException('Campus not found');
+    }
+
+    const data: Prisma.UserUncheckedUpdateManyInput = {
+      campusId: nextCampusId,
+    };
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.role !== undefined) data.role = dto.role;
     if (dto.active !== undefined) {
@@ -340,18 +354,19 @@ export class UsersController {
         data.sessionGeneration = { increment: 1 };
       }
     }
-    if (nextCampusId === null) {
-      if (target.campusId !== null) data.campus = { disconnect: true };
-    } else if (nextCampusId !== target.campusId) {
-      const campus = await this.prisma.campus.findUnique({
-        where: { id: nextCampusId },
-        select: { id: true },
-      });
-      if (!campus) throw new NotFoundException('Campus not found');
-      data.campus = { connect: { id: nextCampusId } };
+
+    const writeWhere: Prisma.UserWhereInput = { id };
+    if (caller.role === Role.CAMPUS_ADMIN) {
+      writeWhere.campusId = this.ownCampus(caller);
+      writeWhere.role = { notIn: [...NETWORK_ROLES] };
+    }
+    const write = await this.prisma.user.updateMany({ where: writeWhere, data });
+    if (write.count !== 1) {
+      throw new ForbiddenException(
+        'This account is no longer within your campus. Refresh and try again.',
+      );
     }
 
-    await this.prisma.user.update({ where: { id }, data });
     await this.audit.write({
       campusId: nextCampusId,
       userId: caller.sub,
@@ -429,11 +444,26 @@ export class UsersController {
 
     const password = explicit ?? generatePassword();
     const passwordHash = await bcrypt.hash(password, 10);
-    await this.prisma.user.update({
-      where: { id },
+    // Repeat the authorization constraints in the UPDATE predicate.
+    // This closes the gap between the earlier read/check and the hash write:
+    // a concurrent campus/role move cannot turn a permitted reset into a
+    // cross-campus or network-account credential takeover.
+    const writeWhere: Prisma.UserWhereInput = { id };
+    if (caller.role === Role.CAMPUS_ADMIN) {
+      writeWhere.campusId = this.ownCampus(caller);
+      writeWhere.role = { notIn: [...NETWORK_ROLES] };
+    } else if (caller.role !== Role.SUPER_ADMIN) {
+      writeWhere.role = { notIn: [...NETWORK_ROLES] };
+    }
+    const write = await this.prisma.user.updateMany({
+      where: writeWhere,
       data: { passwordHash },
-      select: { id: true },
     });
+    if (write.count !== 1) {
+      throw new ForbiddenException(
+        'The account scope changed or the account is no longer eligible for this reset. Refresh and try again.',
+      );
+    }
 
     await this.audit.write({
       campusId: target.campusId,
