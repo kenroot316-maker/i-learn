@@ -293,7 +293,11 @@ async function main() {
     { role: 'admin', path: '/registrar/academic', label: 'campus-admin-academic-setup', expect: /Academic setup/ },
     { role: 'admin', path: '/registrar/admissions', label: 'campus-admin-admissions', expect: /Admissions[\\s\\S]*Rotate/ },
     { role: 'admin', path: '/registrar/enrollment', label: 'campus-admin-enrollment' },
-    { role: 'admin', path: '/registrar/approvals', label: 'campus-admin-grade-approvals' },
+    { role: 'admin', path: '/registrar/approvals', label: 'campus-admin-grade-approvals', expect: /Grade Approvals/ },
+    { role: 'registrar', path: '/registrar/announcements', label: 'registrar-announcements-publish', expect: /Announcements[\\s\\S]*Compose/ },
+    { role: 'admin', path: '/registrar/announcements', label: 'campus-admin-announcements-publish', expect: /Announcements[\\s\\S]*Compose/ },
+    { role: 'principal', path: '/registrar/announcements', label: 'principal-announcements-read-only', expect: /Your role can read announcements/ },
+    { role: 'dean', path: '/registrar/announcements', label: 'dean-announcements-read-only', expect: /Your role can read announcements/ },
     { role: 'admin', path: '/registrar/reports', label: 'campus-admin-registrar-reports' },
     { role: 'admin', path: '/registrar/students', label: 'campus-admin-student-records' },
     {
@@ -315,6 +319,7 @@ async function main() {
       label: 'principal-enrollment-read-only',
       expect: /Read-only view: you can review the class roster and enrollment status/,
     },
+    { role: 'principal', path: '/registrar/approvals', label: 'principal-grade-approvals', expect: /Grade Approvals/ },
     { role: 'dean', path: '/registrar/reports', label: 'dean-registrar-reports' },
     {
       role: 'dean',
@@ -329,6 +334,7 @@ async function main() {
       label: 'dean-enrollment-read-only',
       expect: /Read-only view: you can review the class roster and enrollment status/,
     },
+    { role: 'dean', path: '/registrar/approvals', label: 'dean-grade-approvals', expect: /Grade Approvals/ },
     // /notifications is a shared page, but each role must get its own
     // portal shell and own-user inbox context.
     { role: 'admin', path: '/notifications', label: 'admin-notifications' },

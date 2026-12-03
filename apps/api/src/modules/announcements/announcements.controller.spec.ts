@@ -4,6 +4,7 @@ import { isoDay, manilaDayOf } from '../academic/academic.util';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { AnnouncementsController } from './announcements.controller';
 import { SUSPENSION_CLOSING_LINE, suspensionTitle } from './suspension.util';
 
@@ -44,6 +45,7 @@ function row(overrides: Partial<Row>): Row {
 
 async function buildController(txAnnouncement: Record<string, jest.Mock>, plainAnnouncement: Record<string, jest.Mock>) {
   const tx = { $executeRaw: jest.fn().mockResolvedValue(1), announcement: txAnnouncement };
+  const notifications = { announceToAudience: jest.fn().mockResolvedValue(undefined) };
   const moduleRef = await Test.createTestingModule({
     controllers: [AnnouncementsController],
   })
@@ -57,12 +59,14 @@ async function buildController(txAnnouncement: Record<string, jest.Mock>, plainA
       if (token === AuditService) {
         return { write: jest.fn().mockResolvedValue(undefined) };
       }
+      if (token === NotificationsService) return notifications;
       return jest.fn();
     })
     .compile();
   return {
     controller: moduleRef.get(AnnouncementsController),
     audit: moduleRef.get(AuditService) as unknown as { write: jest.Mock },
+    notifications,
   };
 }
 
@@ -75,6 +79,57 @@ const user = (overrides: Partial<{ sub: string; email: string; role: string; cam
     name: 'Admin Person',
     ...overrides,
   },
+});
+
+describe('AnnouncementsController — POST /announcements', () => {
+  it('allows a registrar to publish to their own campus, ignoring a foreign campusId in the request', async () => {
+    const created = row({ id: 'ann-registrar', title: 'Registrar notice' });
+    const txAnn = { create: jest.fn().mockResolvedValue(created) };
+    const plainAnn = { create: jest.fn() };
+    const { controller, audit, notifications } = await buildController(txAnn, plainAnn);
+
+    const result = await tenantStorage.run({ campusId: CAMPUS_ID }, async () =>
+      controller.create(
+        {
+          title: 'Registrar notice',
+          body: 'Campus-only information.',
+          audience: ['ALL'],
+          pinned: true,
+          campusId: 'campus-north',
+        },
+        user({ role: 'REGISTRAR' }),
+      ),
+    );
+
+    expect(txAnn.create).toHaveBeenCalledTimes(1);
+    expect(plainAnn.create).not.toHaveBeenCalled();
+    expect(txAnn.create.mock.calls[0][0].data.campusId).toBe(CAMPUS_ID);
+    expect(txAnn.create.mock.calls[0][0].data.authorId).toBe('user-1');
+    expect(result.scope).toBe('campus');
+    expect(audit.write).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'announcement.published', campusId: CAMPUS_ID }),
+    );
+    expect(notifications.announceToAudience).toHaveBeenCalledWith(
+      CAMPUS_ID,
+      ['ALL'],
+      expect.objectContaining({ type: 'ANNOUNCEMENT', title: 'Registrar notice' }),
+    );
+  });
+
+  it('refuses a registrar without a resolved campus rather than allowing a network-wide publish', async () => {
+    const txAnn = { create: jest.fn() };
+    const plainAnn = { create: jest.fn() };
+    const { controller } = await buildController(txAnn, plainAnn);
+
+    await expect(
+      controller.create(
+        { title: 'Unsafe notice', body: 'Must not publish without a campus.' },
+        user({ role: 'REGISTRAR', campusId: null }),
+      ),
+    ).rejects.toThrow(ForbiddenException);
+    expect(txAnn.create).not.toHaveBeenCalled();
+    expect(plainAnn.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('AnnouncementsController — POST /announcements/suspension', () => {
