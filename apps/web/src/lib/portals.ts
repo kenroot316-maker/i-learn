@@ -134,6 +134,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Admissions', href: '/registrar/admissions', icon: 'clipboard', roles: ['SUPER_ADMIN'] },
         { label: 'Student records', href: '/registrar/students', icon: 'users', roles: ['SUPER_ADMIN'] },
         { label: 'Enrollment', href: '/registrar/enrollment', icon: 'clipboardCheck', roles: ['SUPER_ADMIN'] },
+        { label: 'Campus transfers', href: '/admin/transfers', icon: 'clipboardCheck', roles: ['SUPER_ADMIN', 'CAMPUS_ADMIN'] },
         { label: 'Academic setup', href: '/registrar/academic', icon: 'bookOpen', roles: ['SUPER_ADMIN'] },
         { label: 'Grade approvals', href: '/registrar/approvals', icon: 'checkCircle', roles: ['SUPER_ADMIN'] },
         { label: 'DepEd reports', href: '/registrar/reports', icon: 'docText', roles: ['SUPER_ADMIN'] },
@@ -176,6 +177,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Overview', href: '/registrar', icon: 'grid' },
         { label: 'Students', href: '/registrar/students', icon: 'users' },
         { label: 'Enrollment', href: '/registrar/enrollment', icon: 'clipboardCheck' },
+        { label: 'Campus transfers', href: '/registrar/transfers', icon: 'clipboardCheck', roles: ['SUPER_ADMIN', 'REGISTRAR'] },
         // Setup and the detail view are reached from here, never given their own
         // nav slots — the same shape `/vote` uses. One entry, two halves.
         { label: 'Admissions', href: '/registrar/admissions', icon: 'clipboard' },

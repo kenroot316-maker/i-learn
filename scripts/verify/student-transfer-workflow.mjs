@@ -10,7 +10,8 @@ import pg from 'pg';
  * review gate only.
  */
 const API = process.env.API_BASE ?? 'http://127.0.0.1:4000/v1';
-const PASSWORD = 'ChangeMe_123';
+const PASSWORD = process.env.AASS_PASSWORD;
+if (!PASSWORD) throw new Error('AASS_PASSWORD must be provided by the CI environment.');
 
 let passed = 0;
 const failures = [];
@@ -106,13 +107,19 @@ async function expectTenantDatabaseRejection(database, tenantId, name, statement
 async function main() {
   console.log('\nI-LEARN inter-campus student-transfer lifecycle integration matrix');
 
-  // Four logins, below the API's per-IP login attempt ceiling.
-  const [registrar, northAdmin, parent, faculty] = await Promise.all([
+  // Keep each authentication batch below the shared per-IP login ceiling.
+  const [registrar, northAdmin, parent, faculty, superAdmin] = await Promise.all([
     login('registrar'),
     login('northadmin'),
     login('parent'),
     login('faculty'),
+    login('superadmin'),
   ]);
+  // parent2 is deliberately linked to Angel, not Maria. Authenticate it only
+  // after the shared login throttle resets so the negative privacy probe does
+  // not make the rest of this disposable suite rate-limit sensitive.
+  await new Promise((resolve) => setTimeout(resolve, 65_000));
+  const unrelatedParent = await login('parent2');
 
   const db = new pg.Client({
     host: process.env.PGHOST ?? '127.0.0.1',
@@ -161,6 +168,42 @@ async function main() {
     const juan = await fixture('juan@aass.local');
     check('seeded Maria and Juan have active hr-main enrollment and destination Kalachuchi target', true);
 
+    const registrarDestinations = requireStatus(
+      'source registrar can list same-organization active destination campuses',
+      await call(registrar.token, '/student-transfers/destinations'),
+      [200],
+    );
+    check('destination choices include North Campus and exclude the current source campus',
+      Array.isArray(registrarDestinations) &&
+      registrarDestinations.some((campus) => campus.id === maria.destinationCampusId) &&
+      !registrarDestinations.some((campus) => campus.id === maria.sourceCampusId) &&
+      registrarDestinations.every((campus) => campus.id && campus.name));
+
+    const northAdminDestinations = requireStatus(
+      'destination campus admin can list its same-organization active destinations',
+      await call(northAdmin.token, '/student-transfers/destinations'),
+      [200],
+    );
+    check('destination campus admin sees Main Campus but not its own North Campus',
+      Array.isArray(northAdminDestinations) &&
+      northAdminDestinations.some((campus) => campus.id === maria.sourceCampusId) &&
+      !northAdminDestinations.some((campus) => campus.id === maria.destinationCampusId));
+
+    const superAdminDestinations = requireStatus(
+      'Super Admin can list destinations after explicitly selecting a campus tenant',
+      await call(superAdmin.token, '/student-transfers/destinations', { tenantId: maria.sourceCampusId }),
+      [200],
+    );
+    check('Super Admin destination list is scoped to the selected source organization',
+      Array.isArray(superAdminDestinations) &&
+      superAdminDestinations.some((campus) => campus.id === maria.destinationCampusId) &&
+      !superAdminDestinations.some((campus) => campus.id === maria.sourceCampusId));
+
+    check('faculty cannot enumerate transfer destination campuses',
+      (await call(faculty.token, '/student-transfers/destinations')).status === 403);
+    check('parent cannot enumerate transfer destination campuses',
+      (await call(parent.token, '/student-transfers/destinations')).status === 403);
+
     const mariaKey = `ci-maria-${randomUUID()}`;
     const mariaRequestBody = {
       destinationCampusId: maria.destinationCampusId,
@@ -193,7 +236,13 @@ async function main() {
       mariaRequest.guardianConsentRequired === true &&
       mariaRequest.studentId === maria.studentId &&
       mariaRequest.sourceCampusId === maria.sourceCampusId &&
-      mariaRequest.destinationCampusId === maria.destinationCampusId);
+      mariaRequest.destinationCampusId === maria.destinationCampusId &&
+      Boolean(mariaRequest.studentNameSnapshot?.trim()) &&
+      Boolean(mariaRequest.sourceCampusNameSnapshot?.trim()) &&
+      Boolean(mariaRequest.destinationCampusNameSnapshot?.trim()) &&
+      Boolean(mariaRequest.sourceSectionNameSnapshot?.trim()) &&
+      Boolean(mariaRequest.sourceAcademicYearCodeSnapshot?.trim()) &&
+      Boolean(mariaRequest.sourceLevelSnapshot?.trim()));
 
     const replay = requireStatus(
       'retrying the same idempotency key returns the original transfer',
@@ -226,17 +275,34 @@ async function main() {
       await call(registrar.token, '/student-transfers'),
       [200],
     );
-    check('source ledger contains the new request',
-      asArray(sourceList).some((item) => item.id === mariaRequest.id));
+    const sourceSummary = asArray(sourceList).find((item) => item.id === mariaRequest.id);
+    check('source ledger contains the request with its immutable display snapshots',
+      Boolean(sourceSummary) &&
+      sourceSummary.studentNameSnapshot === mariaRequest.studentNameSnapshot &&
+      sourceSummary.studentLrnSnapshot === mariaRequest.studentLrnSnapshot &&
+      sourceSummary.sourceCampusNameSnapshot === mariaRequest.sourceCampusNameSnapshot &&
+      sourceSummary.destinationCampusNameSnapshot === mariaRequest.destinationCampusNameSnapshot &&
+      sourceSummary.sourceSectionNameSnapshot === mariaRequest.sourceSectionNameSnapshot &&
+      sourceSummary.sourceAcademicYearCodeSnapshot === mariaRequest.sourceAcademicYearCodeSnapshot &&
+      sourceSummary.sourceLevelSnapshot === mariaRequest.sourceLevelSnapshot);
 
     const destinationList = requireStatus(
       'destination campus admin can see the same transfer aggregate',
       await call(northAdmin.token, '/student-transfers'),
       [200],
     );
-    check('destination ledger contains the same request without broad student data',
-      asArray(destinationList).some((item) => item.id === mariaRequest.id) &&
-      !('student' in (asArray(destinationList).find((item) => item.id === mariaRequest.id) ?? {})));
+    const destinationSummary = asArray(destinationList).find((item) => item.id === mariaRequest.id);
+    check('destination ledger sees the same minimal snapshots without live student/enrollment joins',
+      Boolean(destinationSummary) &&
+      destinationSummary.studentNameSnapshot === mariaRequest.studentNameSnapshot &&
+      destinationSummary.studentLrnSnapshot === mariaRequest.studentLrnSnapshot &&
+      destinationSummary.sourceCampusNameSnapshot === mariaRequest.sourceCampusNameSnapshot &&
+      destinationSummary.destinationCampusNameSnapshot === mariaRequest.destinationCampusNameSnapshot &&
+      destinationSummary.sourceSectionNameSnapshot === mariaRequest.sourceSectionNameSnapshot &&
+      destinationSummary.sourceAcademicYearCodeSnapshot === mariaRequest.sourceAcademicYearCodeSnapshot &&
+      destinationSummary.sourceLevelSnapshot === mariaRequest.sourceLevelSnapshot &&
+      !('student' in destinationSummary) &&
+      !('sourceEnrollment' in destinationSummary));
 
     check('destination cannot perform source-side release',
       (await call(northAdmin.token, `/student-transfers/${mariaRequest.id}/source-release`, {
@@ -279,6 +345,8 @@ async function main() {
       accepted.status === 'DESTINATION_ACCEPTED' &&
       accepted.targetSectionId === maria.targetSectionId &&
       accepted.targetAcademicYearId === maria.targetAcademicYearId &&
+      accepted.targetSectionNameSnapshot === 'Kalachuchi' &&
+      accepted.targetAcademicYearCodeSnapshot === '2026-2027' &&
       accepted.guardianConsentRequired === true);
 
     await expectTenantDatabaseRejection(
@@ -316,6 +384,13 @@ async function main() {
       (await call(faculty.token, `/student-transfers/${mariaRequest.id}/guardian-view`)).status === 403);
     check('linked parent cannot probe a nonexistent transfer',
       (await call(parent.token, `/student-transfers/${randomUUID()}/guardian-view`)).status === 404);
+    check('unrelated parent cannot read an existing transfer for another family',
+      (await call(unrelatedParent.token, `/student-transfers/${mariaRequest.id}/guardian-view`)).status === 404);
+    check('unrelated parent cannot distinguish or acknowledge another family\'s existing transfer',
+      (await call(unrelatedParent.token, `/student-transfers/${mariaRequest.id}/guardian-acknowledge`, {
+        method: 'POST',
+        body: { acknowledgementNote: 'Unrelated guardian must not acknowledge this child.' },
+      })).status === 404);
 
     const parentPending = requireStatus(
       'linked parent can list pending consent requests for their own children',
@@ -336,6 +411,13 @@ async function main() {
       !('events' in parentPending[0]));
     check('faculty cannot read the parent transfer-consent inbox',
       (await call(faculty.token, '/student-transfers/guardian-pending')).status === 403);
+    const unrelatedParentInbox = requireStatus(
+      'unrelated parent can open only their own consent inbox',
+      await call(unrelatedParent.token, '/student-transfers/guardian-pending'),
+      [200],
+    );
+    check('unrelated parent inbox does not contain another family\'s transfer',
+      Array.isArray(unrelatedParentInbox) && unrelatedParentInbox.length === 0);
 
     const parentAck = requireStatus(
       'linked parent can acknowledge the transfer from the home campus',
@@ -431,6 +513,12 @@ async function main() {
     );
     await expectDatabaseRejection(
       db,
+      'database prevents edits to the immutable student/campus/source-placement snapshots',
+      `UPDATE "StudentTransfer" SET "studentNameSnapshot" = 'Forged Student' WHERE id = $1`,
+      [mariaRequest.id],
+    );
+    await expectDatabaseRejection(
+      db,
       'database prevents backward or skipped transfer state transitions',
       `UPDATE "StudentTransfer" SET status = 'SOURCE_RELEASED' WHERE id = $1`,
       [mariaRequest.id],
@@ -439,6 +527,12 @@ async function main() {
       db,
       'database prevents state changes that omit their matching immutable event',
       `UPDATE "StudentTransfer" SET status = 'CANCELLED' WHERE id = $1`,
+      [mariaRequest.id],
+    );
+    await expectDatabaseRejection(
+      db,
+      'database prevents edits to the accepted destination placement snapshots',
+      `UPDATE "StudentTransfer" SET "targetSectionNameSnapshot" = 'Forged Section' WHERE id = $1`,
       [mariaRequest.id],
     );
     await expectDatabaseRejection(
@@ -486,6 +580,16 @@ async function main() {
       await call(registrar.token, '/student-transfers', { method: 'POST', body: juanFirstBody }),
       [201],
     );
+    check('unrelated parent cannot infer the status of an existing REQUESTED transfer',
+      (await call(unrelatedParent.token, `/student-transfers/${juanFirst.id}/guardian-acknowledge`, {
+        method: 'POST',
+        body: { acknowledgementNote: 'Unrelated guardian status probe.' },
+      })).status === 404);
+    check('linked parent receives the normal workflow conflict before destination acceptance',
+      (await call(parent.token, `/student-transfers/${juanFirst.id}/guardian-acknowledge`, {
+        method: 'POST',
+        body: {},
+      })).status === 409);
     await requireStatus(
       'source registrar can release Juan first request',
       await call(registrar.token, `/student-transfers/${juanFirst.id}/source-release`, {

@@ -16,7 +16,7 @@
  *
  * Usage:  node scripts/verify/browser-pass/shots.mjs [outDir]
  *         (default outDir: .browser-pass/, which is gitignored)
- * Env:    AASS_API, AASS_WEB, AASS_PASSWORD, AASS_CDP_PORT, AASS_BROWSER
+ * Env:    AASS_API, AASS_WEB, AASS_PASSWORD, AASS_BROWSER
  *
  * TWO THINGS THIS HARNESS GOT WRONG FIRST, and must not regress:
  *
@@ -37,7 +37,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { createWriteStream, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -47,7 +47,6 @@ const OUT = resolve(process.argv[2] ?? '.browser-pass');
 const API = process.env.AASS_API ?? 'http://localhost:4000/v1';
 const WEB = process.env.AASS_WEB ?? 'http://localhost:3000';
 const PASSWORD = process.env.AASS_PASSWORD ?? 'ChangeMe_123';
-const PORT = Number(process.env.AASS_CDP_PORT ?? 9222);
 
 // AASS_BROWSER overrides discovery, for a Chrome/Edge installed elsewhere.
 const BROWSERS = [
@@ -152,6 +151,7 @@ async function main() {
   for (const [name, email] of [
     ['admin', 'campusadmin@aass.local'],
     ['superadmin', 'superadmin@aass.local'],
+    ['registrar', 'registrar@aass.local'],
     ['faculty', 'faculty@aass.local'],
     ['student', 'juan@aass.local'],
     ['parent', 'parent@aass.local'],
@@ -275,6 +275,30 @@ async function main() {
       expect: /Elections/,
     },
     { role: 'admin', path: '/admin/elections', label: 'admin-elections' },
+    {
+      role: 'admin',
+      path: '/admin/transfers',
+      label: 'campus-admin-transfer-office',
+      expect: /Campus transfers[\s\S]*Open requests/,
+    },
+    {
+      role: 'superadmin',
+      path: '/admin/transfers',
+      label: 'superadmin-admin-transfer-office',
+      expect: /Campus transfers[\s\S]*Open requests/,
+    },
+    {
+      role: 'registrar',
+      path: '/registrar/transfers',
+      label: 'registrar-transfer-office',
+      expect: /Campus transfers[\s\S]*Open requests/,
+    },
+    {
+      role: 'superadmin',
+      path: '/registrar/transfers',
+      label: 'superadmin-registrar-transfer-office',
+      expect: /Campus transfers[\s\S]*Open requests/,
+    },
     ids.election && { role: 'admin', path: `/admin/elections/${ids.election}`, label: 'admin-election-detail' },
     { role: 'admin', path: '/admin/attendance', label: 'admin-attendance' },
     // /notifications is a shared page, but each role must get its own
@@ -314,6 +338,8 @@ async function main() {
   console.log(`browser: ${exe}`);
 
   const profile = join(OUT, '_profile');
+  // Remove stale DevToolsActivePort files before asking Chrome for an ephemeral port.
+  await rm(profile, { recursive: true, force: true });
   const browserLog = createWriteStream(join(OUT, 'browser.log'));
   const proc = spawn(
     exe,
@@ -322,7 +348,7 @@ async function main() {
       // GitHub-hosted Linux runners may restrict user namespaces/shared memory.
       '--no-sandbox',
       '--disable-dev-shm-usage',
-      `--remote-debugging-port=${PORT}`,
+      '--remote-debugging-port=0',
       `--user-data-dir=${profile}`,
       '--no-first-run',
       '--no-default-browser-check',
@@ -339,19 +365,27 @@ async function main() {
   proc.stderr.pipe(browserLog);
 
   let version = null;
-  for (let i = 0; i < 160; i++) {
+  const activePortFile = join(profile, 'DevToolsActivePort');
+  for (let i = 0; i < 160 && !version; i++) {
     try {
-      const r = await fetch(`http://127.0.0.1:${PORT}/json/version`);
-      if (r.ok) {
-        version = await r.json();
-        break;
+      const [portText] = (await readFile(activePortFile, 'utf8')).trim().split(/\r?\n/);
+      const port = Number(portText);
+      if (Number.isInteger(port) && port > 0 && port <= 65535) {
+        const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+          signal: AbortSignal.timeout(2000),
+        });
+        if (response.ok) version = await response.json();
       }
     } catch {
-      /* not up yet */
+      /* Chrome may still be starting or writing DevToolsActivePort. */
     }
-    await sleep(250);
+    if (!version && (proc.exitCode !== null || proc.signalCode !== null)) break;
+    if (!version) await sleep(250);
   }
-  if (!version) throw new Error('browser never opened the debug port (see browser.log)');
+  if (!version) {
+    proc.kill();
+    throw new Error('Chrome did not publish a usable DevToolsActivePort file (see browser.log).');
+  }
   console.log(`headless up: ${version.Browser}`);
 
   const cdp = await new CDP(version.webSocketDebuggerUrl).connect();

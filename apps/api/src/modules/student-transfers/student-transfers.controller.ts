@@ -30,6 +30,13 @@ const TRANSFER_OFFICE_ROLES = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTR
 export class StudentTransfersController {
   constructor(private readonly transfers: StudentTransfersService) {}
 
+  /** Minimal same-organization destination choices for this campus office. */
+  @Get('destinations')
+  @Roles(...TRANSFER_OFFICE_ROLES)
+  destinations() {
+    return this.transfers.destinations(requireTenantCampusId());
+  }
+
   /** Source/destination offices see only transfer-ledger rows visible to this campus. */
   @Get()
   @Roles(...TRANSFER_OFFICE_ROLES)
