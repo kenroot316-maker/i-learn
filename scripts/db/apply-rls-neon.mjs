@@ -16,6 +16,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertSafeMigrationIdentity } from './migration-identity-guard.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -57,6 +58,15 @@ function splitStatements(sql) {
 const { PrismaClient } = await import('@prisma/client').then((m) => m);
 const prisma = new PrismaClient({ datasources: { db: { url: migrationUrl } } });
 
+/**
+ * Refuse to apply RLS/transfer DDL through a runtime or privileged owner login.
+ * The dedicated migration login must be a non-BYPASSRLS, non-superuser role
+ * that owns the existing public application tables and can create in public.
+ * This intentionally blocks the current production i_learn_owner until a
+ * separately reviewed, least-privilege migration identity is provisioned.
+ */
+
+
 const files = [
   'scripts/db/001-rls.sql',
   'scripts/db/002-indexes.sql',
@@ -64,6 +74,7 @@ const files = [
 ];
 let applied = 0;
 try {
+  await assertSafeMigrationIdentity(prisma);
   for (const file of files) {
     const full = path.join(root, file);
     const statements = splitStatements(readFileSync(full, 'utf8'));
