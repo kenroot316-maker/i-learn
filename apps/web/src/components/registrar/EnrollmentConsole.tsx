@@ -30,6 +30,7 @@ import {
   Toggle,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import {
   LEVEL_SHORT,
   enrollmentLabel,
@@ -66,6 +67,8 @@ const MOVES: Array<{ status: string; label: string; icon: IconName }> = [
 
 /** /registrar/enrollment — assign to sections, batch enrol, move status. */
 export function EnrollmentConsole() {
+  const { user } = useSession();
+  const canManage = ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'REGISTRAR'].includes(user?.role ?? '');
   const [years, setYears] = useState<Array<{ id: string; code: string }>>([]);
   const [yearId, setYearId] = useState('');
   const [sections, setSections] = useState<SectionRow[]>([]);
@@ -165,7 +168,7 @@ export function EnrollmentConsole() {
   }, [sectionId]);
 
   useEffect(() => {
-    if (!yearId || tab !== 'add') return;
+    if (!canManage || !yearId || tab !== 'add') return;
     let cancelled = false;
     (async () => {
       try {
@@ -182,7 +185,7 @@ export function EnrollmentConsole() {
     return () => {
       cancelled = true;
     };
-  }, [yearId, debounced, tab]);
+  }, [canManage, yearId, debounced, tab]);
 
   const section = sections.find((row) => row.id === sectionId) ?? null;
   const seated = section ? section.enrolled : roster.filter((r) => r.status === 'ENROLLED').length;
@@ -199,6 +202,7 @@ export function EnrollmentConsole() {
   /* -------------------------------- mutations ------------------------------- */
 
   async function moveStatus(row: EnrollmentRow, status: string) {
+    if (!canManage) return;
     setBusy(true);
     setError(null);
     setNote(null);
@@ -218,7 +222,7 @@ export function EnrollmentConsole() {
   }
 
   async function moveSection() {
-    if (!moving || !moveTo) return;
+    if (!canManage || !moving || !moveTo) return;
     setBusy(true);
     setError(null);
     setNote(null);
@@ -242,7 +246,7 @@ export function EnrollmentConsole() {
   }
 
   async function enrollPicked() {
-    if (!sectionId || picked.length === 0) return;
+    if (!canManage || !sectionId || picked.length === 0) return;
     setBusy(true);
     setError(null);
     setNote(null);
@@ -300,7 +304,9 @@ export function EnrollmentConsole() {
           <EmptyState
             icon="calendar"
             title="No school year is set up yet"
-            body="Create the school year, its terms and at least one section before enrolling learners."
+            body={canManage
+              ? 'Create the school year, its terms and at least one section before enrolling learners.'
+              : 'There is no active school year to display yet. Contact the registrar if this looks incorrect.'}
           />
         </Card>
       </>
@@ -317,6 +323,12 @@ export function EnrollmentConsole() {
             : 'Pick a school year and section to begin'
         }
       />
+
+      {!canManage && (
+        <div className="mb-4 rounded-xl border border-hairline bg-surface/60 px-4 py-3 text-[13px] text-ink-2">
+          Read-only view: you can review the class roster and enrollment status, but only the registrar or campus administrator can add, move, or change learner enrollments.
+        </div>
+      )}
 
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <Field label="School year" className="w-[180px]">
@@ -338,16 +350,18 @@ export function EnrollmentConsole() {
             ))}
           </Select>
         </Field>
-        <div className="ml-auto">
-          <Tabs
-            value={tab}
-            onChange={setTab}
-            tabs={[
-              { value: 'roster', label: `Class list (${roster.length})` },
-              { value: 'add', label: 'Add learners' },
-            ]}
-          />
-        </div>
+        {canManage && (
+          <div className="ml-auto">
+            <Tabs
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { value: 'roster', label: `Class list (${roster.length})` },
+                { value: 'add', label: 'Add learners' },
+              ]}
+            />
+          </div>
+        )}
       </div>
 
       {error && (
@@ -370,7 +384,7 @@ export function EnrollmentConsole() {
             body="Create a section in Academic Setup, then come back to enroll its learners."
           />
         </Card>
-      ) : tab === 'roster' ? (
+      ) : (!canManage || tab === 'roster') ? (
         <>
           <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
@@ -431,13 +445,15 @@ export function EnrollmentConsole() {
               <EmptyState
                 icon="users"
                 title="Nobody is enrolled in this section yet"
-                body="Use Add learners to enrol candidates from the campus register in one pass."
-                action={
+                body={canManage
+                  ? 'Use Add learners to enrol candidates from the campus register in one pass.'
+                  : 'No learners are currently enrolled in this section.'}
+                action={canManage ? (
                   <Button onClick={() => setTab('add')}>
                     <Icon name="plus" className="h-4 w-4" />
                     Add learners
                   </Button>
-                }
+                ) : undefined}
               />
             </Card>
           ) : (
@@ -450,9 +466,11 @@ export function EnrollmentConsole() {
                     <TH>LRN</TH>
                     <TH>Status</TH>
                     <TH>Enrolled on</TH>
-                    <TH>
-                      <span className="sr-only">Actions</span>
-                    </TH>
+                    {canManage && (
+                      <TH>
+                        <span className="sr-only">Actions</span>
+                      </TH>
+                    )}
                   </TR>
                 </THead>
                 <TBody>
@@ -472,30 +490,32 @@ export function EnrollmentConsole() {
                         </Badge>
                       </TD>
                       <TD className="text-ink-2">{row.academicYear.code}</TD>
-                      <TD align="right">
-                        <div className="flex justify-end">
-                          <Menu
-                            items={[
-                              ...MOVES.filter((move) => move.status !== row.status).map((move) => ({
-                                label: move.label,
-                                icon: move.icon,
-                                danger: move.status !== 'ENROLLED',
-                                onSelect: () => setPending({ row, status: move.status }),
-                              })),
-                              {
-                                label: 'Move to another section',
-                                icon: 'arrowRight' as const,
-                                onSelect: () => {
-                                  setMoving(row);
-                                  setMoveTo('');
+                      {canManage && (
+                        <TD align="right">
+                          <div className="flex justify-end">
+                            <Menu
+                              items={[
+                                ...MOVES.filter((move) => move.status !== row.status).map((move) => ({
+                                  label: move.label,
+                                  icon: move.icon,
+                                  danger: move.status !== 'ENROLLED',
+                                  onSelect: () => setPending({ row, status: move.status }),
+                                })),
+                                {
+                                  label: 'Move to another section',
+                                  icon: 'arrowRight' as const,
+                                  onSelect: () => {
+                                    setMoving(row);
+                                    setMoveTo('');
+                                  },
                                 },
-                              },
-                            ]}
-                          >
-                            <IconButton icon="moreVertical" label={`Actions for ${row.student.name}`} />
-                          </Menu>
-                        </div>
-                      </TD>
+                              ]}
+                            >
+                              <IconButton icon="moreVertical" label={`Actions for ${row.student.name}`} />
+                            </Menu>
+                          </div>
+                        </TD>
+                      )}
                     </TR>
                   ))}
                 </TBody>
