@@ -189,19 +189,17 @@ export class AnnouncementsController {
   }
 
   @Post()
-  @Roles(Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR)
+  @Roles(Role.SUPER_ADMIN, Role.CAMPUS_ADMIN)
   async create(@Body() dto: CreateAnnouncementDto, @Req() req: { user: AuthUser }) {
     const caller = req.user;
     let campusId: string | null;
-    if (caller.role === Role.SUPER_ADMIN) {
-      // Only the network administrator may choose network-wide or another-campus scope.
-      campusId = dto.campusId ?? null;
-    } else {
-      // Campus Admins and Registrars always publish inside their own tenant.
+    if (caller.role === Role.CAMPUS_ADMIN) {
       campusId = tenantStorage.getStore()?.campusId ?? caller.campusId ?? null;
       if (!campusId) {
-        throw new ForbiddenException('Campus staff can only publish to their own campus.');
+        throw new ForbiddenException('Campus admins can only publish to their own campus.');
       }
+    } else {
+      campusId = dto.campusId ?? null;
     }
 
     const data = {
