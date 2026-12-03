@@ -12,6 +12,15 @@ export async function assertSafeMigrationIdentity(prisma) {
       r.rolreplication,
       r.rolbypassrls,
       has_schema_privilege(current_user, 'public', 'CREATE') AS can_create_public,
+      has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_database,
+      (to_regnamespace('app') IS NOT NULL) AS app_schema_exists,
+      CASE WHEN to_regnamespace('app') IS NULL THEN false
+           ELSE has_schema_privilege(current_user, 'app', 'CREATE') END AS can_create_app,
+      (SELECT count(*)::int
+         FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'app'
+          AND p.proowner <> r.oid) AS app_routines_not_owned,
       (SELECT count(*)::int
          FROM pg_class c
          JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -37,6 +46,17 @@ export async function assertSafeMigrationIdentity(prisma) {
   }
   if (!identity.can_create_public) {
     throw new Error(`Refusing migration as ${identity.role_name}: missing CREATE on public schema.`);
+  }
+  if (identity.app_schema_exists && !identity.can_create_app) {
+    throw new Error(`Refusing migration as ${identity.role_name}: missing CREATE on existing app schema.`);
+  }
+  if (!identity.app_schema_exists && !identity.can_create_database) {
+    throw new Error(`Refusing migration as ${identity.role_name}: missing CREATE on database to create app schema.`);
+  }
+  if (Number(identity.app_routines_not_owned) !== 0) {
+    throw new Error(
+      `Refusing migration as ${identity.role_name}: ${identity.app_routines_not_owned} app routines are not owned by this role.`,
+    );
   }
   if (Number(identity.objects_not_owned) !== 0) {
     throw new Error(
