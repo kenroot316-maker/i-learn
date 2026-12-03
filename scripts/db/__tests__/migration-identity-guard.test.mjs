@@ -23,6 +23,10 @@ const safe = {
   rolreplication: false,
   rolbypassrls: false,
   can_create_public: true,
+  can_create_database: true,
+  app_schema_exists: false,
+  can_create_app: false,
+  app_routines_not_owned: 0,
   objects_not_owned: 0,
 };
 
@@ -68,5 +72,30 @@ test('rejects connecting directly as an application runtime identity', async () 
       runtimeRoles: [{ rolname: 'aass_app' }],
     })),
     /connected role aass_app is an application runtime identity/,
+  );
+});
+
+test('rejects missing database CREATE when app schema must be created', async () => {
+  await assert.rejects(
+    () => assertSafeMigrationIdentity(fakePrisma({ ...safe, can_create_database: false })),
+    /missing CREATE on database to create app schema/,
+  );
+});
+
+test('rejects an existing app schema without CREATE privilege', async () => {
+  await assert.rejects(
+    () => assertSafeMigrationIdentity(fakePrisma({
+      ...safe, app_schema_exists: true, can_create_app: false,
+    })),
+    /missing CREATE on existing app schema/,
+  );
+});
+
+test('rejects app functions owned by another role', async () => {
+  await assert.rejects(
+    () => assertSafeMigrationIdentity(fakePrisma({
+      ...safe, app_schema_exists: true, can_create_app: true, app_routines_not_owned: 1,
+    })),
+    /1 app routines are not owned/,
   );
 });
