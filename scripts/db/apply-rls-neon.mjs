@@ -136,6 +136,7 @@ const files = [
 ];
 let applied = 0;
 try {
+  await assertSafeMigrationIdentity();
   for (const file of files) {
     const full = path.join(root, file);
     const statements = splitStatements(readFileSync(full, 'utf8'));
