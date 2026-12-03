@@ -28,6 +28,7 @@ import {
   Tabs,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import { formatDate } from '@/lib/format';
 import {
   GRADE_LEVELS,
@@ -57,6 +58,8 @@ const emptyEntry = (): ScheduleDraft => ({ day: 'MWF', start: '07:30', end: '08:
 
 /** /registrar/academic — school years & terms, sections, subjects, faculty loads. */
 export function AcademicSetup() {
+  const { user } = useSession();
+  const canManage = ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'REGISTRAR'].includes(user?.role ?? '');
   const [tab, setTab] = useState<Tab>('years');
   const [years, setYears] = useState<YearsPayload | null>(null);
   const [sections, setSections] = useState<SectionRow[]>([]);
@@ -255,6 +258,7 @@ export function AcademicSetup() {
   /* -------------------------------- mutations ------------------------------- */
 
   async function createYear() {
+    if (!canManage) return;
     await run('year', async () => {
       await api('/academic/years', { method: 'POST', body: JSON.stringify(yearForm) });
       await reloadYears();
@@ -265,7 +269,7 @@ export function AcademicSetup() {
   }
 
   async function createTerm() {
-    if (!termFor) return;
+    if (!canManage || !termFor) return;
     await run('term', async () => {
       await api(`/academic/years/${termFor}/terms`, {
         method: 'POST',
@@ -279,6 +283,7 @@ export function AcademicSetup() {
   }
 
   async function saveSection() {
+    if (!canManage) return;
     const body = {
       name: sectionForm.name.trim(),
       gradeLevel: sectionForm.gradeLevel,
@@ -309,6 +314,7 @@ export function AcademicSetup() {
   }
 
   async function createSubject() {
+    if (!canManage) return;
     await run('subject', async () => {
       await api('/academic/subjects', {
         method: 'POST',
@@ -329,6 +335,7 @@ export function AcademicSetup() {
   }
 
   async function createLoad() {
+    if (!canManage) return;
     await run('load', async () => {
       await api('/academic/loads', {
         method: 'POST',
@@ -353,6 +360,7 @@ export function AcademicSetup() {
   }
 
   async function saveLoadSchedule(loadId: string) {
+    if (!canManage) return;
     await run('load-edit', async () => {
       await api(`/academic/loads/${loadId}`, {
         method: 'PATCH',
@@ -372,6 +380,7 @@ export function AcademicSetup() {
   }
 
   async function assignFaculty(loadId: string, facultyId: string) {
+    if (!canManage) return;
     await run(`faculty-${loadId}`, async () => {
       await api(`/academic/loads/${loadId}`, {
         method: 'PATCH',
@@ -399,40 +408,48 @@ export function AcademicSetup() {
         title="Academic setup"
         sub="School years and terms, sections, subjects, and the faculty load board"
         actions={
-          tab === 'years' ? (
-            <Button onClick={() => setYearModal(true)}>
-              <Icon name="plus" className="h-4 w-4" />
-              New school year
-            </Button>
-          ) : tab === 'sections' ? (
-            <Button onClick={() => setSectionModal(true)} disabled={!yearId}>
-              <Icon name="plus" className="h-4 w-4" />
-              New section
-            </Button>
-          ) : tab === 'subjects' ? (
-            <Button onClick={() => setSubjectModal(true)}>
-              <Icon name="plus" className="h-4 w-4" />
-              New subject
-            </Button>
-          ) : (
-            <Button
-              onClick={() => {
-                setLoadForm({
-                  sectionId: sectionFilter || '',
-                  subjectId: '',
-                  termId: termFilter || '',
-                  facultyId: facultyFilter || '',
-                });
-                setSchedule([emptyEntry()]);
-                setLoadModal(true);
-              }}
-            >
-              <Icon name="plus" className="h-4 w-4" />
-              New load
-            </Button>
-          )
+          canManage ? (
+            tab === 'years' ? (
+              <Button onClick={() => setYearModal(true)}>
+                <Icon name="plus" className="h-4 w-4" />
+                New school year
+              </Button>
+            ) : tab === 'sections' ? (
+              <Button onClick={() => setSectionModal(true)} disabled={!yearId}>
+                <Icon name="plus" className="h-4 w-4" />
+                New section
+              </Button>
+            ) : tab === 'subjects' ? (
+              <Button onClick={() => setSubjectModal(true)}>
+                <Icon name="plus" className="h-4 w-4" />
+                New subject
+              </Button>
+            ) : (
+              <Button
+                onClick={() => {
+                  setLoadForm({
+                    sectionId: sectionFilter || '',
+                    subjectId: '',
+                    termId: termFilter || '',
+                    facultyId: facultyFilter || '',
+                  });
+                  setSchedule([emptyEntry()]);
+                  setLoadModal(true);
+                }}
+              >
+                <Icon name="plus" className="h-4 w-4" />
+                New load
+              </Button>
+            )
+          ) : undefined
         }
       />
+
+      {!canManage && (
+        <div className="mb-4 rounded-xl border border-hairline bg-surface/60 px-4 py-3 text-[13px] text-ink-2">
+          Read-only view: school years, sections, subjects, and teaching loads are visible. Changes to academic setup and faculty assignments are restricted to the registrar and campus administrator.
+        </div>
+      )}
 
       <div className="mb-5">
         <Tabs
@@ -467,12 +484,12 @@ export function AcademicSetup() {
               icon="calendar"
               title="No school year yet"
               body="Start with the school year, then add its quarters or semesters, sections and subjects."
-              action={
+              action={canManage ? (
                 <Button onClick={() => setYearModal(true)}>
                   <Icon name="plus" className="h-4 w-4" />
                   New school year
                 </Button>
-              }
+              ) : undefined}
             />
           </Card>
         ) : (
@@ -485,17 +502,19 @@ export function AcademicSetup() {
                   action={
                     <div className="flex flex-wrap items-center gap-2">
                       {year.isActive && <Badge tone="green">Active</Badge>}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          setTermFor(year.id);
-                          setTermForm({ type: 'QUARTER', code: '', startsAt: '', endsAt: '' });
-                        }}
-                      >
-                        <Icon name="plus" className="h-3.5 w-3.5" />
-                        Add term
-                      </Button>
+                      {canManage && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setTermFor(year.id);
+                            setTermForm({ type: 'QUARTER', code: '', startsAt: '', endsAt: '' });
+                          }}
+                        >
+                          <Icon name="plus" className="h-3.5 w-3.5" />
+                          Add term
+                        </Button>
+                      )}
                     </div>
                   }
                 />
@@ -556,12 +575,12 @@ export function AcademicSetup() {
                 icon="bookOpen"
                 title="No sections in this school year"
                 body="Create the class sections first — enrollment and the faculty loads hang off them."
-                action={
+                action={canManage ? (
                   <Button onClick={() => setSectionModal(true)}>
                     <Icon name="plus" className="h-4 w-4" />
                     New section
                   </Button>
-                }
+                ) : undefined}
               />
             </Card>
           ) : (
@@ -574,9 +593,11 @@ export function AcademicSetup() {
                     <TH>Adviser</TH>
                     <TH align="right">Seated</TH>
                     <TH align="right">Loads</TH>
-                    <TH>
-                      <span className="sr-only">Actions</span>
-                    </TH>
+                    {canManage && (
+                      <TH>
+                        <span className="sr-only">Actions</span>
+                      </TH>
+                    )}
                   </TR>
                 </THead>
                 <TBody>
@@ -597,6 +618,7 @@ export function AcademicSetup() {
                         {row.enrolled} / {row.capacity}
                       </TD>
                       <TD align="right">{row.loads}</TD>
+                      {canManage && (
                       <TD align="right">
                         <div className="flex justify-end">
                           <Menu
@@ -631,6 +653,7 @@ export function AcademicSetup() {
                           </Menu>
                         </div>
                       </TD>
+                      )}
                     </TR>
                   ))}
                 </TBody>
@@ -687,12 +710,12 @@ export function AcademicSetup() {
                 icon="docText"
                 title="No subjects match"
                 body="Subjects are the catalogue the load board draws from — add them per level and grade level."
-                action={
+                action={canManage ? (
                   <Button onClick={() => setSubjectModal(true)}>
                     <Icon name="plus" className="h-4 w-4" />
                     New subject
                   </Button>
-                }
+                ) : undefined}
               />
             </Card>
           ) : (
@@ -776,7 +799,7 @@ export function AcademicSetup() {
                 icon="briefcase"
                 title="No teaching loads match"
                 body="A load ties a subject, a section, a term and a teacher together — it is what the class record and attendance sheets run on."
-                action={
+                action={canManage ? (
                   <Button
                     onClick={() => {
                       setLoadForm({
@@ -792,7 +815,7 @@ export function AcademicSetup() {
                     <Icon name="plus" className="h-4 w-4" />
                     New load
                   </Button>
-                }
+                ) : undefined}
               />
             </Card>
           ) : (
@@ -805,9 +828,11 @@ export function AcademicSetup() {
                     <TH>Faculty</TH>
                     <TH>Schedule</TH>
                     <TH align="right">Seated</TH>
-                    <TH>
-                      <span className="sr-only">Actions</span>
-                    </TH>
+                    {canManage && (
+                      <TH>
+                        <span className="sr-only">Actions</span>
+                      </TH>
+                    )}
                   </TR>
                 </THead>
                 <TBody>
@@ -823,19 +848,23 @@ export function AcademicSetup() {
                         {load.section.gradeLevel} · {load.section.name}
                       </TD>
                       <TD>
-                        <Select
-                          value={load.faculty?.id ?? ''}
-                          disabled={busy === `faculty-${load.id}`}
-                          onChange={(event) => assignFaculty(load.id, event.target.value)}
-                          className="h-9 max-w-[200px] text-[13px]"
-                        >
-                          <option value="">Unassigned</option>
-                          {faculty.map((person) => (
-                            <option key={person.id} value={person.id}>
-                              {person.name}
-                            </option>
-                          ))}
-                        </Select>
+                        {canManage ? (
+                          <Select
+                            value={load.faculty?.id ?? ''}
+                            disabled={busy === `faculty-${load.id}`}
+                            onChange={(event) => assignFaculty(load.id, event.target.value)}
+                            className="h-9 max-w-[200px] text-[13px]"
+                          >
+                            <option value="">Unassigned</option>
+                            {faculty.map((person) => (
+                              <option key={person.id} value={person.id}>
+                                {person.name}
+                              </option>
+                            ))}
+                          </Select>
+                        ) : (
+                          <span className="text-ink-2">{load.faculty?.name ?? 'Unassigned'}</span>
+                        )}
                       </TD>
                       <TD className="max-w-[280px] text-[13px] text-ink-2">
                         {scheduleText(load.schedule)}
@@ -846,6 +875,7 @@ export function AcademicSetup() {
                         )}
                       </TD>
                       <TD align="right">{load.enrolled}</TD>
+                      {canManage && (
                       <TD align="right">
                         <div className="flex justify-end">
                           <Menu
@@ -881,6 +911,7 @@ export function AcademicSetup() {
                           </Menu>
                         </div>
                       </TD>
+                      )}
                     </TR>
                   ))}
                 </TBody>
