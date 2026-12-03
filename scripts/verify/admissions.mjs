@@ -77,11 +77,13 @@ async function signIn(username) {
 async function main() {
   console.log('\nI-LEARN Admissions public intake and registrar integration matrix');
 
-  const [registrar, northAdmin, faculty, campusAdmin] = await Promise.all([
+  const [registrar, northAdmin, faculty, campusAdmin, principal, dean] = await Promise.all([
     signIn('registrar'),
     signIn('northadmin'),
     signIn('faculty'),
     signIn('campusadmin'),
+    signIn('principal'),
+    signIn('dean'),
   ]);
 
   const [mainWindowsResult, northWindowsResult, facultyWindows] = await Promise.all([
@@ -308,14 +310,39 @@ async function main() {
     Boolean(application && application.id && application.status === 'SUBMITTED'));
   if (!application?.id) throw new Error('Submitted application is missing from the Main Campus queue.');
 
+  const summaryKeys = ['religion', 'addressStreet', 'guardianPhone', 'guardianEmail', 'documents', 'documentUrl'];
+  check('application queue exposes summary metadata only, not private family or document fields',
+    summaryKeys.every((key) => !Object.prototype.hasOwnProperty.call(application, key)));
+
+  const [principalQueue, deanQueue] = await Promise.all([
+    call(principal.accessToken, '/admissions/applications'),
+    call(dean.accessToken, '/admissions/applications'),
+  ]);
+  expectStatus('principal can read the admissions summary queue', principalQueue, [200]);
+  expectStatus('dean can read the admissions summary queue', deanQueue, [200]);
+
+  const [principalDetail, deanDetail] = await Promise.all([
+    call(principal.accessToken, `/admissions/applications/${application.id}`),
+    call(dean.accessToken, `/admissions/applications/${application.id}`),
+  ]);
+  check('principal cannot retrieve private application detail or signed document links',
+    principalDetail.status === 403);
+  check('dean cannot retrieve private application detail or signed document links',
+    deanDetail.status === 403);
+
   const detail = expectStatus('registrar can open the application review desk',
     await call(registrar.accessToken, `/admissions/applications/${application.id}`), [200]);
   check('review desk includes learner, guardian, consent, checklist and event history',
     detail.applicationNo === reference &&
     detail.firstName === values.firstName &&
     detail.guardianName === values.guardianName &&
+    detail.guardianPhone === values.guardianPhone &&
+    detail.guardianEmail === values.guardianEmail &&
     Array.isArray(detail.documents) &&
     Array.isArray(detail.events));
+
+  expectStatus('campus administrator retains access to its own full application review file',
+    await call(campusAdmin.accessToken, `/admissions/applications/${application.id}`), [200]);
 
   const foreignDetail = await call(northAdmin.accessToken, `/admissions/applications/${application.id}`);
   check('second campus cannot read another campus application by internal id',
