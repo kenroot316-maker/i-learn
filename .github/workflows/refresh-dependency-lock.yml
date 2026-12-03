@@ -8,18 +8,20 @@ on:
       - .github/workflows/refresh-dependency-lock.yml
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Apply narrowly scoped development-tool updates
+      - name: Regenerate locked development-tool versions
         run: |
           node <<'NODE'
           const fs = require('node:fs');
@@ -35,25 +37,35 @@ jobs:
           npm install --package-lock-only --ignore-scripts --no-audit
           npm update cross-spawn --package-lock-only --ignore-scripts --no-audit
 
-      - name: Recheck dependency advisories
+      - name: Install and verify regenerated dependency tree
         run: |
+          npm ci
+          npm run typecheck
+          npm run test --workspace apps/api -- --runInBand
+          npm run build
+          npm audit --omit=dev --audit-level=high
           npm audit --json > npm-audit-refresh.json || true
           node <<'NODE'
           const fs = require('node:fs');
           const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
           const report = JSON.parse(fs.readFileSync('npm-audit-refresh.json', 'utf8'));
-          console.log('resolved tooling:', JSON.stringify({
+          const totals = report.metadata?.vulnerabilities || {};
+          const versions = {
             crossSpawn: lock.packages['node_modules/cross-spawn']?.version,
             nestCli: lock.packages['apps/api/node_modules/@nestjs/cli']?.version,
             jest: lock.packages['node_modules/jest']?.version,
-          }));
-          console.log('audit totals:', JSON.stringify(report.metadata?.vulnerabilities || {}));
-          for (const [name, item] of Object.entries(report.vulnerabilities || {})) {
-            console.log(`${item.severity.toUpperCase()} ${name} range=${item.range}`);
+          };
+          console.log('resolved tooling:', JSON.stringify(versions));
+          console.log('audit totals:', JSON.stringify(totals));
+          if (versions.crossSpawn !== '7.1.0') throw new Error('cross-spawn patch was not applied');
+          if (versions.nestCli !== '12.0.15') throw new Error('Nest CLI patch was not applied');
+          if (versions.jest !== '30.5.2') throw new Error('Unexpected Jest version');
+          if ((totals.high || 0) > 0 || (totals.critical || 0) > 0) {
+            throw new Error('High/critical advisories remain in the full dependency tree');
           }
           NODE
 
-      - name: Upload regenerated dependency files
+      - name: Preserve refreshed dependency files
         uses: actions/upload-artifact@v4
         with:
           name: ilearn-dependency-lock-refresh
@@ -64,3 +76,12 @@ jobs:
             npm-audit-refresh.json
           if-no-files-found: error
           retention-days: 2
+
+      - name: Commit dependency patch after validation
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json apps/api/package.json package-lock.json
+          git rm .github/workflows/refresh-dependency-lock.yml
+          git commit -m "chore(deps): patch vulnerable development tooling"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
