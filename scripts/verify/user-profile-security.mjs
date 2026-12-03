@@ -78,6 +78,9 @@ async function main() {
       login('northadmin'),
       login('registrar'),
       login('faculty'),
+      login('principal'),
+      login('dean'),
+      login('hr'),
       login('maria'),
       login('juan'),
       login('pedro'),
@@ -396,8 +399,18 @@ async function main() {
       body: { firstName: 'Unauthorized Student Edit' },
     })).status === 403);
 
-  expectStatus('faculty can read a learner profile within the same campus',
-    await call(faculty.token, `/profiles/${encodeURIComponent(mariaProfile.personId)}`), [200]);
+  expectStatus('Campus Admin can read a private student profile within its campus',
+    await call(campusAdmin.token, `/profiles/${encodeURIComponent(mariaProfile.personId)}`), [200]);
+
+  for (const [roleName, account] of [
+    ['Faculty', faculty],
+    ['Principal', principal],
+    ['Dean', dean],
+    ['HR Officer', hr],
+  ]) {
+    check(`${roleName} cannot read a private student profile through the official-profile endpoint`,
+      (await call(account.token, `/profiles/${encodeURIComponent(mariaProfile.personId)}`)).status === 403);
+  }
 
   check('Main Campus administrator cannot read a North Campus student profile',
     (await call(campusAdmin.token, `/profiles/${encodeURIComponent(pedroProfile.personId)}`)).status === 404);

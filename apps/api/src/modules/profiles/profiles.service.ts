@@ -9,19 +9,11 @@ import { MEDIA_TOKEN_TTL_SECONDS, signMediaToken } from '../media/media-signing'
 /** Roles allowed to edit the official (registrar-managed) identity block. */
 const OFFICIAL_EDITORS: readonly Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR];
 
-/**
- * Roles allowed to read someone else's profile. Faculty are included because an
- * adviser has to know their own advisees; the campus scoping below is what stops
- * that from becoming "any teacher can read any student".
- */
-const STAFF_READERS: readonly Role[] = [
+/** Roles entrusted with private student and guardian identity records. */
+const PROFILE_RECORD_CUSTODIANS: readonly Role[] = [
   Role.SUPER_ADMIN,
-  Role.HR_OFFICER,
   Role.CAMPUS_ADMIN,
   Role.REGISTRAR,
-  Role.PRINCIPAL,
-  Role.DEAN,
-  Role.FACULTY,
 ];
 
 export interface ProfileView {
@@ -136,7 +128,7 @@ export class ProfilesService {
    * Student/Guardian), so `person.findUnique` would happily return a person from
    * any campus. The campus-scoped Student/Guardian lookup below is therefore the
    * real gate: it resolves to nothing for another campus, which surfaces as 404.
-   * Reading is then allowed only for staff, the account's own profile, or a
+   * Reading is then allowed only for record custodians, the account's own profile, or a
    * parent reading their own child.
    */
   async findPerson(personId: string, caller: AuthUser): Promise<ProfileView> {
@@ -155,7 +147,7 @@ export class ProfilesService {
       const user = student?.user ?? guardian?.user ?? null;
       const isSelf = !!user && user.id === caller.sub;
 
-      if (!isSelf && !STAFF_READERS.includes(caller.role as Role)) {
+      if (!isSelf && !PROFILE_RECORD_CUSTODIANS.includes(caller.role as Role)) {
         // A parent may read their own child's profile, and nobody else's.
         const isParent =
           caller.role === Role.PARENT &&

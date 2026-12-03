@@ -23,15 +23,11 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { ProfilesService } from './profiles.service';
 
-/** Roles that may open someone else's profile page. */
+/** Roles that may open private student/guardian identity records. */
 const PROFILE_READERS: readonly Role[] = [
   Role.SUPER_ADMIN,
-  Role.HR_OFFICER,
   Role.CAMPUS_ADMIN,
   Role.REGISTRAR,
-  Role.PRINCIPAL,
-  Role.DEAN,
-  Role.FACULTY,
   // Parents are admitted by the guard so the service can narrow them to their
   // own children; without this the service check would never be reached.
   Role.PARENT,

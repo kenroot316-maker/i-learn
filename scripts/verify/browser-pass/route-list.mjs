@@ -122,6 +122,8 @@ export const ROUTES = [
   ['/registrar/approvals', 'dean'],
   ['/registrar/students', 'registrar'],
   ['/registrar/students', 'admin'],
+  ['/registrar/students', 'principal'],
+  ['/registrar/students', 'dean'],
   ['/parent', 'parent'],
   ['/parent/announcements', 'parent'],
   ['/parent/children', 'parent'],
