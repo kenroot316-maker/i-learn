@@ -72,6 +72,10 @@ jobs:
       - name: Block high and critical production dependency advisories
         run: npm audit --omit=dev --audit-level=high
 
+      # Block high and critical advisories in development/build tooling as well as production.
+      - name: Block high and critical advisories across the full dependency tree
+        run: npm audit --audit-level=high
+
       - name: Build shared workspace before type resolution
         run: node scripts/build-shared.js
 
