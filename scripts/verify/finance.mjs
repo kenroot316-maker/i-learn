@@ -91,6 +91,10 @@ async function main() {
     login('parent'),
     login('parent2'),
   ]);
+  // Additional campus setup identities are logged in sequentially to stay
+  // comfortably under the shared unauthenticated login limiter.
+  const registrar = await login('registrar');
+  const northadmin = await login('northadmin');
 
   const [
     overviewResponse,
@@ -186,6 +190,38 @@ async function main() {
       method: 'POST',
       body: { studentId: mariaId, feeItemIds: [feeItem.id] },
     })).status === 409);
+
+  // A single-student assessment must honor the explicitly selected campus
+  // academic year, while the omitted-field path above retains latest-year
+  // behavior. This historical year exists only in the disposable CI database.
+  const explicitYearCode = `CI-EXPLICIT-${Math.floor(Date.now() / 1000)}`;
+  const explicitYear = requireStatus('registrar can create a historical academic year for the selection test',
+    await call(registrar, '/academic/years', {
+      method: 'POST',
+      body: { code: explicitYearCode, startsAt: '2025-06-01', endsAt: '2026-03-31' },
+    }), [201]);
+  const selectedYearAssessment = requireStatus('accounting can create an assessment for the explicitly selected year',
+    await call(accounting, '/finance/assessments', {
+      method: 'POST',
+      body: { studentId: mariaId, feeItemIds: [feeItem.id], academicYearId: explicitYear.id },
+    }), [201]);
+  check('single-student assessment records the selected academic year',
+    selectedYearAssessment.academicYearId === explicitYear.id,
+    JSON.stringify({ expected: explicitYear.id, actual: selectedYearAssessment.academicYearId }));
+
+  // A valid academic-year ID from another campus must look nonexistent inside
+  // the caller's tenant; it must not be usable to create a cross-campus charge.
+  const northYears = requireStatus('North Campus admin can read its academic years for the isolation test',
+    await call(northadmin, '/academic/years'), [200]);
+  const northAcademicYearId = northYears[0]?.id;
+  check('North Campus has an academic year for the isolation test', Boolean(northAcademicYearId));
+  if (northAcademicYearId) {
+    check('accounting cannot create an assessment using another campus academic-year ID',
+      (await call(accounting, '/finance/assessments', {
+        method: 'POST',
+        body: { studentId: mariaId, feeItemIds: [feeItem.id], academicYearId: northAcademicYearId },
+      })).status === 404);
+  }
 
   // Bulk assessment is previewed before writes and is safe to retry. These are
   // synthetic enrolments in the disposable CI database, never school records.
