@@ -91,6 +91,10 @@ async function main() {
     login('parent'),
     login('parent2'),
   ]);
+  // Additional campus setup identities are logged in sequentially to stay
+  // comfortably under the shared unauthenticated login limiter.
+  const registrar = await login('registrar');
+  const northadmin = await login('northadmin');
 
   const [
     overviewResponse,
@@ -145,6 +149,46 @@ async function main() {
   const carloId = carloAssessment.student.id;
   const beaId = beaAssessment.student.id;
 
+  // Exercise the new directory search through the real API, not only the
+  // controller unit test. These requests run under the seeded tenant/RLS role.
+  const mariaDirectory = requireStatus('accounting can search the student directory by first name',
+    await call(accounting, '/students?q=Maria'), [200]);
+  const mariaDirectoryRow = mariaDirectory.find((row) => row.id === mariaId);
+  check('student search returns the matching learner with person details',
+    Boolean(mariaDirectoryRow?.person?.firstName === 'Maria' && mariaDirectoryRow?.person?.lastName));
+  check('student search remains bounded to at most 100 rows',
+    mariaDirectory.length <= 100);
+
+  if (mariaDirectoryRow?.person?.firstName && mariaDirectoryRow?.person?.lastName) {
+    const fullNameQuery = encodeURIComponent(
+      `${mariaDirectoryRow.person.firstName} ${mariaDirectoryRow.person.lastName}`,
+    );
+    const fullNameResults = requireStatus('accounting can search a learner by multiword full name',
+      await call(accounting, `/students?q=${fullNameQuery}`), [200]);
+    check('multiword full-name search returns the intended learner',
+      fullNameResults.some((row) => row.id === mariaId));
+  }
+
+  if (mariaDirectoryRow?.lrn) {
+    const lrnResults = requireStatus('accounting can search a learner by LRN',
+      await call(accounting, `/students?q=${encodeURIComponent(mariaDirectoryRow.lrn)}`), [200]);
+    check('LRN search returns the intended learner',
+      lrnResults.some((row) => row.id === mariaId));
+  } else {
+    check('seeded Maria learner has an LRN for the directory search test', false);
+  }
+
+  // North Campus' Pedro must be visible to its own campus admin but invisible
+  // to Main Campus accounting, even when the search term matches exactly.
+  const mainPedroResults = requireStatus('Main Campus accounting can run a campus-scoped student search',
+    await call(accounting, '/students?q=Pedro'), [200]);
+  const northPedroResults = requireStatus('North Campus admin can search its own learner directory',
+    await call(northadmin, '/students?q=Pedro'), [200]);
+  check('student search does not leak North Campus learners into Main Campus results',
+    !mainPedroResults.some((row) => row.person?.firstName === 'Pedro'));
+  check('North Campus student search returns its own Pedro fixture',
+    northPedroResults.some((row) => row.person?.firstName === 'Pedro'));
+
   // Family statement authorization is deliberately checked through the same
   // finance statement route used by the portal; unrelated guardians must not
   // infer a learner's balances.
@@ -186,6 +230,42 @@ async function main() {
       method: 'POST',
       body: { studentId: mariaId, feeItemIds: [feeItem.id] },
     })).status === 409);
+
+  // A single-student assessment must honor the explicitly selected campus
+  // academic year, while the omitted-field path above retains latest-year
+  // behavior. This historical year exists only in the disposable CI database.
+  const explicitYearCode = `CI-EXPLICIT-${Math.floor(Date.now() / 1000)}`;
+  const explicitYear = requireStatus('registrar can create a historical academic year for the selection test',
+    await call(registrar, '/academic/years', {
+      method: 'POST',
+      body: { code: explicitYearCode, startsAt: '2025-06-01', endsAt: '2026-03-31' },
+    }), [201]);
+  const selectedYearAssessment = requireStatus('accounting can create an assessment for the explicitly selected year',
+    await call(accounting, '/finance/assessments', {
+      method: 'POST',
+      body: { studentId: mariaId, feeItemIds: [feeItem.id], academicYearId: explicitYear.id },
+    }), [201]);
+  check('single-student assessment records the selected academic year',
+    selectedYearAssessment.academicYearId === explicitYear.id,
+    JSON.stringify({ expected: explicitYear.id, actual: selectedYearAssessment.academicYearId }));
+
+  // A valid academic-year ID from another campus must look nonexistent inside
+  // the caller's tenant; it must not be usable to create a cross-campus charge.
+  const northYears = requireStatus('North Campus admin can read its academic years for the isolation test',
+    await call(northadmin, '/academic/years'), [200]);
+  // The academic-years endpoint returns { activeYearId, years: [...] }, not
+  // a bare array. Read the nested list so the isolation assertion actually runs.
+  const northYearRows = Array.isArray(northYears?.years) ? northYears.years : [];
+  check('North Campus academic-year response contains a year list', northYearRows.length > 0);
+  const northAcademicYearId = northYearRows[0]?.id;
+  check('North Campus has an academic year for the isolation test', Boolean(northAcademicYearId));
+  if (northAcademicYearId) {
+    check('accounting cannot create an assessment using another campus academic-year ID',
+      (await call(accounting, '/finance/assessments', {
+        method: 'POST',
+        body: { studentId: mariaId, feeItemIds: [feeItem.id], academicYearId: northAcademicYearId },
+      })).status === 404);
+  }
 
   // Bulk assessment is previewed before writes and is safe to retry. These are
   // synthetic enrolments in the disposable CI database, never school records.

@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { BadRequestException, Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
+import { Prisma, Role } from '@prisma/client';
 import { IsOptional, IsString } from 'class-validator';
 import { requireTenantCampusId } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
@@ -43,10 +43,38 @@ export class StudentsController {
     Role.FACULTY,
     Role.ACCOUNTING,
   )
-  list() {
+  list(@Query('q') query?: string) {
     const campusId = requireTenantCampusId();
+    const search = query?.trim().slice(0, 100) ?? '';
+    const terms = search.split(/\s+/).filter(Boolean);
+    const nameMatch: Prisma.StudentWhereInput = terms.length > 1
+      ? {
+          AND: terms.map((term) => ({
+            OR: [
+              { person: { is: { firstName: { contains: term, mode: 'insensitive' } } } },
+              { person: { is: { lastName: { contains: term, mode: 'insensitive' } } } },
+            ],
+          })),
+        }
+      : {
+          OR: [
+            { person: { is: { firstName: { contains: search, mode: 'insensitive' } } } },
+            { person: { is: { lastName: { contains: search, mode: 'insensitive' } } } },
+          ],
+        };
+    const where: Prisma.StudentWhereInput | undefined = search
+      ? {
+          OR: [
+            { lrn: { contains: search, mode: 'insensitive' } },
+            nameMatch,
+          ],
+        }
+      : undefined;
+    // Keep the legacy bounded directory response for existing clients. Supplying
+    // q searches the whole campus-scoped student set before applying the same cap.
     return withTenant(this.prisma, campusId, (tx) =>
       tx.student.findMany({
+        where,
         include: { person: true },
         orderBy: { createdAt: 'desc' },
         take: 100,
