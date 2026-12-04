@@ -41,7 +41,7 @@ describe('StudentsController — finance directory search', () => {
 
     expect(transaction).toHaveBeenCalledTimes(1);
     expect(executeRaw).toHaveBeenCalledTimes(1);
-    expect(executeRaw.mock.calls[0][0]).toContain('SELECT set_config');
+    expect(executeRaw.mock.calls[0][0][0]).toContain('SELECT set_config');
     expect(executeRaw.mock.calls[0][1]).toBe(CAMPUS_ID);
     expect(findMany).toHaveBeenCalledWith({
       where: undefined,
