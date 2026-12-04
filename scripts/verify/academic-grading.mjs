@@ -322,7 +322,9 @@ async function main() {
       method: 'POST',
       body: {
         loadId: gradeLoadId,
-        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 83, baseScore: 100 }],
+        // Use a new value so this verifies a real post-unlock write, not an
+        // idempotent no-op after the earlier post-review correction to 83.
+        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 84, baseScore: 100 }],
       },
     }), [201]);
   check('post-approval grade edit saves one corrected cell',
