@@ -149,6 +149,46 @@ async function main() {
   const carloId = carloAssessment.student.id;
   const beaId = beaAssessment.student.id;
 
+  // Exercise the new directory search through the real API, not only the
+  // controller unit test. These requests run under the seeded tenant/RLS role.
+  const mariaDirectory = requireStatus('accounting can search the student directory by first name',
+    await call(accounting, '/students?q=Maria'), [200]);
+  const mariaDirectoryRow = mariaDirectory.find((row) => row.id === mariaId);
+  check('student search returns the matching learner with person details',
+    Boolean(mariaDirectoryRow?.person?.firstName === 'Maria' && mariaDirectoryRow?.person?.lastName));
+  check('student search remains bounded to at most 100 rows',
+    mariaDirectory.length <= 100);
+
+  if (mariaDirectoryRow?.person?.firstName && mariaDirectoryRow?.person?.lastName) {
+    const fullNameQuery = encodeURIComponent(
+      `${mariaDirectoryRow.person.firstName} ${mariaDirectoryRow.person.lastName}`,
+    );
+    const fullNameResults = requireStatus('accounting can search a learner by multiword full name',
+      await call(accounting, `/students?q=${fullNameQuery}`), [200]);
+    check('multiword full-name search returns the intended learner',
+      fullNameResults.some((row) => row.id === mariaId));
+  }
+
+  if (mariaDirectoryRow?.lrn) {
+    const lrnResults = requireStatus('accounting can search a learner by LRN',
+      await call(accounting, `/students?q=${encodeURIComponent(mariaDirectoryRow.lrn)}`), [200]);
+    check('LRN search returns the intended learner',
+      lrnResults.some((row) => row.id === mariaId));
+  } else {
+    check('seeded Maria learner has an LRN for the directory search test', false);
+  }
+
+  // North Campus' Pedro must be visible to its own campus admin but invisible
+  // to Main Campus accounting, even when the search term matches exactly.
+  const mainPedroResults = requireStatus('Main Campus accounting can run a campus-scoped student search',
+    await call(accounting, '/students?q=Pedro'), [200]);
+  const northPedroResults = requireStatus('North Campus admin can search its own learner directory',
+    await call(northadmin, '/students?q=Pedro'), [200]);
+  check('student search does not leak North Campus learners into Main Campus results',
+    !mainPedroResults.some((row) => row.person?.firstName === 'Pedro'));
+  check('North Campus student search returns its own Pedro fixture',
+    northPedroResults.some((row) => row.person?.firstName === 'Pedro'));
+
   // Family statement authorization is deliberately checked through the same
   // finance statement route used by the portal; unrelated guardians must not
   // infer a learner's balances.
