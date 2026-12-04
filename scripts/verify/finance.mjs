@@ -213,7 +213,11 @@ async function main() {
   // the caller's tenant; it must not be usable to create a cross-campus charge.
   const northYears = requireStatus('North Campus admin can read its academic years for the isolation test',
     await call(northadmin, '/academic/years'), [200]);
-  const northAcademicYearId = northYears[0]?.id;
+  // The academic-years endpoint returns { activeYearId, years: [...] }, not
+  // a bare array. Read the nested list so the isolation assertion actually runs.
+  const northYearRows = Array.isArray(northYears?.years) ? northYears.years : [];
+  check('North Campus academic-year response contains a year list', northYearRows.length > 0);
+  const northAcademicYearId = northYearRows[0]?.id;
   check('North Campus has an academic year for the isolation test', Boolean(northAcademicYearId));
   if (northAcademicYearId) {
     check('accounting cannot create an assessment using another campus academic-year ID',
