@@ -12,8 +12,9 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { authVersionForUser } from './auth-version';
-import { Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import { timingSafeEqual } from 'node:crypto';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsString, MinLength } from 'class-validator';
 import type { Request } from 'express';
@@ -27,6 +28,16 @@ export class ChangePasswordDto {
   @IsString()
   @MinLength(8)
   currentPassword!: string;
+
+  @IsString()
+  @MinLength(10)
+  newPassword!: string;
+}
+
+export class PreviewSuperAdminRecoveryDto {
+  @IsString()
+  @MinLength(32)
+  recoverySecret!: string;
 
   @IsString()
   @MinLength(10)
@@ -58,6 +69,95 @@ export class AuthController {
   ) {}
 
   /**
+   * One-time emergency recovery for the explicitly allowlisted Preview
+   * super-admin only. It is disabled unless Vercel identifies this deployment
+   * as Preview and a high-entropy secret is configured. A transaction-scoped
+   * advisory lock plus an audit marker makes secret consumption atomic across
+   * concurrent serverless instances sharing the Preview database.
+   */
+  @Post('preview-superadmin-recovery')
+  @HttpCode(200)
+  async recoverPreviewSuperAdminPassword(
+    @Body() dto: PreviewSuperAdminRecoveryDto,
+    @Req() req: Request,
+  ) {
+    const expectedSecret = process.env.PREVIEW_SUPERADMIN_RECOVERY_SECRET;
+    if (
+      process.env.VERCEL_ENV !== 'preview' ||
+      !expectedSecret ||
+      expectedSecret.length < 32
+    ) {
+      throw new UnauthorizedException('Preview recovery is unavailable.');
+    }
+
+    RateLimiter.check(`preview-superadmin-recovery:${req.ip ?? 'unknown'}`, 5, 15 * 60_000);
+
+    const supplied = Buffer.from(dto.recoverySecret);
+    const expected = Buffer.from(expectedSecret);
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+      throw new UnauthorizedException('Recovery authorization failed.');
+    }
+
+    const problem = explicitPasswordError(dto.newPassword);
+    if (problem) throw new BadRequestException(problem);
+
+    const email = 'superadmin193@gmail.com';
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        active: true,
+        passwordHash: true,
+      },
+    });
+    if (!user || !user.active || user.role !== Role.SUPER_ADMIN) {
+      throw new UnauthorizedException('The designated Preview administrator is unavailable.');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    await this.prisma.$transaction(async (tx) => {
+      // Serializes recovery attempts across all API instances using this DB.
+      await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('i-learn-preview-superadmin-recovery'))`);
+      const consumed = await tx.auditLog.findFirst({
+        where: {
+          action: 'user.preview_password_recovery_consumed',
+          entity: 'User',
+          entityId: user.id,
+        },
+        select: { id: true },
+      });
+      if (consumed) {
+        throw new UnauthorizedException('Preview recovery has already been used. Remove the recovery secret.');
+      }
+
+      const changed = await tx.user.updateMany({
+        where: { id: user.id, passwordHash: user.passwordHash, active: true, role: Role.SUPER_ADMIN },
+        data: { passwordHash, sessionGeneration: { increment: 1 } },
+      });
+      if (changed.count !== 1) {
+        throw new UnauthorizedException('The designated Preview administrator changed; recovery was not applied.');
+      }
+
+      await tx.auditLog.create({
+        data: {
+          campusId: null,
+          userId: user.id,
+          actorName: user.name ?? user.email,
+          action: 'user.preview_password_recovery_consumed',
+          entity: 'User',
+          entityId: user.id,
+          meta: { method: 'preview-recovery', oneTime: true },
+        },
+      });
+    });
+
+    return { success: true };
+  }
+
+  /**
    * Login is the one endpoint an unauthenticated stranger can hammer. Apply
    * both a campus-NAT-friendly IP ceiling and a tighter per-account ceiling:
    * one school network can have many people signing in at once, but one source
@@ -71,8 +171,6 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   async login(@Body() dto: LoginDto, @Req() req: Request) {
-    // Belt-and-suspenders: the DTO @Transform covers the HTTP path; this also
-    // covers direct calls (specs, future services) that bypass class-transformer.
     const email = dto.email.trim().toLowerCase();
     const sourceIp = req.ip ?? 'unknown';
     RateLimiter.check(`login:ip:${sourceIp}`, 60, 60_000);
@@ -87,9 +185,6 @@ export class AuthController {
       role: user.role as Role,
       campusId: user.campusId,
       name: user.name,
-      // The session is bound to the current password hash, role and campus.
-      // A password reset or privilege/campus change invalidates old tokens on
-      // every API instance without a schema migration or process-local cache.
       authVersion: authVersionForUser(user.passwordHash, user.role, user.campusId, user.sessionGeneration),
     });
     return {
@@ -120,8 +215,6 @@ export class AuthController {
     @Body() dto: ChangePasswordDto,
     @Req() req: { user: AuthUser },
   ) {
-    // Five verification attempts per user per five minutes; apply this before
-    // account reads and bcrypt to limit a stolen-token password-guessing loop.
     RateLimiter.check(`password-change:${req.user.sub}`, 5, 5 * 60_000);
     const problem = explicitPasswordError(dto.newPassword);
     if (problem) throw new BadRequestException(problem);
