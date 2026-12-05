@@ -134,7 +134,7 @@ export class AuthController {
       }
 
       const changed = await tx.user.updateMany({
-        where: { id: user.id, passwordHash, active: true, role: Role.SUPER_ADMIN },
+        where: { id: user.id, passwordHash: user.passwordHash, active: true, role: Role.SUPER_ADMIN },
         data: { passwordHash, sessionGeneration: { increment: 1 } },
       });
       if (changed.count !== 1) {
