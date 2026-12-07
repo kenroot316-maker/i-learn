@@ -22,7 +22,7 @@
   "devDependencies": {
     "concurrently": "^9.0.1",
     "pg": "^8.23.1",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "typescript": "^5.5.4"
   },
   "trustedDependencies": [
@@ -30,6 +30,6 @@
     "@nestjs/core"
   ],
   "dependencies": {
-    "@nestjs/common": "^11.2.10"
+    "@nestjs/common": "^11.2.12"
   }
 }
