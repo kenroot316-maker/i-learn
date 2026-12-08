@@ -68,6 +68,12 @@ async function login(username) {
 
 async function main() {
   console.log('\nI-LEARN Faith Formation lifecycle and tenant-integrity matrix');
+  // Migrate seeded legacy rows only in this disposable CI database before the
+  // production-mode API attempts to decrypt the FFC register.
+  execFileSync(process.execPath, ['scripts/db/backfill-sacraments.mjs', '--apply'], {
+    stdio: 'inherit',
+    env: process.env,
+  });
 
   const [ffc, faculty, northAdmin, campusAdmin, maria, pedro] = await Promise.all([
     login('ffc'),
