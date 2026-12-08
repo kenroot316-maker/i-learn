@@ -440,14 +440,15 @@ export async function buildFinancePayload(tx: Tx, studentId: string): Promise<Fi
 /* ------------------------------- /me/faith --------------------------------- */
 
 export async function buildFaithPayload(tx: Tx, studentId: string) {
-  const [logs, sacraments] = await Promise.all([
-    tx.serviceHourLog.findMany({
-      where: { studentId },
-      include: { reviewedBy: { select: { name: true } } },
-      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-    }),
-    tx.sacramentRecord.findMany({ where: { studentId }, orderBy: { createdAt: 'desc' } }),
-  ]);
+  // Sacramental records are highly sensitive. Until an explicit student and
+  // guardian disclosure policy is approved and field-level encryption is in
+  // place, keep these records in the authorized /faith administration flow
+  // and do not query or serialize them into the student self-service payload.
+  const logs = await tx.serviceHourLog.findMany({
+    where: { studentId },
+    include: { reviewedBy: { select: { name: true } } },
+    orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+  });
 
   const now = new Date();
   const eventsRaw = await Promise.all([
@@ -477,14 +478,6 @@ export async function buildFaithPayload(tx: Tx, studentId: string) {
       status: l.status,
       reviewNote: l.reviewNote,
       reviewedByName: l.reviewedBy?.name ?? null,
-    })),
-    sacraments: sacraments.map((s) => ({
-      id: s.id,
-      type: s.type,
-      churchName: s.churchName,
-      date: s.date?.toISOString() ?? null,
-      officiant: s.officiant,
-      notes: s.notes,
     })),
     events: events.map((e) => ({
       id: e.id,
