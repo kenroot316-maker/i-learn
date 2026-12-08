@@ -28,9 +28,10 @@ function message(response) {
   return Array.isArray(value) ? value.join('; ') : value ?? response.raw ?? '';
 }
 
-async function call(token, path, { method = 'GET', body } = {}) {
+async function call(token, path, { tenantId, method = 'GET', body } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (tenantId) headers['x-tenant-id'] = tenantId;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   const response = await fetch(API + path, {
@@ -109,7 +110,7 @@ async function main() {
     !Object.prototype.hasOwnProperty.call(adminOverview, 'sacraments') &&
     !Object.prototype.hasOwnProperty.call(adminOverview, 'sacramentsByType'));
   const superAdminOverview = expectStatus('Network admin can see non-sacramental Faith Formation operations',
-    await call(superAdmin.accessToken, '/faith/overview'), [200]);
+    await call(superAdmin.accessToken, '/faith/overview', { tenantId: ffc.user.campusId }), [200]);
   check('Network admin overview omits sacrament counts and categories',
     !Object.prototype.hasOwnProperty.call(superAdminOverview, 'sacraments') &&
     !Object.prototype.hasOwnProperty.call(superAdminOverview, 'sacramentsByType'));
