@@ -22,6 +22,7 @@ const args = new Set(process.argv.slice(2));
 const apply = args.has('--apply');
 const verify = args.has('--verify');
 const allowProduction = args.has('--allow-production');
+const allowDisposable = args.has('--allow-disposable');
 const databaseUrl = process.env.DATABASE_URL;
 
 if (!databaseUrl) {
@@ -40,11 +41,20 @@ if (databaseHost.toLowerCase().includes('-pooler')) {
   console.error('Use a direct, non-pooled Postgres URL for sacramental backfill.');
   process.exit(1);
 }
-if (apply && process.env.NODE_ENV === 'production') {
-  if (!allowProduction ||
-      process.env.SACRAMENT_BACKFILL_EXPECTED_HOST !== databaseHost) {
+if (apply) {
+  const isLoopback = ['127.0.0.1', 'localhost', '::1'].includes(databaseHost);
+  const disposableAuthorized =
+    allowDisposable && process.env.NODE_ENV === 'test' && isLoopback;
+  const productionAuthorized =
+    allowProduction &&
+    process.env.NODE_ENV === 'production' &&
+    process.env.SACRAMENT_BACKFILL_EXPECTED_HOST === databaseHost;
+
+  if (!disposableAuthorized && !productionAuthorized) {
     console.error(
-      'Production backfill blocked. It requires --allow-production and ' +
+      'Backfill apply blocked. Disposable runs require --allow-disposable, ' +
+      'NODE_ENV=test and a loopback database URL. Production runs require ' +
+      '--allow-production, NODE_ENV=production and ' +
       'SACRAMENT_BACKFILL_EXPECTED_HOST matching the direct database hostname.',
     );
     process.exit(1);
