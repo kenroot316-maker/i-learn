@@ -44,13 +44,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const files = [
   path.join(root, 'scripts', 'db', '001-rls.sql'),
   path.join(root, 'scripts', 'db', '002-indexes.sql'),
+  path.join(root, 'scripts', 'db', '003-sacrament-security.sql'),
 ];
 
 const DRY_RUN = process.argv.includes('--dry-run');
 if (process.argv.includes('-h') || process.argv.includes('--help')) {
   console.log(`usage: node scripts/db/apply-rls.mjs [--dry-run]
 
-Applies scripts/db/001-rls.sql then scripts/db/002-indexes.sql to the database
+Applies scripts/db/001-rls.sql, scripts/db/002-indexes.sql and the
+scripts/db/003-sacrament-security.sql safeguards to the database
 pointed at by PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD (defaults: localhost,
 5432, aass, aass_owner). psql is found via $PSQL_BIN, then $PATH, then common
 install locations.
@@ -108,7 +110,8 @@ if (DRY_RUN) {
     console.log(summarizeFile(file));
   }
   console.log('');
-  console.log('Files run sequentially with ON_ERROR_STOP=1: 001-rls.sql must succeed before 002-indexes.sql starts.');
+  console.log('Files run sequentially with ON_ERROR_STOP=1. The sacrament security safeguards
+run only after the schema and tenant RLS/index scripts succeed.');
   console.log('No psql on this machine? See the three options printed by a real (non-dry) run, or paste both files into any SQL console, in order.');
   process.exit(0);
 }
@@ -147,7 +150,7 @@ if (!psql) {
   console.error(
     'apply-rls: psql not found — cannot apply 001-rls.sql / 002-indexes.sql.\n' +
       '\n' +
-      'Tenant isolation (RLS) is NOT armed until these two files run. Pick ONE option:\n' +
+      'Tenant isolation and the sacramental audit safeguards are NOT armed until all three files run. Pick ONE option:\n' +
       '\n' +
       '  1. Install the Postgres CLIENT (no server needed), then re-run `npm run db:rls`:\n' +
       '       Debian/Ubuntu:  sudo apt-get install -y postgresql-client\n' +
