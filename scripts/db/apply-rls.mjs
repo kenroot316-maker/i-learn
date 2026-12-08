@@ -110,9 +110,8 @@ if (DRY_RUN) {
     console.log(summarizeFile(file));
   }
   console.log('');
-  console.log('Files run sequentially with ON_ERROR_STOP=1. The sacrament security safeguards
-run only after the schema and tenant RLS/index scripts succeed.');
-  console.log('No psql on this machine? See the three options printed by a real (non-dry) run, or paste both files into any SQL console, in order.');
+  console.log('Files run sequentially with ON_ERROR_STOP=1. The sacrament security safeguards run only after the schema and tenant RLS/index scripts succeed.');
+  console.log('No psql on this machine? See the three options printed by a real (non-dry) run, or paste all three files into any SQL console, in order.');
   process.exit(0);
 }
 
