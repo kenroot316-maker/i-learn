@@ -68,8 +68,6 @@ async function login(username) {
 
 async function main() {
   console.log('\nI-LEARN Faith Formation lifecycle and tenant-integrity matrix');
-  // CI-only: backfill synthetic sacrament rows in the disposable database before production-mode API reads.
-  execFileSync(process.execPath, ['scripts/db/backfill-sacraments.mjs', '--apply'], { stdio: 'inherit', env: process.env });
   // Migrate seeded legacy rows only in this disposable CI database before the
   // production-mode API attempts to decrypt the FFC register.
   execFileSync(process.execPath, ['scripts/db/backfill-sacraments.mjs', '--apply'], {
