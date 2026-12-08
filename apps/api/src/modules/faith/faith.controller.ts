@@ -274,30 +274,47 @@ export class FaithController {
 
       // Campus/network administrators can manage the module toggle and event
       // operations, but sacrament aggregates are disclosed only to the FFC.
-      let sacramentSummary: { sacraments: number; sacramentsByType: { type: string; count: number }[] } | null = null;
+      let sacramentSummary: {
+        sacraments: number;
+        sacramentsByType: { type: string; count: number }[];
+      } | null = null;
       if (req.user.role === Role.FFC) {
-        const rows = await tx.sacramentRecord.findMany({
-          select: {
-            id: true,
-            campusId: true,
-            legacyStudentId: true,
-            studentLookupHash: true,
-            encryptedData: true,
-            type: true,
-            churchName: true,
-            date: true,
-            officiant: true,
-            notes: true,
-          },
-          take: 1000,
-        });
         const byType = new Map<string, number>();
-        for (const row of rows) {
-          const payload = decryptSacramentData(row);
-          byType.set(payload.type, (byType.get(payload.type) ?? 0) + 1);
+        let sacramentCount = 0;
+        let cursor: string | undefined;
+
+        // Decrypt in bounded pages so the summary remains correct for campuses
+        // with more than 1,000 historical sacrament records.
+        while (true) {
+          const rows = await tx.sacramentRecord.findMany({
+            select: {
+              id: true,
+              campusId: true,
+              legacyStudentId: true,
+              studentLookupHash: true,
+              encryptedData: true,
+              type: true,
+              churchName: true,
+              date: true,
+              officiant: true,
+              notes: true,
+            },
+            orderBy: { id: 'asc' },
+            take: 500,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          });
+          if (!rows.length) break;
+          for (const row of rows) {
+            const payload = decryptSacramentData(row);
+            byType.set(payload.type, (byType.get(payload.type) ?? 0) + 1);
+          }
+          sacramentCount += rows.length;
+          if (rows.length < 500) break;
+          cursor = rows[rows.length - 1].id;
         }
+
         sacramentSummary = {
-          sacraments: rows.length,
+          sacraments: sacramentCount,
           sacramentsByType: [...byType.entries()].map(([type, count]) => ({ type, count })),
         };
         await audit(tx, campusId, req.user, 'sacrament.summary_viewed', 'SacramentRecord', undefined, {});
