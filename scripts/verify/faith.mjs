@@ -146,7 +146,7 @@ async function main() {
     mariaSacraments.every((row) => row.studentId === mariaId));
   const mariaBaptism = expectStatus('FFC can filter encrypted student records by sacrament type',
     await call(ffc.accessToken, `/faith/sacraments?studentId=${encodeURIComponent(mariaId)}&type=BAPTISM`), [200]);
-  check('type filtering returns Maria’s Baptism without dropping records beyond the first page',
+  check('type filtering returns Maria’s expected Baptism record',
     mariaBaptism.length === 1 &&
     mariaBaptism[0].studentId === mariaId &&
     mariaBaptism[0].type === 'BAPTISM');
