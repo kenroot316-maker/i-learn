@@ -112,6 +112,11 @@ jobs:
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
           ALTER DEFAULT PRIVILEGES IN SCHEMA public
             GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
+          -- Make the runtime role own this table in disposable CI so the
+          -- append-only test proves table ownership cannot bypass the trigger.
+          GRANT CREATE ON SCHEMA public TO aass_app;
+          ALTER TABLE "AuditLog" OWNER TO aass_app;
+          REVOKE CREATE ON SCHEMA public FROM aass_app;
           SQL
 
       - name: Apply and verify tenant RLS policies
