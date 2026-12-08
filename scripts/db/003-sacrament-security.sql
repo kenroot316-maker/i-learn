@@ -53,3 +53,27 @@ CREATE TRIGGER sacrament_audit_append_only
   BEFORE UPDATE OR DELETE ON "AuditLog"
   FOR EACH ROW
   EXECUTE FUNCTION prevent_sacrament_audit_mutation();
+
+-- Row-level triggers do not fire for TRUNCATE, so guard the statement explicitly.
+CREATE OR REPLACE FUNCTION prevent_sacrament_audit_truncate()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+  IF EXISTS (
+       SELECT 1 FROM pg_roles
+       WHERE rolname = current_user AND rolsuper
+     ) THEN
+    RETURN NULL;
+  END IF;
+
+  RAISE EXCEPTION 'sacramental audit records are append-only'
+    USING ERRCODE = '55000';
+END;
+$;
+
+DROP TRIGGER IF EXISTS sacrament_audit_truncate_guard ON "AuditLog";
+CREATE TRIGGER sacrament_audit_truncate_guard
+  BEFORE TRUNCATE ON "AuditLog"
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION prevent_sacrament_audit_truncate();
