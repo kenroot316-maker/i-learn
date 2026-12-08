@@ -158,7 +158,7 @@ async function main() {
   console.log(`Sacrament records: ${total}; legacy plaintext: ${legacy}; encrypted: ${encrypted}; need encryption/rotation: ${needsRotation}; updated: ${applied}; verified: ${verified}; active key id: ${activeKeyId}`);
 
   if (verify || apply) {
-    const remaining = await prisma.sacramentRecord.count({
+    const remainingPlaintext = await prisma.sacramentRecord.count({
       where: {
         OR: [
           { encryptedData: null },
@@ -172,11 +172,54 @@ async function main() {
         ],
       },
     });
-    if (remaining !== 0) {
-      console.error(`Verification failed: ${remaining} record(s) still contain legacy plaintext or missing encrypted storage.`);
+
+    let recordsNotOnActiveKey = 0;
+    let verifiedRecords = 0;
+    let verifyCursor;
+    while (true) {
+      const rows = await prisma.sacramentRecord.findMany({
+        take: 100,
+        ...(verifyCursor ? { cursor: { id: verifyCursor }, skip: 1 } : {}),
+        orderBy: { id: 'asc' },
+        select: {
+          id: true,
+          campusId: true,
+          legacyStudentId: true,
+          studentLookupHash: true,
+          encryptedData: true,
+          type: true,
+          churchName: true,
+          date: true,
+          officiant: true,
+          notes: true,
+        },
+      });
+      if (!rows.length) break;
+      for (const row of rows) {
+        if (needsMigration(row, activeKeyId)) {
+          recordsNotOnActiveKey += 1;
+          continue;
+        }
+        const payload = decryptSacramentData(row);
+        const student = await prisma.student.findFirst({
+          where: { id: payload.studentId, campusId: row.campusId },
+          select: { id: true },
+        });
+        if (!student) {
+          throw new Error('An encrypted sacrament row has no student in its campus.');
+        }
+        verifiedRecords += 1;
+      }
+      verifyCursor = rows[rows.length - 1].id;
+      if (rows.length < 100) break;
+    }
+
+    console.log(`Post-run verification: ${verifiedRecords} authenticated rows decrypted; ${remainingPlaintext} plaintext rows; ${recordsNotOnActiveKey} records requiring encryption or key rotation.`);
+    if (remainingPlaintext !== 0 || recordsNotOnActiveKey !== 0) {
+      console.error('Verification failed: some records still contain legacy plaintext, invalid encrypted storage, or a non-active key.');
       process.exitCode = 1;
     } else {
-      console.log('PASS — every sacramental record has encrypted payload and no legacy plaintext columns.');
+      console.log('PASS — every sacramental record is encrypted with the active key and its authenticated student link resolves within the same campus.');
     }
   } else {
     console.log('DRY RUN — no rows changed. Add --apply to encrypt/rotate records.');
