@@ -68,7 +68,7 @@ The Prisma model moves the old `studentId` column to a nullable legacy-only scal
 - creates the campus/blind-index lookup index; and
 - adds a database trigger that rejects UPDATE/DELETE of audit rows whose action starts with `sacrament.`.
 
-`scripts/db/apply-rls.mjs` runs this file after the existing tenant RLS and index scripts. The trigger enforces append-only sacramental audit entries for the ordinary application database role; it is not a cryptographic tamper-evident log and does not prevent a database owner or superuser from disabling database safeguards.
+`scripts/db/apply-rls.mjs` runs this file after the existing tenant RLS and index scripts. The trigger enforces append-only sacramental audit entries for the application role, even when that role owns the `AuditLog` table. Only a PostgreSQL superuser bypasses the trigger for controlled maintenance. This is not a cryptographic tamper-evident log; a database owner with sufficient DDL privileges can still disable or replace the safeguard, so privileged database access must remain tightly controlled.
 
 ## Legacy-data backfill
 
