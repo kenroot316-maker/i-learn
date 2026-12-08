@@ -33,6 +33,8 @@ jobs:
       APP_DB_PASSWORD: aass_app_pw
       API_BASE: http://127.0.0.1:4000/v1
       UPLOAD_DIR: /tmp/ilearn-role-qa-uploads
+      SACRAMENT_DATA_ENCRYPTION_KEYS: '{"ci-test-v1":"YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="}'
+      SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID: ci-test-v1
 
     steps:
       - name: Check out source
@@ -114,6 +116,9 @@ jobs:
 
       - name: Apply and verify tenant RLS policies
         run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+
+      - name: Encrypt synthetic sacrament fixtures in disposable QA database
+        run: node scripts/db/backfill-sacraments.mjs --apply
 
       - name: Start API with non-owner RLS enforcement
         env:
