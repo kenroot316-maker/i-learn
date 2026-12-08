@@ -6,6 +6,8 @@
  * It uses seeded Main Campus and North Campus fixture accounts, then writes
  * synthetic sacrament/event/service-hour rows which CI reseeds afterward.
  */
+import { execFileSync } from 'node:child_process';
+
 const API = process.env.API_BASE ?? 'http://127.0.0.1:4000/v1';
 const PASSWORD = 'ChangeMe_123';
 let passed = 0;
@@ -67,10 +69,11 @@ async function login(username) {
 async function main() {
   console.log('\nI-LEARN Faith Formation lifecycle and tenant-integrity matrix');
 
-  const [ffc, faculty, northAdmin, maria, pedro] = await Promise.all([
+  const [ffc, faculty, northAdmin, campusAdmin, maria, pedro] = await Promise.all([
     login('ffc'),
     login('faculty'),
     login('northadmin'),
+    login('campusadmin'),
     login('maria'),
     login('pedro'),
   ]);
@@ -89,10 +92,15 @@ async function main() {
 
   const overview = expectStatus('FFC can open the enabled Main Campus Faith Formation overview',
     await call(ffc.accessToken, '/faith/overview'), [200]);
-  check('overview returns the seeded sacrament, event and service-hour summaries',
+  check('FFC overview returns the seeded sacrament, event and service-hour summaries',
     Number(overview.sacraments) >= 3 &&
     Number(overview.totalEvents) >= 2 &&
     Number(overview.approvedHours) >= 14);
+  const adminOverview = expectStatus('Campus admin can see non-sacramental Faith Formation operations',
+    await call(campusAdmin.accessToken, '/faith/overview'), [200]);
+  check('Campus admin overview omits sacrament counts and categories',
+    !Object.prototype.hasOwnProperty.call(adminOverview, 'sacraments') &&
+    !Object.prototype.hasOwnProperty.call(adminOverview, 'sacramentsByType'));
 
   check('ordinary faculty cannot enter the Faith Formation administration module',
     (await call(faculty.accessToken, '/faith/overview')).status === 403);
@@ -117,6 +125,10 @@ async function main() {
   check('sacrament register contains the seeded campus records',
     originalSacraments.length >= 3 &&
     originalSacraments.every((row) => row.campusId === ffc.user.campusId));
+  check('Campus admin is denied access to individual sacramental records',
+    (await call(campusAdmin.accessToken, '/faith/sacraments')).status === 403);
+  check('ordinary faculty remains denied access to individual sacramental records',
+    (await call(faculty.accessToken, '/faith/sacraments')).status === 403);
 
   const sacrament = expectStatus('FFC can record a new Confirmation sacrament for Maria',
     await call(ffc.accessToken, '/faith/sacraments', {
@@ -133,7 +145,78 @@ async function main() {
   check('new sacrament is bound to Maria and the caller campus',
     sacrament.studentId === mariaId &&
     sacrament.campusId === ffc.user.campusId &&
-    sacrament.type === 'CONFIRMATION');
+    sacrament.type === 'CONFIRMATION' &&
+    sacrament.student?.id === mariaId);
+  check('sacrament API response omits ciphertext and blind-index storage fields',
+    !Object.prototype.hasOwnProperty.call(sacrament, 'encryptedData') &&
+    !Object.prototype.hasOwnProperty.call(sacrament, 'studentLookupHash') &&
+    !Object.prototype.hasOwnProperty.call(sacrament, 'legacyStudentId'));
+
+  let storage = '';
+  try {
+    const psql = process.env.PSQL_BIN || process.env.PSQL || 'psql';
+    const query = `SELECT
+      ("encryptedData" IS NOT NULL)::text || '|' ||
+      ("studentLookupHash" IS NOT NULL)::text || '|' ||
+      ("studentId" IS NULL)::text || '|' ||
+      ("type" IS NULL)::text || '|' ||
+      ("churchName" IS NULL)::text || '|' ||
+      ("date" IS NULL)::text || '|' ||
+      ("officiant" IS NULL)::text || '|' ||
+      ("notes" IS NULL)::text || '|' ||
+      COALESCE("encryptedData", '')
+      FROM "SacramentRecord" WHERE id = '${String(sacrament.id).replaceAll("'", "''")}'`;
+    storage = execFileSync(psql, [
+      '-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-c', query,
+    ], { encoding: 'utf8', env: process.env }).trim();
+  } catch (error) {
+    check('database confirms new sacramental ciphertext storage', false,
+      String(error?.stderr ?? error?.message ?? error));
+  }
+  const storageParts = storage.split('|');
+  check('database stores ciphertext and a blind index, not student or sacrament fields in plaintext',
+    storageParts.length >= 9 &&
+    storageParts.slice(0, 8).every((value) => value === 'true') &&
+    !storageParts[8].includes('CI Main Chapel') &&
+    !storageParts[8].includes('CI Faith Formation Officer') &&
+    !storageParts[8].includes('Synthetic integration fixture only.'));
+
+  // Exercise immutability as the restricted runtime role, with the campus
+  // context set exactly as it is for a tenant-scoped API request.
+  let auditMutationError = '';
+  try {
+    const psql = process.env.PSQL_BIN || process.env.PSQL || 'psql';
+    const campusId = String(ffc.user.campusId).replaceAll("'", "''");
+    const recordId = String(sacrament.id).replaceAll("'", "''");
+    const query = `BEGIN;
+      SELECT set_config('app.tenant_id', '${campusId}', true);
+      WITH target AS (
+        SELECT id FROM "AuditLog"
+        WHERE "campusId" = '${campusId}'
+          AND "action" LIKE 'sacrament.%'
+          AND "entityId" = '${recordId}'
+        ORDER BY "createdAt" DESC LIMIT 1
+      )
+      UPDATE "AuditLog" AS log
+      SET "actorName" = log."actorName" || ' altered'
+      FROM target WHERE log.id = target.id;
+      ROLLBACK;`;
+    execFileSync(psql, [
+      '-X', '-v', 'ON_ERROR_STOP=1', '-c', query,
+    ], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PGUSER: process.env.APP_DB_USER || 'aass_app',
+        PGPASSWORD: process.env.APP_DB_PASSWORD || 'aass_app_pw',
+      },
+    });
+  } catch (error) {
+    auditMutationError = String(error?.stderr ?? error?.message ?? error);
+  }
+  check('sacramental audit entries cannot be changed by the restricted database role',
+    auditMutationError.includes('sacramental audit records are append-only'),
+    auditMutationError || 'update was not rejected');
 
   const updatedSacrament = expectStatus('FFC can update a sacrament record',
     await call(ffc.accessToken, `/faith/sacraments/${encodeURIComponent(sacrament.id)}`, {
