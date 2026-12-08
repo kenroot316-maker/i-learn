@@ -2159,9 +2159,9 @@ async function main() {
     });
 
     // Faith Formation (M11 — this campus has it ON)
-    await tx.sacramentRecord.create({ data: { campusId: catholic.id, studentId: maria.id, type: SacramentType.BAPTISM, churchName: 'San Roque Parish', date: day('2014-05-10'), officiant: 'Fr. Antonio Cruz' } });
-    await tx.sacramentRecord.create({ data: { campusId: catholic.id, studentId: maria.id, type: SacramentType.FIRST_COMMUNION, churchName: 'San Roque Parish', date: day('2019-06-02') } });
-    await tx.sacramentRecord.create({ data: { campusId: catholic.id, studentId: juan.id, type: SacramentType.BAPTISM, churchName: 'Sto. Niño Parish', date: day('2013-01-20') } });
+    await tx.sacramentRecord.create({ data: { campusId: catholic.id, legacyStudentId: maria.id, type: SacramentType.BAPTISM, churchName: 'San Roque Parish', date: day('2014-05-10'), officiant: 'Fr. Antonio Cruz' } });
+    await tx.sacramentRecord.create({ data: { campusId: catholic.id, legacyStudentId: maria.id, type: SacramentType.FIRST_COMMUNION, churchName: 'San Roque Parish', date: day('2019-06-02') } });
+    await tx.sacramentRecord.create({ data: { campusId: catholic.id, legacyStudentId: juan.id, type: SacramentType.BAPTISM, churchName: 'Sto. Niño Parish', date: day('2013-01-20') } });
 
     const recollection = await tx.formationEvent.create({
       data: { campusId: catholic.id, title: 'Grade 7 Days of Recollection', kind: FormationEventKind.RECOLLECTION, startsAt: new Date('2026-11-15T08:00:00'), endsAt: new Date('2026-11-15T16:00:00'), location: 'Retreat House', description: 'Annual recollection for all Grade 7 students.' },
