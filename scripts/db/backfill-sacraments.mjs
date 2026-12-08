@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+/**
+ * Encrypts legacy SacramentRecord rows and rotates old ciphertext to the active
+ * key. Dry-run is the default. This script never prints sensitive record data.
+ *
+ * Run after the API build has generated apps/api/dist/src/modules/faith/
+ * sacrament-crypto.js and after the reviewed schema change has been applied.
+ */
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { PrismaClient } = require('@prisma/client');
+const {
+  decryptSacramentData,
+  encryptSacramentData,
+  getActiveSacramentKeyId,
+  getActiveSacramentStudentLookupHash,
+  getSacramentEnvelopeKeyId,
+} = require('../../apps/api/dist/src/modules/faith/sacrament-crypto.js');
+
+const args = new Set(process.argv.slice(2));
+const apply = args.has('--apply');
+const verify = args.has('--verify');
+const allowProduction = args.has('--allow-production');
+const databaseUrl = process.env.DATABASE_URL;
+
+if (!databaseUrl) {
+  console.error('Missing DATABASE_URL. Use a direct connection to the intended database.');
+  process.exit(1);
+}
+
+let databaseHost;
+try {
+  databaseHost = new URL(databaseUrl).hostname;
+} catch {
+  console.error('DATABASE_URL is invalid.');
+  process.exit(1);
+}
+if (databaseHost.toLowerCase().includes('-pooler')) {
+  console.error('Use a direct, non-pooled Postgres URL for sacramental backfill.');
+  process.exit(1);
+}
+if (apply && process.env.NODE_ENV === 'production') {
+  if (!allowProduction ||
+      process.env.SACRAMENT_BACKFILL_EXPECTED_HOST !== databaseHost) {
+    console.error(
+      'Production backfill blocked. It requires --allow-production and ' +
+      'SACRAMENT_BACKFILL_EXPECTED_HOST matching the direct database hostname.',
+    );
+    process.exit(1);
+  }
+}
+
+const prisma = new PrismaClient();
+
+function needsMigration(row, activeKeyId) {
+  const keyId = getSacramentEnvelopeKeyId(row.encryptedData);
+  return !row.encryptedData ||
+    keyId !== activeKeyId ||
+    !row.studentLookupHash?.startsWith(`${activeKeyId}:`) ||
+    row.legacyStudentId !== null ||
+    row.type !== null ||
+    row.churchName !== null ||
+    row.date !== null ||
+    row.officiant !== null ||
+    row.notes !== null;
+}
+
+async function main() {
+  const activeKeyId = getActiveSacramentKeyId();
+  const total = await prisma.sacramentRecord.count();
+  let legacy = 0;
+  let encrypted = 0;
+  let needsRotation = 0;
+  let applied = 0;
+  let verified = 0;
+  let cursor;
+
+  while (true) {
+    const rows = await prisma.sacramentRecord.findMany({
+      take: 100,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        campusId: true,
+        legacyStudentId: true,
+        studentLookupHash: true,
+        encryptedData: true,
+        type: true,
+        churchName: true,
+        date: true,
+        officiant: true,
+        notes: true,
+      },
+    });
+    if (!rows.length) break;
+
+    for (const row of rows) {
+      if (row.encryptedData) encrypted += 1;
+      else legacy += 1;
+
+      if (!needsMigration(row, activeKeyId)) {
+        if (verify) {
+          const payload = decryptSacramentData(row);
+          const student = await prisma.student.findFirst({
+            where: { id: payload.studentId, campusId: row.campusId },
+            select: { id: true },
+          });
+          if (!student) throw new Error('An encrypted sacrament row has no student in its campus.');
+          verified += 1;
+        }
+        continue;
+      }
+      needsRotation += 1;
+      if (!apply) continue;
+
+      const payload = decryptSacramentData(row, { allowLegacyPlaintext: true });
+      const student = await prisma.student.findFirst({
+        where: { id: payload.studentId, campusId: row.campusId },
+        select: { id: true },
+      });
+      if (!student) throw new Error('A legacy sacrament row references no student in its campus.');
+
+      const result = await prisma.sacramentRecord.updateMany({
+        where: {
+          id: row.id,
+          campusId: row.campusId,
+          legacyStudentId: row.legacyStudentId,
+          encryptedData: row.encryptedData,
+        },
+        data: {
+          encryptedData: encryptSacramentData(payload, { id: row.id, campusId: row.campusId }),
+          studentLookupHash: getActiveSacramentStudentLookupHash(row.campusId, payload.studentId),
+          legacyStudentId: null,
+          type: null,
+          churchName: null,
+          date: null,
+          officiant: null,
+          notes: null,
+        },
+      });
+      if (result.count !== 1) {
+        throw new Error('A sacrament row changed during backfill; rerun the dry-run before retrying.');
+      }
+      applied += 1;
+    }
+
+    cursor = rows[rows.length - 1].id;
+    if (rows.length < 100) break;
+  }
+
+  console.log(`Sacrament records: ${total}; legacy plaintext: ${legacy}; encrypted: ${encrypted}; need encryption/rotation: ${needsRotation}; updated: ${applied}; verified: ${verified}; active key id: ${activeKeyId}`);
+
+  if (verify || apply) {
+    const remaining = await prisma.sacramentRecord.count({
+      where: {
+        OR: [
+          { encryptedData: null },
+          { studentLookupHash: null },
+          { legacyStudentId: { not: null } },
+          { type: { not: null } },
+          { churchName: { not: null } },
+          { date: { not: null } },
+          { officiant: { not: null } },
+          { notes: { not: null } },
+        ],
+      },
+    });
+    if (remaining !== 0) {
+      console.error(`Verification failed: ${remaining} record(s) still contain legacy plaintext or missing encrypted storage.`);
+      process.exitCode = 1;
+    } else {
+      console.log('PASS — every sacramental record has encrypted payload and no legacy plaintext columns.');
+    }
+  } else {
+    console.log('DRY RUN — no rows changed. Add --apply to encrypt/rotate records.');
+  }
+}
+
+main()
+  .catch((error) => {
+    console.error(error?.stack ?? error);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });
