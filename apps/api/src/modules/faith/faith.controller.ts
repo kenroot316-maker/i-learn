@@ -353,15 +353,30 @@ export class FaithController {
           ...(process.env.NODE_ENV === 'production' ? [] : [{ legacyStudentId: studentId }]),
         ];
       }
-      const rows = await tx.sacramentRecord.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        take: 500,
-      });
-      const decoded = rows.map((record) => ({
-        record,
-        payload: decryptSacramentData(record),
-      }));
+      const decoded: { record: Prisma.SacramentRecordGetPayload<object>; payload: SacramentPayload }[] = [];
+      let cursor: string | undefined;
+
+      // Sacrament type/date are encrypted, so the database cannot filter or
+      // sort them. Page until 500 matching rows are found rather than taking
+      // the first 500 campus rows and accidentally hiding an older match.
+      while (decoded.length < 500) {
+        const rows = await tx.sacramentRecord.findMany({
+          where,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 500,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        if (!rows.length) break;
+        for (const record of rows) {
+          const payload = decryptSacramentData(record);
+          if (!type || payload.type === type) {
+            decoded.push({ record, payload });
+            if (decoded.length === 500) break;
+          }
+        }
+        cursor = rows[rows.length - 1].id;
+        if (rows.length < 500 || decoded.length === 500) break;
+      }
       const wantedStudentIds = [...new Set(decoded.map(({ payload }) => payload.studentId))];
       const students = wantedStudentIds.length
         ? await tx.student.findMany({
@@ -371,7 +386,6 @@ export class FaithController {
         : [];
       const studentsById = new Map(students.map((student) => [student.id, student]));
       const result = decoded
-        .filter(({ payload }) => !type || payload.type === type)
         .map(({ record, payload }) => {
           const student = studentsById.get(payload.studentId);
           if (!student) throw new InternalServerErrorException('A sacramental record references an unavailable student in this campus.');
