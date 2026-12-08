@@ -353,7 +353,7 @@ export class FaithController {
           ...(process.env.NODE_ENV === 'production' ? [] : [{ legacyStudentId: studentId }]),
         ];
       }
-      const decoded: { record: Prisma.SacramentRecordGetPayload<object>; payload: SacramentPayload }[] = [];
+      const decoded: { record: Prisma.SacramentRecordGetPayload<{}>; payload: SacramentPayload }[] = [];
       let cursor: string | undefined;
 
       // Sacrament type/date are encrypted, so the database cannot filter or
