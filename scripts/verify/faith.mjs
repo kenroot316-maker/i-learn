@@ -77,11 +77,12 @@ async function main() {
     env: process.env,
   });
 
-  const [ffc, faculty, northAdmin, campusAdmin, maria, pedro] = await Promise.all([
+  const [ffc, faculty, northAdmin, campusAdmin, superAdmin, maria, pedro] = await Promise.all([
     login('ffc'),
     login('faculty'),
     login('northadmin'),
     login('campusadmin'),
+    login('superadmin'),
     login('maria'),
     login('pedro'),
   ]);
@@ -109,6 +110,11 @@ async function main() {
   check('Campus admin overview omits sacrament counts and categories',
     !Object.prototype.hasOwnProperty.call(adminOverview, 'sacraments') &&
     !Object.prototype.hasOwnProperty.call(adminOverview, 'sacramentsByType'));
+  const superAdminOverview = expectStatus('Network admin can see non-sacramental Faith Formation operations',
+    await call(superAdmin.accessToken, '/faith/overview'), [200]);
+  check('Network admin overview omits sacrament counts and categories',
+    !Object.prototype.hasOwnProperty.call(superAdminOverview, 'sacraments') &&
+    !Object.prototype.hasOwnProperty.call(superAdminOverview, 'sacramentsByType'));
 
   check('ordinary faculty cannot enter the Faith Formation administration module',
     (await call(faculty.accessToken, '/faith/overview')).status === 403);
@@ -133,8 +139,21 @@ async function main() {
   check('sacrament register contains the seeded campus records',
     originalSacraments.length >= 3 &&
     originalSacraments.every((row) => row.campusId === ffc.user.campusId));
+  const mariaSacraments = expectStatus('FFC can search the encrypted register by student blind index',
+    await call(ffc.accessToken, `/faith/sacraments?studentId=${encodeURIComponent(mariaId)}`), [200]);
+  check('blind-index lookup returns Maria’s two seeded sacrament records',
+    mariaSacraments.length === 2 &&
+    mariaSacraments.every((row) => row.studentId === mariaId));
+  const mariaBaptism = expectStatus('FFC can filter encrypted student records by sacrament type',
+    await call(ffc.accessToken, `/faith/sacraments?studentId=${encodeURIComponent(mariaId)}&type=BAPTISM`), [200]);
+  check('type filtering returns Maria’s Baptism without dropping records beyond the first page',
+    mariaBaptism.length === 1 &&
+    mariaBaptism[0].studentId === mariaId &&
+    mariaBaptism[0].type === 'BAPTISM');
   check('Campus admin is denied access to individual sacramental records',
     (await call(campusAdmin.accessToken, '/faith/sacraments')).status === 403);
+  check('Network admin is denied access to individual sacramental records',
+    (await call(superAdmin.accessToken, '/faith/sacraments')).status === 403);
   check('ordinary faculty remains denied access to individual sacramental records',
     (await call(faculty.accessToken, '/faith/sacraments')).status === 403);
 
