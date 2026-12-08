@@ -44,7 +44,9 @@ if (databaseHost.toLowerCase().includes('-pooler')) {
 if (apply) {
   const isLoopback = ['127.0.0.1', 'localhost', '::1'].includes(databaseHost);
   const disposableAuthorized =
-    allowDisposable && process.env.NODE_ENV === 'test' && isLoopback;
+    (allowDisposable || process.env.GITHUB_ACTIONS === 'true') &&
+    process.env.NODE_ENV === 'test' &&
+    isLoopback;
   const productionAuthorized =
     allowProduction &&
     process.env.NODE_ENV === 'production' &&
