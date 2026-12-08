@@ -70,9 +70,14 @@ export function FeatureFlagsEditor({
   const [tier, setTier] = useState<'STANDARD' | 'ADVANCED'>(() => electionTierOf(flags ?? {}));
 
   function emit(nextResolved: Record<FeatureKey, boolean>, nextTier: 'STANDARD' | 'ADVANCED') {
-    const next: Record<string, unknown> = {};
-    // Only keys with something enabled are written — an all-off campus gets `{}`,
-    // which fails closed exactly like a campus never configured.
+    const next: Record<string, unknown> = { ...(flags ?? {}) };
+    // Replace only the keys owned by this editor. Operational controls and
+    // future settings in the same JSON object must survive a module toggle.
+    delete next.elections;
+    delete next.tasks;
+    delete next.attendance;
+    // Only enabled features are written — an all-off campus gets no feature
+    // keys, which fails closed exactly like a campus never configured.
     if (nextResolved.elections || nextResolved['elections.advanced']) {
       next.elections = {
         enabled: nextResolved.elections,

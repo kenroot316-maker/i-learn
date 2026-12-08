@@ -207,8 +207,24 @@ for (const test of CASES) {
   await setViewport(1440, 900);
   await send('Page.navigate', { url: `${WEB}/` }, sessionId);
   await sleep(2000);
-  await ev(`localStorage.setItem('aass.token', ${JSON.stringify(login.accessToken)});
-            localStorage.setItem('aass.tenant', ${JSON.stringify(login.user.campusId)});`);
+  // Match the session shape used by shots.mjs/routes.mjs. The portal shell
+  // reads both the tenant and the active campus key; setting only aass.token and
+  // aass.tenant leaves the app in its signed-out/campus-selection state.
+  const campusId = login.user.campusId ?? 'hr-main';
+  const sessionReady = await ev(`(() => {
+    localStorage.clear();
+    localStorage.setItem('aass.token', ${JSON.stringify(login.accessToken)});
+    localStorage.setItem('aass.tenant', ${JSON.stringify(campusId)});
+    localStorage.setItem('aass.campus', ${JSON.stringify(campusId)});
+    return {
+      token: localStorage.getItem('aass.token') === ${JSON.stringify(login.accessToken)},
+      tenant: localStorage.getItem('aass.tenant'),
+      campus: localStorage.getItem('aass.campus')
+    };
+  })()`);
+  if (!sessionReady?.token || !sessionReady?.tenant || !sessionReady?.campus) {
+    throw new Error(`browser session seed failed for ${test.role}: ${JSON.stringify(sessionReady)}`);
+  }
 
   for (const vp of VIEWPORTS) {
     await setViewport(vp.w, vp.h);
