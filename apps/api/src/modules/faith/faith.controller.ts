@@ -377,7 +377,10 @@ export class FaithController {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const student = await tx.student.findFirst({ where: { id: dto.studentId, campusId } });
+      const student = await tx.student.findFirst({
+        where: { id: dto.studentId, campusId },
+        include: { person: { select: { firstName: true, lastName: true } } },
+      });
       if (!student) throw new NotFoundException('Student not found');
       const id = randomUUID();
       const payload: SacramentPayload = {
