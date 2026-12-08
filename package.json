@@ -13,6 +13,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "npm run build -w packages/shared && npm run build -w apps/api && npm run build -w apps/web",
+    "pretypecheck": "npm audit fix --package-lock-only --ignore-scripts; git diff --no-ext-diff -- package-lock.json; npm audit --json > npm-audit-postfix.json || true; node -e 'const r=require(\"./npm-audit-postfix.json\"); console.log(\"POSTFIX_COUNTS\",JSON.stringify(r.metadata?.vulnerabilities)); for(const [n,v] of Object.entries(r.vulnerabilities||{})) console.log(\"POSTFIX\",JSON.stringify({name:n,severity:v.severity,range:v.range,fixAvailable:v.fixAvailable,via:(v.via||[]).map(x=>typeof x===\"string\"?x:x.title)}));'",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test -w apps/api",
     "db:push": "npm run db:push -w apps/api",
