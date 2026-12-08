@@ -12,8 +12,8 @@ const originalEnv = {
   active: process.env.SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID,
   nodeEnv: process.env.NODE_ENV,
 };
-const keyV1 = Buffer.from('i-learn-sacrament-ci-key-v1-32-bytes').toString('base64');
-const keyV2 = Buffer.from('i-learn-sacrament-ci-key-v2-32-bytes').toString('base64');
+const keyV1 = Buffer.from('a'.repeat(32)).toString('base64');
+const keyV2 = Buffer.from('b'.repeat(32)).toString('base64');
 const context = { id: 'sacrament-1', campusId: 'campus-main' };
 const payload: SacramentPayload = {
   studentId: 'student-1',
