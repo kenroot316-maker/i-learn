@@ -21,6 +21,22 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
+  -- Controlled maintenance by the AuditLog table owner (or a superuser) may
+  -- reseed/reset an isolated database. The ordinary API runtime role is not
+  -- the table owner and must never bypass this guard.
+  IF current_user = pg_get_userbyid(
+       (SELECT relowner FROM pg_class WHERE oid = TG_RELID)
+     )
+     OR EXISTS (
+       SELECT 1 FROM pg_roles
+       WHERE rolname = current_user AND rolsuper
+     ) THEN
+    IF TG_OP = 'DELETE' THEN
+      RETURN OLD;
+    END IF;
+    RETURN NEW;
+  END IF;
+
   IF OLD."action" LIKE 'sacrament.%'
      OR (TG_OP = 'UPDATE' AND NEW."action" LIKE 'sacrament.%') THEN
     RAISE EXCEPTION 'sacramental audit records are append-only'
