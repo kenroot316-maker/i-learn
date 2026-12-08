@@ -21,13 +21,11 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
-  -- Controlled maintenance by the AuditLog table owner (or a superuser) may
-  -- reseed/reset an isolated database. The ordinary API runtime role is not
-  -- the table owner and must never bypass this guard.
-  IF current_user = pg_get_userbyid(
-       (SELECT relowner FROM pg_class WHERE oid = TG_RELID)
-     )
-     OR EXISTS (
+  -- Only a superuser may bypass the append-only guard for controlled
+  -- database maintenance. Do not grant this bypass to the table owner:
+  -- some deployments use the application role as table owner, and that role
+  -- must still be unable to alter or delete sacramental audit entries.
+  IF EXISTS (
        SELECT 1 FROM pg_roles
        WHERE rolname = current_user AND rolsuper
      ) THEN
