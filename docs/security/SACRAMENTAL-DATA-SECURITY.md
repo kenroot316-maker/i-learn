@@ -78,7 +78,7 @@ The Prisma model moves the old `studentId` column to a nullable legacy-only scal
 - Apply in an isolated database after schema application: `NODE_ENV=test node scripts/db/backfill-sacraments.mjs --apply --allow-disposable`
 - Verify: `node scripts/db/backfill-sacraments.mjs --verify`
 
-It requires `DATABASE_URL`, rejects pooled hostnames, validates that each student belongs to the record’s campus, uses a conditional update to avoid overwriting a concurrently changed row, and verifies authenticated decryption after an apply. Production apply additionally requires `--allow-production` and `SACRAMENT_BACKFILL_EXPECTED_HOST` to match the direct connection hostname. That extra guard is not a substitute for change approval, backup, a maintenance window, and review of the exact target database.
+It requires `DATABASE_URL`, rejects pooled hostnames, validates that each student belongs to the record’s campus, uses a conditional update to avoid overwriting a concurrently changed row, and verifies authenticated decryption after an apply. Every apply needs explicit target authorization: local disposable runs require `--allow-disposable`, `NODE_ENV=test`, and a loopback database hostname; GitHub Actions test jobs are recognized only when `GITHUB_ACTIONS=true`, `NODE_ENV=test`, and the database hostname is loopback. Production apply requires `--allow-production`, `NODE_ENV=production`, and `SACRAMENT_BACKFILL_EXPECTED_HOST` to match the direct connection hostname. These checks are guardrails, not a substitute for change approval, backup, a maintenance window, and review of the exact target database.
 
 **No production schema migration or backfill was run as part of this branch work.** The CI jobs use disposable PostgreSQL databases only.
 
