@@ -56,9 +56,13 @@ export function bindTenantToUser(
   user: { role?: string; campusId?: string | null } | undefined,
 ): void {
   const store = tenantStorage.getStore();
-  if (!store) return;
+  // Middleware runs before authentication. An absent verified user means the
+  // request is still anonymous: keep the requested header unbound and let the
+  // route's auth guard decide access. Do not confuse this with an authenticated
+  // campus-scoped account whose database campus is missing (which fails closed).
+  if (!store || !user) return;
 
-  const own = user?.campusId ?? null;
+  const own = user.campusId ?? null;
   const requested = store.requestedCampusId;
 
   if (own) {

@@ -92,6 +92,9 @@ export interface PublicCampusPayload {
     bannerUrl?: string | null;
   };
   window: PublicWindow | null;
+  /** Emergency campus override; omitted by older API deployments. */
+  intakePaused?: boolean;
+  intakePauseMessage?: string | null;
   /** Only when there is a later window to point a family at. */
   nextWindow?: { name: string; opensAt: string } | null;
   /** Every requirement for the window; filtered per applicant on the client. */

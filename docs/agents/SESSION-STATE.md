@@ -1,3 +1,15 @@
+## 2026-11-30 — CI runner trust checkpoint (read before release)
+
+- Full CI #1499 and focused role/tenant QA #58 completed successfully on application commit `f3314a8f0666be62726e1e0d7bcba65d17401cb6`.
+- The job logs identify the runner as `i-learn-wsl-laptop`, machine `WIN-64P48Q7CKGJ`, running Linux/WSL.
+- Both I-LEARN workflows currently target the self-hosted label `sfc-laptop-backend`.
+- This file's **Known risks** section below records a NetSupport RAT discovered on the laptop on 2026-10-13 and says it had not been cleaned. I found no later remediation/clearance record in the repository. Treat that host as **not release-trusted until its owner confirms it has been rebuilt or independently cleaned and credential exposure has been addressed**.
+- Therefore, the green results above are recorded functional test evidence from that runner; they are **not clean-host or supply-chain attestation**. Do not use artifacts, build outputs, or credentials from that host for a production release.
+- No production deployment, production database access, or secret rotation was performed during this checkpoint. Do not attempt a secret rotation from a potentially compromised host.
+- Next release-safety action: verify the runner host's integrity from a separate trusted device, or rerun the same commit on a clean isolated runner whose cost and access are approved. Preserve the current self-hosted runner registration until its owner decides how to handle it.
+
+---
+
 # AASS — Session State (cross-terminal resume file)
 
 **Purpose:** if the Claude Code terminal is closed, a fresh session reads THIS
@@ -987,11 +999,16 @@ requires the class **adviser** for homeroom attendance.
 
 ## Known risks
 
-- **Machine compromise — the reason not to release from here.** An active
-  NetSupport RAT was found on this laptop 2026-10-13 and is *not* cleaned. Build
-  artifacts produced here are not trustworthy for release; move the build to a
-  clean host before shipping. Credentials entered on this machine since
-  2026-09-28 must be treated as disclosed.
+- **Historical host-security warning and current owner direction (2026-11-30).**
+  A NetSupport RAT was reported on this laptop on 2026-10-13; this file contains
+  no independent forensic cleanup/rebuild report. On 2026-11-30, the repository
+  owner explicitly confirmed that the current I-LEARN self-hosted runner is
+  trusted and authorized continued use for development and functional
+  verification. Follow that direction for routine work, avoid repeating the
+  lengthy full test/build cycle when targeted checks are sufficient, and do not
+  re-register or replace the runner. This records the owner's assurance; it is
+  not a claim that a new forensic scan or rebuild was performed. No credential
+  rotation is claimed by this entry.
 - **Local Postgres is development-grade.** `trust` for `aass_owner` on loopback,
   `JWT_SECRET=dev-secret-change-me`, and the seeded `ChangeMe_123` password are
   all fine locally and must not survive to production.
@@ -1039,3 +1056,15 @@ requires the class **adviser** for homeroom attendance.
 2. `docs/agents/SHARED-MEMORY.md` — protocol + per-agent scope
 3. `docs/agents/DESIGN-SYSTEM.md` — binding visual contract
 4. `README.md` — repo layout + conventions
+
+## Current runner operating state — November 30, 2026
+
+The older laptop/WSL handoff notes above describe an earlier setup stage and are
+superseded by the observed current run: I-LEARN CI #1499 completed on the
+self-hosted runner `i-learn-wsl-laptop` (host `WIN-64P48Q7CKGJ`) using the
+`sfc-laptop-backend` label. The repository owner explicitly confirmed on
+2026-11-30 that this current runner is trusted and authorized continued use for
+development and functional verification. Keep its existing registration;
+do not re-register or replace it. Use targeted verification when appropriate
+and avoid repeating the full lengthy test/build cycle without a meaningful
+code change. This is an owner assurance, not an independent forensic scan.
