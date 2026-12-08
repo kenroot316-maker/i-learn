@@ -58,7 +58,7 @@ CREATE TRIGGER sacrament_audit_append_only
 CREATE OR REPLACE FUNCTION prevent_sacrament_audit_truncate()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 BEGIN
   IF EXISTS (
        SELECT 1 FROM pg_roles
@@ -70,7 +70,7 @@ BEGIN
   RAISE EXCEPTION 'sacramental audit records are append-only'
     USING ERRCODE = '55000';
 END;
-$;
+$$;
 
 DROP TRIGGER IF EXISTS sacrament_audit_truncate_guard ON "AuditLog";
 CREATE TRIGGER sacrament_audit_truncate_guard
