@@ -75,7 +75,7 @@ The Prisma model moves the old `studentId` column to a nullable legacy-only scal
 `scripts/db/backfill-sacraments.mjs` is dry-run by default and prints counts only. It never prints record contents.
 
 - Dry run: `node scripts/db/backfill-sacraments.mjs`
-- Apply in an isolated database after schema application: `node scripts/db/backfill-sacraments.mjs --apply`
+- Apply in an isolated database after schema application: `NODE_ENV=test node scripts/db/backfill-sacraments.mjs --apply --allow-disposable`
 - Verify: `node scripts/db/backfill-sacraments.mjs --verify`
 
 It requires `DATABASE_URL`, rejects pooled hostnames, validates that each student belongs to the record’s campus, uses a conditional update to avoid overwriting a concurrently changed row, and verifies authenticated decryption after an apply. Production apply additionally requires `--allow-production` and `SACRAMENT_BACKFILL_EXPECTED_HOST` to match the direct connection hostname. That extra guard is not a substitute for change approval, backup, a maintenance window, and review of the exact target database.
