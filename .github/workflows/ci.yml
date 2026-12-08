@@ -54,9 +54,11 @@ jobs:
               return (rank[a[1].severity] ?? 5) - (rank[b[1].severity] ?? 5);
             });
           for (const [name, item] of rows) {
-            if (!['critical', 'high'].includes(item.severity)) continue;
+            const advisories = (item.via ?? []).map((entry) =>
+              typeof entry === 'string' ? entry : `${entry.title ?? 'advisory'} (${entry.url ?? 'no url'})`,
+            ).join('; ');
             console.log(
-              `${item.severity.toUpperCase()} ${name} | direct=${item.isDirect} | range=${item.range} | fix=${JSON.stringify(item.fixAvailable)}`,
+              `${item.severity.toUpperCase()} ${name} | direct=${item.isDirect} | range=${item.range} | fix=${JSON.stringify(item.fixAvailable)} | via=${advisories}`,
             );
           }
           NODE
@@ -100,6 +102,8 @@ jobs:
       AASS_PASSWORD: ChangeMe_123
       AASS_CDP_PORT: "9222"
       UPLOAD_DIR: /tmp/ilearn-ci-uploads
+      SACRAMENT_DATA_ENCRYPTION_KEYS: '{"ci-test-v1":"YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="}'
+      SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID: ci-test-v1
     steps:
       - name: Check out source
         uses: actions/checkout@v7.0.1
