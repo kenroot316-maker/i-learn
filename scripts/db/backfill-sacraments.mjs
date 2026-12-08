@@ -8,15 +8,15 @@
  */
 import { createRequire } from 'node:module';
 
-const require = createRequire(import.meta.url);
-const { PrismaClient } = require('@prisma/client');
+const apiRequire = createRequire(new URL('../../apps/api/package.json', import.meta.url));
+const { PrismaClient } = apiRequire('@prisma/client');
 const {
   decryptSacramentData,
   encryptSacramentData,
   getActiveSacramentKeyId,
   getActiveSacramentStudentLookupHash,
   getSacramentEnvelopeKeyId,
-} = require('../../apps/api/dist/src/modules/faith/sacrament-crypto.js');
+} = apiRequire('./dist/src/modules/faith/sacrament-crypto.js');
 
 const args = new Set(process.argv.slice(2));
 const apply = args.has('--apply');
@@ -128,6 +128,11 @@ async function main() {
           campusId: row.campusId,
           legacyStudentId: row.legacyStudentId,
           encryptedData: row.encryptedData,
+          type: row.type,
+          churchName: row.churchName,
+          date: row.date,
+          officiant: row.officiant,
+          notes: row.notes,
         },
         data: {
           encryptedData: encryptSacramentData(payload, { id: row.id, campusId: row.campusId }),
