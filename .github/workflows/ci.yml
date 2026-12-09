@@ -241,11 +241,31 @@ jobs:
           ps -fp "$WEB_PID" || true
           exit 1
 
-      - name: Install Chrome for real client-render and interaction checks
+      - name: Resolve current Google Chrome Stable version
+        id: chrome-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node --input-type=module -e '
+            const response = await fetch("https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json");
+            if (!response.ok) throw new Error(`Chrome version lookup failed: HTTP ${response.status}`);
+            const data = await response.json();
+            const version = data.channels?.Stable?.version;
+            if (typeof version !== "string" || !/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(version)) {
+              throw new Error("Chrome Stable version response was missing or malformed.");
+            }
+            process.stdout.write(version);
+          ')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved Chrome Stable version: $VERSION"
+
+      - name: Install or reuse exact-version Chrome for browser checks
         id: chrome
         uses: browser-actions/setup-chrome@v2
         with:
-          chrome-version: stable
+          # The exact version makes the self-hosted tool cache refresh automatically
+          # when Stable advances instead of reusing a stale channel-alias cache entry.
+          chrome-version: ${{ steps.chrome-version.outputs.version }}
           # Chrome runtime libraries are installed once on the WSL host; Actions
           # cannot authenticate to interactive sudo for apt on this self-hosted runner.
           install-dependencies: false

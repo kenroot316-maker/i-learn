@@ -21,13 +21,14 @@ The current backend runner remains the existing `i-learn-wsl-laptop` on the Linu
 
 ### Reusable downloads
 
+
 - `actions/setup-node` uses the root `package-lock.json` to key npm's download cache. Workflows still run `npm ci`, so cached tarballs do not change lockfile resolution.
 - `scripts/ci/ensure-postgres.sh` pins PostgreSQL binaries to `celerp-postgres==17.10.0`, verifies the package version and required executables, and stores that toolchain under `~/.cache/i-learn/ci/postgres/17.10.0`.
 - PostgreSQL data directories remain run-specific under `RUNNER_TEMP`; database files are never reused between jobs. Only the installed binaries and libraries persist.
-- Node 22 and Chrome are provisioned by their setup actions and use the runner's available tool cache.
+- Node 22 uses the runner tool cache.
+- The browser workflow resolves the current Chrome Stable version from Google's Chrome for Testing metadata and passes the exact four-part version to `browser-actions/setup-chrome`. The action stores the versioned browser under `RUNNER_TOOL_CACHE/setup-chrome`; repeat jobs reuse the same exact version, and a newer Stable version gets its own cache entry rather than being hidden behind a permanent `stable` alias.
 
-The first final-branch isolated QA run reported an npm cache hit and installed PostgreSQL 17.10.0 into the persistent runner cache successfully. Its full 11-role matrix completed with **182 passed, 0 failed**. Subsequent workflow jobs are expected to reuse the PostgreSQL toolchain; the main integration run is the next confirmation of that cache-hit path.
-
+The first final-branch isolated QA run reported an npm cache hit and installed PostgreSQL 17.10.0 into the persistent runner cache successfully. Subsequent workflow jobs are expected to reuse the PostgreSQL toolchain; the main integration run is the next confirmation of that cache-hit path.
 ### Removing unnecessary CI throttling delays
 
 The main integration workflow previously slept for 65–70 seconds after ten login-heavy suites, adding about eleven minutes of idle time. The local disposable API now receives `I_LEARN_CI_RATE_LIMIT_WINDOW_MS=5000`. The application honors that override only when both `GITHUB_ACTIONS=true` and `CI=true`; it shortens the duration but does not change request-count limits. Invalid values are ignored. Deployed processes without the GitHub Actions identity continue to use their full configured rate-limit windows.
