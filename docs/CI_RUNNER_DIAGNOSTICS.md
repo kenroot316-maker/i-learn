@@ -15,6 +15,31 @@ No production database, deployment, environment variable, runner registration, o
 
 ---
 
+## 2026-12-09 runner cache and CI throughput
+
+The current backend runner remains the existing `i-learn-wsl-laptop` on the Linux/WSL host, selected by `[self-hosted, Linux, X64, sfc-laptop-backend]`. It is reused; these changes do not re-register or replace it.
+
+### Reusable downloads
+
+- `actions/setup-node` uses the root `package-lock.json` to key npm's download cache. Workflows still run `npm ci`, so cached tarballs do not change lockfile resolution.
+- `scripts/ci/ensure-postgres.sh` pins PostgreSQL binaries to `celerp-postgres==17.10.0`, verifies the package version and required executables, and stores that toolchain under `~/.cache/i-learn/ci/postgres/17.10.0`.
+- PostgreSQL data directories remain run-specific under `RUNNER_TEMP`; database files are never reused between jobs. Only the installed binaries and libraries persist.
+- Node 22 and Chrome are provisioned by their setup actions and use the runner's available tool cache.
+
+The first final-branch isolated QA run reported an npm cache hit and installed PostgreSQL 17.10.0 into the persistent runner cache successfully. Its full 11-role matrix completed with **182 passed, 0 failed**. Subsequent workflow jobs are expected to reuse the PostgreSQL toolchain; the main integration run is the next confirmation of that cache-hit path.
+
+### Removing unnecessary CI throttling delays
+
+The main integration workflow previously slept for 65–70 seconds after ten login-heavy suites, adding about eleven minutes of idle time. The local disposable API now receives `I_LEARN_CI_RATE_LIMIT_WINDOW_MS=5000`. The application honors that override only when both `GITHUB_ACTIONS=true` and `CI=true`; it shortens the duration but does not change request-count limits. Invalid values are ignored. Deployed processes without the GitHub Actions identity continue to use their full configured rate-limit windows.
+
+Unit tests cover the shortened CI window, the unchanged non-GitHub window, and invalid override values. The 65–70 second sleep steps were removed from the main integration workflow.
+
+### Scope and safety
+
+These caches contain package downloads and PostgreSQL executables only. They do not contain Neon data, application records, production secrets, or reusable PostgreSQL database contents. No production database, deployment, runner registration, or production credential was modified for this optimization.
+
+---
+
 # GitHub Actions runner provisioning diagnostics
 
 ## What the observed failure means
