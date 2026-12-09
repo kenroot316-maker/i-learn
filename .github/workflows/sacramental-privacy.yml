@@ -37,11 +37,16 @@ jobs:
         uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-
+          package-manager-cache: false
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
       - name: Install locked dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-fund
 
       - name: Build shared workspace
         run: node scripts/build-shared.js
