@@ -743,11 +743,11 @@ export class FaithController {
 
   @Get('reports')
   @Roles(...FAITH_ROLES)
-  async reports() {
+  async reports(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const [logs, sacraments, events] = await Promise.all([
+      const [logs, events] = await Promise.all([
         tx.serviceHourLog.findMany({
           include: {
             student: {
@@ -764,7 +764,6 @@ export class FaithController {
             },
           },
         }),
-        tx.sacramentRecord.groupBy({ by: ['type'], _count: { _all: true } }),
         tx.formationEvent.findMany({
           // Same filtered count as listEvents — students who attended, so the
           // per-event rows and the "Event attendance" total add up.
@@ -797,9 +796,55 @@ export class FaithController {
         else row.rejected += log.hours;
       }
 
+      // Sacramental categories are restricted to FFC. Campus/network admins
+      // receive operational reports only; even aggregate counts are omitted.
+      let sacramentSummary: { sacramentsByType: { type: string; count: number }[] } | null = null;
+      if (req.user.role === Role.FFC) {
+        const byType = new Map<string, number>();
+        let sacramentCount = 0;
+        let cursor: string | undefined;
+
+        // Read encrypted payloads in bounded pages; never trust the legacy
+        // plaintext type column, which is null for encrypted records.
+        while (true) {
+          const rows = await tx.sacramentRecord.findMany({
+            select: {
+              id: true,
+              campusId: true,
+              legacyStudentId: true,
+              studentLookupHash: true,
+              encryptedData: true,
+              type: true,
+              churchName: true,
+              date: true,
+              officiant: true,
+              notes: true,
+            },
+            orderBy: { id: 'asc' },
+            take: 500,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          });
+          if (!rows.length) break;
+          for (const row of rows) {
+            const payload = decryptSacramentData(row);
+            byType.set(payload.type, (byType.get(payload.type) ?? 0) + 1);
+          }
+          sacramentCount += rows.length;
+          if (rows.length < 500) break;
+          cursor = rows[rows.length - 1].id;
+        }
+
+        sacramentSummary = {
+          sacramentsByType: [...byType.entries()].map(([type, count]) => ({ type, count })),
+        };
+        await audit(tx, campusId, req.user, 'sacrament.report_summary_viewed', 'SacramentRecord', undefined, {
+          resultCount: sacramentCount,
+        });
+      }
+
       return {
         serviceHours: [...perStudent.values()].sort((a, b) => a.name.localeCompare(b.name)),
-        sacramentsByType: sacraments.map((s) => ({ type: s.type, count: s._count._all })),
+        ...(sacramentSummary ?? {}),
         events: events.map((e) => ({
           id: e.id,
           title: e.title,
