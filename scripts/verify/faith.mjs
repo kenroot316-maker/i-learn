@@ -244,6 +244,41 @@ async function main() {
     auditMutationError.includes('sacramental audit records are append-only'),
     auditMutationError || 'update was not rejected');
 
+  // TRUNCATE is not covered by row-level triggers. Exercise its statement-level
+  // guard only against the explicitly named disposable loopback CI databases.
+  const auditProbeHost = (process.env.PGHOST ?? '').replace(/^\\[|\\]$/g, '').toLowerCase();
+  const auditProbeDatabase = process.env.PGDATABASE ?? '';
+  const auditProbeAllowed =
+    process.env.GITHUB_ACTIONS === 'true' &&
+    process.env.NODE_ENV === 'test' &&
+    ['127.0.0.1', 'localhost', '::1'].includes(auditProbeHost) &&
+    ['ilearn_test', 'ilearn_faith_privacy'].includes(auditProbeDatabase);
+
+  if (auditProbeAllowed) {
+    let auditTruncateError = '';
+    try {
+      const psql = process.env.PSQL_BIN || process.env.PSQL || 'psql';
+      execFileSync(psql, [
+        '-X', '-v', 'ON_ERROR_STOP=1', '-c',
+        'BEGIN; TRUNCATE TABLE "AuditLog"; ROLLBACK;',
+      ], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PGUSER: process.env.APP_DB_USER || 'aass_app',
+          PGPASSWORD: process.env.APP_DB_PASSWORD || 'aass_app_pw',
+        },
+      });
+    } catch (error) {
+      auditTruncateError = String(error?.stderr ?? error?.message ?? error);
+    }
+    check('AuditLog TRUNCATE is blocked even when the runtime role owns the table',
+      auditTruncateError.includes('sacramental audit records are append-only'),
+      auditTruncateError || 'TRUNCATE was not rejected');
+  } else {
+    console.log('  SKIP  AuditLog TRUNCATE probe is restricted to disposable loopback GitHub Actions databases.');
+  }
+
   const updatedSacrament = expectStatus('FFC can update a sacrament record',
     await call(ffc.accessToken, `/faith/sacraments/${encodeURIComponent(sacrament.id)}`, {
       method: 'PATCH',
