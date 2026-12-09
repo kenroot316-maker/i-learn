@@ -104,6 +104,11 @@ jobs:
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
           ALTER DEFAULT PRIVILEGES IN SCHEMA public
             GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
+          -- Make the app role own AuditLog in this disposable database so
+          -- CI verifies that ownership cannot bypass the append-only triggers.
+          GRANT CREATE ON SCHEMA public TO aass_app;
+          ALTER TABLE "AuditLog" OWNER TO aass_app;
+          REVOKE CREATE ON SCHEMA public FROM aass_app;
           SQL
 
       - name: Apply tenant RLS policies
