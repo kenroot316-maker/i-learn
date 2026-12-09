@@ -82,6 +82,10 @@ It requires `DATABASE_URL`, rejects pooled hostnames, validates that each studen
 
 **No production schema migration or backfill was run as part of this branch work.** The CI jobs use disposable PostgreSQL databases only.
 
+## Production operator runbook
+
+The operational go/no-go register, key custody and rotation procedure, recovery rehearsal, disclosure-policy decisions, retention template, restricted certificate-storage requirements, independent audit controls and required sign-offs are maintained in [Sacramental records — production release runbook](SACRAMENTAL-PRODUCTION-RELEASE-RUNBOOK.md). The runbook is a blocker checklist, not production authorization.
+
 ## Production rollout gates
 
 Do not deploy this branch by itself to an environment that still has the old schema or lacks the encryption secrets. The updated API expects the new columns and fails closed when a production sacrament row is plaintext or the required key is missing.
