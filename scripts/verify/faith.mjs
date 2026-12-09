@@ -246,7 +246,7 @@ async function main() {
 
   // TRUNCATE is not covered by row-level triggers. Exercise its statement-level
   // guard only against the explicitly named disposable loopback CI databases.
-  const auditProbeHost = (process.env.PGHOST ?? '').replace(/^\\[|\\]$/g, '').toLowerCase();
+  const auditProbeHost = (process.env.PGHOST ?? '').toLowerCase();
   const auditProbeDatabase = process.env.PGDATABASE ?? '';
   const auditProbeAllowed =
     process.env.GITHUB_ACTIONS === 'true' &&
