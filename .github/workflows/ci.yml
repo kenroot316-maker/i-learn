@@ -195,6 +195,8 @@ jobs:
           JWT_SECRET: ci-only-ilearn-jwt-secret-never-used-in-deployments-2026
           MEDIA_SIGNING_SECRET: ci-only-ilearn-media-signing-secret-never-used-in-deployments
           ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
+          # Preserve request counts; shorten only the window in this disposable CI API.
+          I_LEARN_CI_RATE_LIMIT_WINDOW_MS: "5000"
           CORS_ORIGIN: http://localhost:3000
           PAYMENTS_MOCK: "true"
           STORAGE_DRIVER: disk
@@ -279,70 +281,49 @@ jobs:
       - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
 
-      # The login limiter is per source IP and intentionally protects a campus NAT.
-      # The browser and Elections matrix run multiple synthetic role logins first;
-      # allow its fixed 60-second window to expire before the next independent suite.
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
+      # The disposable CI API uses the same request limits with a bounded 5-second
+      # window. Normal deployments retain the complete configured rate-limit window.
 
       - name: Run Tasks submission, grading, ownership, and deadline matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run Attendance session, scanner, deduplication, and tenant matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run Admissions public-boundary, application, and review matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run finance, statements, receipts, allocations, and reconciliation matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/finance.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run academic setup, enrollment, gradebook, and governance matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/academic-grading.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run Faith Formation lifecycle and campus-integrity matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/faith.mjs
 
       # Reset the shared IP-based login throttle before the family portal matrix.
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run family portal, excuse and notification privacy matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
 
       # Clear the per-IP login budget before exercising temporary users and
       # deliberate failed-password assertions in the account lifecycle matrix.
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run account, profile and session security matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/user-profile-security.mjs
 
-      - name: Reset login throttle before network integration
-        run: sleep 70
 
       - name: Verify network and tenancy administration
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
 
       # This matrix signs in as all 11 seeded roles. Let the shared IP limiter
       # expire after the network suite's login burst before beginning.
-      - name: Reset the shared login rate-limit window
-        run: sleep 70
 
       # Network tenancy reseeds the disposable database after the Faith Formation
       # suite. Seed and apply tenant policies first, then encrypt the legacy
