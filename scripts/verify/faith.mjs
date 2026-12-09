@@ -421,6 +421,18 @@ async function main() {
   const mariaHours = reports.serviceHours?.find((row) => row.studentId === mariaId);
   check('reports aggregate Maria’s approved hours after the new service log',
     Number(mariaHours?.approved) === 10.5);
+  check('FFC report includes the decrypted sacrament category',
+    reports.sacramentsByType?.some((row) => row.type === 'BAPTISM' && row.count >= 1));
+
+  const adminReports = expectStatus('Campus admin can open operational Faith Formation reports',
+    await call(campusAdmin.accessToken, '/faith/reports'), [200]);
+  check('Campus admin report does not include sacrament categories',
+    !Object.prototype.hasOwnProperty.call(adminReports, 'sacramentsByType'));
+
+  const networkReports = expectStatus('Network admin can open operational Faith Formation reports',
+    await call(superAdmin.accessToken, '/faith/reports', { tenantId: ffc.user.campusId }), [200]);
+  check('Network admin report does not include sacrament categories',
+    !Object.prototype.hasOwnProperty.call(networkReports, 'sacramentsByType'));
 
   console.log(`\nFaith Formation integration result: ${passed} passed, ${failures.length} failed.`);
   if (failures.length) {
