@@ -270,14 +270,16 @@ async function main() {
       role: 'admin',
       path: '/faith/sacraments',
       label: 'campus-admin-direct-register-denied',
-      notExpect: /Sacramental Records|Create sacrament|No sacramental records/i,
+      expectPath: '/admin',
+      notExpect: /Record sacrament|Search name, LRN or church|No sacraments recorded/i,
     },
     {
       role: 'superadmin',
       tenant: ids.campus,
       path: '/faith/sacraments',
       label: 'network-admin-direct-register-denied',
-      notExpect: /Sacramental Records|Create sacrament|No sacramental records/i,
+      expectPath: '/admin',
+      notExpect: /Record sacrament|Search name, LRN or church|No sacraments recorded/i,
     },
     {
       role: 'superadmin',
@@ -562,10 +564,14 @@ async function main() {
     const info = await probe();
     // A route may declare the one thing it exists to prove; a page can render
     // cleanly and still be missing the panel under test.
-    if (step.expect || step.notExpect) {
+    if (step.expect || step.notExpect || step.expectPath) {
       const text = await evaluate('document.body ? document.body.innerText : ""');
       if (step.expect && !step.expect.test(text)) info.missing = step.expect.source;
       if (step.notExpect && step.notExpect.test(text)) info.unexpected = step.notExpect.source;
+      if (step.expectPath) {
+        const actualPath = await evaluate('window.location.pathname');
+        if (actualPath !== step.expectPath) info.unexpectedPath = actualPath;
+      }
     }
     const h = await shoot(`${step.label}.png`);
 
@@ -607,6 +613,7 @@ async function main() {
     if (row.exceptions.length) flags.push('EXCEPTION');
     if (row.missing) flags.push(`MISSING /${row.missing}/`);
     if (row.unexpected) flags.push(`UNEXPECTED /${row.unexpected}/`);
+    if (row.unexpectedPath) flags.push(`UNEXPECTED PATH ${row.unexpectedPath}`);
     if (row.brokenImages) flags.push('BROKEN-IMG');
     if (row.phoneOverflowPx > 0) flags.push(`PHONE-OVERFLOW ${row.phoneOverflowPx}px`);
     if (row.overflowPx > 0) flags.push(`DESKTOP-OVERFLOW ${row.overflowPx}px`);
@@ -625,6 +632,7 @@ async function main() {
       r.exceptions.length ||
       r.missing ||
       r.unexpected ||
+      r.unexpectedPath ||
       r.brokenImages ||
       r.consoleErrors.length ||
       r.phoneOverflowPx > 0 ||
@@ -641,6 +649,7 @@ async function main() {
       if (r.status >= 400) console.log(`  http ${r.status}`);
       if (r.exceptions.length) console.log(`  exceptions: ${r.exceptions.join(' | ')}`);
       if (r.unexpected) console.log(`  unexpected protected content: /${r.unexpected}/`);
+      if (r.unexpectedPath) console.log(`  route was not redirected; current path: ${r.unexpectedPath}`);
       if (r.brokenImages) console.log(`  broken images: ${r.brokenImages}`);
       if (r.consoleErrors.length) console.log(`  console errors: ${r.consoleErrors.join(' | ')}`);
       if (r.phoneOverflowPx > 0) console.log(`  phone overflow: ${r.phoneOverflowPx}px`);

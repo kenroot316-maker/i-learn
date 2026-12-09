@@ -179,6 +179,12 @@ jobs:
           API_PROXY_TARGET: http://localhost:4000
         run: npm run build
 
+      # Demo seed data intentionally includes legacy plaintext sacrament rows.
+      # Encrypt them before any production-mode API/browser request; production
+      # reads correctly fail closed with HTTP 503 while legacy rows remain.
+      - name: Encrypt sacramental fixtures before production-mode browser checks
+        run: node scripts/db/backfill-sacraments.mjs --apply
+
       - name: Start API using the non-owner RLS-enforced database role
         env:
           NODE_ENV: production
@@ -317,7 +323,7 @@ jobs:
 
 
       - name: Run Faith Formation lifecycle and campus-integrity matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/faith.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/db/backfill-sacraments.mjs --apply && node scripts/verify/faith.mjs
 
       # Reset the shared IP-based login throttle before the family portal matrix.
 
