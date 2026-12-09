@@ -284,13 +284,13 @@ async function main() {
       role: 'ffc',
       path: '/faith',
       label: 'ffc-faith-overview-disclosure',
-      expect: /Sacraments recorded[\\s\\S]*Sacraments by type/,
+      expect: /Sacraments recorded[\s\S]*Sacraments by type/,
     },
     {
       role: 'ffc',
       path: '/faith/reports',
       label: 'ffc-faith-reports-disclosure',
-      expect: /Sacraments recorded[\\s\\S]*Sacraments by type/,
+      expect: /Sacraments recorded[\s\S]*Sacraments by type/,
     },
     {
       role: 'ffc',
