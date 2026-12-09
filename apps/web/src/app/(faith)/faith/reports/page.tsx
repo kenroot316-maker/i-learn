@@ -32,9 +32,11 @@ function csvCell(value: string | number | null | undefined): string {
 }
 
 export default function FaithReportsPage() {
-  const { faithEnabled, activeCampus } = useSession();
+  const { faithEnabled, activeCampus, user } = useSession();
+  const canViewSacraments = user?.role === 'FFC';
   const reports = useApi<FaithReports>(faithEnabled ? '/faith/reports' : null);
   const data = reports.data;
+  const sacramentsByType = data?.sacramentsByType ?? [];
 
   const totals = useMemo(() => {
     const list = data?.serviceHours ?? [];
@@ -44,7 +46,7 @@ export default function FaithReportsPage() {
       approved: sum('approved'),
       pending: sum('pending'),
       rejected: sum('rejected'),
-      sacraments: (data?.sacramentsByType ?? []).reduce((s, r) => s + r.count, 0),
+      sacraments: sacramentsByType.reduce((s, r) => s + r.count, 0),
       attended: (data?.events ?? []).reduce((s, e) => s + e.attended, 0),
     };
   }, [data]);
@@ -117,11 +119,13 @@ export default function FaithReportsPage() {
           value={reports.loading ? '—' : totals.pending}
           icon="clock"
         />
+        {canViewSacraments && (
         <StatCard
           label="Sacraments recorded"
           value={reports.loading ? '—' : totals.sacraments}
           icon="cross"
         />
+        )}
         <StatCard
           label="Event attendance"
           value={reports.loading ? '—' : totals.attended}
@@ -175,17 +179,18 @@ export default function FaithReportsPage() {
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        {canViewSacraments && (
         <Card>
           <CardHeader title="Sacraments by type" />
           {reports.loading ? (
             <div className="px-5 pb-5">
               <Skeleton className="h-40 rounded-xl" />
             </div>
-          ) : data && data.sacramentsByType.length ? (
+          ) : sacramentsByType.length ? (
             <div className="px-5 pb-5">
               <Table>
                 <TBody>
-                  {data.sacramentsByType.map((s) => (
+                  {sacramentsByType.map((s) => (
                     <TR key={s.type}>
                       <TD>{sacramentLabel(s.type)}</TD>
                       <TD align="right">{s.count}</TD>
@@ -198,6 +203,8 @@ export default function FaithReportsPage() {
             <EmptyState icon="cross" title="No sacraments recorded" />
           )}
         </Card>
+
+        )}
 
         <Card>
           <CardHeader title="Event attendance" sub="Recorded headcount per event" />

@@ -22,7 +22,8 @@ import { sacramentLabel } from '@/components/faith/status';
 import type { FaithOverview } from '@/components/faith/types';
 
 export default function FaithOverviewPage() {
-  const { faithEnabled, activeCampus } = useSession();
+  const { faithEnabled, activeCampus, user } = useSession();
+  const canViewSacraments = user?.role === 'FFC';
   const overview = useApi<FaithOverview>(faithEnabled ? '/faith/overview' : null);
   const data = overview.data;
 
@@ -48,12 +49,14 @@ export default function FaithOverviewPage() {
       <LoadError message={overview.error} onRetry={overview.reload} />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {canViewSacraments && (
         <StatCard
           label="Sacraments recorded"
           value={overview.loading ? '—' : (data?.sacraments ?? 0)}
           icon="cross"
           hint="All types, all time"
         />
+        )}
         <StatCard
           label="Upcoming events"
           value={overview.loading ? '—' : (data?.upcomingEvents ?? 0)}
@@ -75,6 +78,7 @@ export default function FaithOverviewPage() {
       </div>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        {canViewSacraments && (
         <Card>
           <CardHeader
             title="Sacraments by type"
@@ -116,14 +120,18 @@ export default function FaithOverviewPage() {
           )}
         </Card>
 
+        )}
+
         <Card>
           <CardHeader title="Module areas" sub="Where to go next" />
           <div className="grid gap-3 px-5 pb-5 sm:grid-cols-2">
+            {canViewSacraments && (
             <QuickLink
               href="/faith/sacraments"
               title="Sacraments"
               body="Record and edit sacramental milestones"
             />
+            )}
             <QuickLink
               href="/faith/retreats"
               title="Retreats & events"
@@ -137,7 +145,7 @@ export default function FaithOverviewPage() {
             <QuickLink
               href="/faith/reports"
               title="Reports"
-              body="Service totals, sacraments, attendance"
+              body={canViewSacraments ? 'Service totals, sacraments, attendance' : 'Service totals and attendance'}
             />
           </div>
         </Card>
