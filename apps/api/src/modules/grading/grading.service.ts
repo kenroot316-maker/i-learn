@@ -36,6 +36,7 @@ import {
   lockBlocker,
   reviewBlocker,
   statusAfterFinalize,
+  statusAfterGradeChange,
 } from './grading-review';
 import {
   BasicEdComponent,
@@ -510,6 +511,9 @@ export class GradingService {
         if (rawScore === null) cleared += 1;
         else saved += 1;
       }
+      if (saved > 0 || cleared > 0) {
+        await this.invalidateReviewAfterGradeChange(tx, scope);
+      }
       return { scope, saved, cleared, submitted: wanted.size, filledBefore };
     });
 
@@ -937,6 +941,9 @@ export class GradingService {
         where: { ...where, lockedAt: { not: null } },
         data: { lockedAt: null, lockedById: null },
       });
+      // Even a no-op break-glass unlock revokes the prior approval. It must
+      // never leave a REVIEWED stamp that could be used to re-lock stale marks.
+      await this.invalidateReviewAfterGradeChange(tx, scope);
       return { scope, unlocked: updated.count, total };
     });
 
@@ -1271,6 +1278,9 @@ export class GradingService {
           data: { lockedAt: null, lockedById: null },
         });
         unlocked = updated.count;
+        // Revoke the prior finalize and reviewer decision atomically with the
+        // unlock. The faculty member must submit changed marks for fresh review.
+        await this.invalidateReviewAfterGradeChange(tx, scope);
       }
 
       const decided = await tx.gradeUnlockRequest.update({
@@ -1463,6 +1473,9 @@ export class GradingService {
         });
       }
 
+      if (updated > 0 || created > 0) {
+        await this.invalidateReviewAfterGradeChange(tx, scope);
+      }
       return { scope, updated, created, pushed };
     });
 
@@ -1515,6 +1528,26 @@ export class GradingService {
   }
 
   /* -------------------------------- helpers -------------------------------- */
+
+  /**
+   * Score changes and unlocks revoke every prior approval stamp. Keep this
+   * inside the same tenant transaction as the grade mutation so a reviewer
+   * can never observe a changed grade with an old REVIEWED authorization.
+   */
+  private async invalidateReviewAfterGradeChange(tx: Tx, scope: GradeScope): Promise<void> {
+    await tx.classRecordReview.updateMany({
+      where: { sectionSubjectId: scope.loadId, termId: scope.termId },
+      data: {
+        status: statusAfterGradeChange(),
+        finalizedById: null,
+        finalizedAt: null,
+        finalizedByName: null,
+        reviewedById: null,
+        reviewedAt: null,
+        reviewedByName: null,
+      },
+    });
+  }
 
   private async resolveScope(tx: Tx, caller: AuthUser, loadId: string): Promise<GradeScope> {
     const load = await tx.sectionSubject.findUnique({
