@@ -162,6 +162,6 @@ jobs:
           if [ -f /tmp/ilearn-faith-privacy-api.pid ]; then
             kill "$(cat /tmp/ilearn-faith-privacy-api.pid)" 2>/dev/null || true
           fi
-          if [ -n "${PGDATA:-}" ] && [ -n "${PG_BIN_DIR:-}" ] && [ -x pg_ctl ]; then
+          if [ -n "${PGDATA:-}" ] && command -v pg_ctl >/dev/null 2>&1; then
             pg_ctl --pgdata="$PGDATA" --mode=fast --wait stop || true
           fi
