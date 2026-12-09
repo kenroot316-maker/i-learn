@@ -344,6 +344,12 @@ jobs:
       - name: Reset the shared login rate-limit window
         run: sleep 70
 
+      # Network tenancy reseeds the disposable database after the Faith Formation
+      # suite. That restores synthetic legacy sacrament rows, so re-encrypt them
+      # before the final production-mode API authorization matrix reads the FFC overview.
+      - name: Encrypt sacramental fixtures before the final role matrix
+        run: node scripts/db/backfill-sacraments.mjs --apply
+
       - name: Run all 11 roles, campus isolation and JHS/SHS/College matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/roles-tenancy-levels.mjs
 
