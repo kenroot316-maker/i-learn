@@ -1556,7 +1556,11 @@ export class GradingService {
    */
   private async lockGradeScope(tx: Tx, campusId: string, scope: GradeScope): Promise<void> {
     const key = `i-learn:grade-scope:v1:${campusId}:${scope.loadId}:${scope.termId}`;
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+    // pg_advisory_xact_lock returns PostgreSQL's `void` type. Selecting that
+    // value directly makes Prisma fail while deserializing the result, even
+    // though the database lock itself was acquired. Project a boolean instead
+    // so the transaction lock remains effective and Prisma can decode the row.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0)) IS NULL AS acquired`;
   }
 
   private async invalidateReviewAfterGradeChange(tx: Tx, scope: GradeScope): Promise<void> {
