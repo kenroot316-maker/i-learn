@@ -21,14 +21,22 @@ The current backend runner remains the existing `i-learn-wsl-laptop` on the Linu
 
 ### Reusable downloads
 
-
-- `actions/setup-node` uses the root `package-lock.json` to key npm's download cache. Workflows still run `npm ci`, so cached tarballs do not change lockfile resolution.
+- Node 22 is selected through `actions/setup-node` and the runner's tool cache. The current workflows set `package-manager-cache: false`, so setup-node does **not** attempt to restore a remote GitHub Actions npm cache archive.
+- Each workflow runs `npm ci --prefer-offline --no-fund` against the persistent npm cache reported by `npm config get cache` (currently `/home/venj_young/.npm` for the WSL runner). `npm ci` still enforces the committed lockfile and performs a clean dependency installation; `--prefer-offline` reuses locally cached package data when available. The production dependency audit gate remains enabled; high/critical production advisories still block CI.
 - `scripts/ci/ensure-postgres.sh` pins PostgreSQL binaries to `celerp-postgres==17.10.0`, verifies the package version and required executables, and stores that toolchain under `~/.cache/i-learn/ci/postgres/17.10.0`.
 - PostgreSQL data directories remain run-specific under `RUNNER_TEMP`; database files are never reused between jobs. Only the installed binaries and libraries persist.
-- Node 22 uses the runner tool cache.
 - The browser workflow resolves the current Chrome Stable version from Google's Chrome for Testing metadata and passes the exact four-part version to `browser-actions/setup-chrome`. The action stores the versioned browser under `RUNNER_TOOL_CACHE/setup-chrome`; repeat jobs reuse the same exact version, and a newer Stable version gets its own cache entry rather than being hidden behind a permanent `stable` alias.
 
-The first final-branch isolated QA run reported an npm cache hit and installed PostgreSQL 17.10.0 into the persistent runner cache successfully. Subsequent workflow jobs are expected to reuse the PostgreSQL toolchain; the main integration run is the next confirmation of that cache-hit path.
+### Verified current-run results (2026-12-09)
+
+- Isolated Role and Tenant QA [#131](https://github.com/kenroot316-maker/i-learn/actions/runs/48333056085), commit `67c175de`: job completed in 1 minute 43 seconds. The 11-role/campus/academic-level matrix reported **182 passed, 0 failed**. PostgreSQL 17.10.0 binaries were reused from the persistent runner cache.
+- Main CI [#1780](https://github.com/kenroot316-maker/i-learn/actions/runs/48333056054), the same commit: all three jobs passed. Typecheck/API tests/builds passed; the disposable PostgreSQL and browser job passed every feature matrix, route check, and mobile-width sweep.
+- Main integration summaries: Elections 57; Tasks 132; Attendance 111; Admissions 72; Finance 59; Academic/grading 101; Faith Formation 65; Family communications 61; Account/profile security 65; Network/tenancy 42; final role/campus/academic-level matrix 182. Each reported zero failed cases.
+- The previously reported network-admin direct-register-denied browser case on `/faith/sacraments` now passes, as do the Campus Admin and Network Admin sacramental privacy checks. Tested Faith Formation mobile pages reported zero horizontal overflow.
+- The earlier isolated QA run [#128](https://github.com/kenroot316-maker/i-learn/actions/runs/48329857087) also completed successfully, but took about 19 minutes 44 seconds. Run #131 completed in 1 minute 43 seconds after the workflow moved away from the remote npm cache restore. This comparison confirms the runner is no longer stuck on that setup path; it is an observed timing comparison, not a controlled benchmark.
+
+The integration log intentionally prints PostgreSQL rejection messages when negative tests attempt to update or delete append-only sacramental audit records. Those messages are expected test evidence; the Faith Formation matrix reports 65 passed, 0 failed.
+
 ### Removing unnecessary CI throttling delays
 
 The main integration workflow previously slept for 65–70 seconds after ten login-heavy suites, adding about eleven minutes of idle time. The local disposable API now receives `I_LEARN_CI_RATE_LIMIT_WINDOW_MS=5000`. The application honors that override only when both `GITHUB_ACTIONS=true` and `CI=true`; it shortens the duration but does not change request-count limits. Invalid values are ignored. Deployed processes without the GitHub Actions identity continue to use their full configured rate-limit windows.
@@ -45,7 +53,7 @@ These caches contain package downloads and PostgreSQL executables only. They do 
 
 ## What the observed failure means
 
-The isolated role/tenant workflow is configured to use GitHub-hosted `ubuntu-latest`, PostgreSQL 17 as a disposable service, and synthetic seed identities. The failed jobs observed so far ended before the first step:
+This section records a **historical** provisioning problem from the earlier GitHub-hosted-runner configuration. It does not describe the current workflow. The active backend workflows now use the existing self-hosted Linux/WSL runner documented above, with PostgreSQL 17 and synthetic seed identities. The old hosted-runner failures ended before the first step:
 
 - `runner_id: 0`
 - empty `runner_name`
@@ -55,7 +63,9 @@ The isolated role/tenant workflow is configured to use GitHub-hosted `ubuntu-lat
 
 That is not evidence of a TypeScript, Prisma, API, RLS, or role-matrix test failure. The hosted job did not execute the checkout or test commands.
 
-## Checks required in GitHub account settings
+## Checks required in GitHub account settings (only if hosted runners are intentionally re-enabled)
+
+These checks apply only if the repository is deliberately switched back to GitHub-hosted compute. They are not required for the current self-hosted workflow.
 
 A repository collaborator with account-owner access should inspect:
 
@@ -66,7 +76,9 @@ A repository collaborator with account-owner access should inspect:
 
 The Android Windows self-hosted runner is repository-scoped to `sfc-connect-android`; it does not automatically provide a Linux runner to this repository. The backend workflow uses Ubuntu and Linux commands plus a PostgreSQL service container, so changing it blindly to the Android Windows runner would not be a safe workaround.
 
-## Escalation packet
+## Historical escalation packet
+
+Use this packet only if GitHub-hosted runners are intentionally re-enabled and the earlier provisioning symptom recurs. It is not an open blocker for the current self-hosted runner.
 
 If settings allow hosted runners and Actions usage is available, contact GitHub Support and provide:
 
