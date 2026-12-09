@@ -251,7 +251,7 @@ jobs:
             if (!response.ok) throw new Error(`Chrome version lookup failed: HTTP ${response.status}`);
             const data = await response.json();
             const version = data.channels?.Stable?.version;
-            if (typeof version !== "string" || !/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(version)) {
+            if (typeof version !== "string" || !/^\d+\.\d+\.\d+\.\d+$/.test(version)) {
               throw new Error("Chrome Stable version response was missing or malformed.");
             }
             process.stdout.write(version);
