@@ -267,6 +267,19 @@ async function main() {
       notExpect: /Sacraments recorded|Sacraments by type|Sacramental Records|No sacraments recorded/i,
     },
     {
+      role: 'admin',
+      path: '/faith/sacraments',
+      label: 'campus-admin-direct-register-denied',
+      notExpect: /Sacramental Records|Create sacrament|No sacramental records/i,
+    },
+    {
+      role: 'superadmin',
+      tenant: ids.campus,
+      path: '/faith/sacraments',
+      label: 'network-admin-direct-register-denied',
+      notExpect: /Sacramental Records|Create sacrament|No sacramental records/i,
+    },
+    {
       role: 'superadmin',
       tenant: ids.campus,
       path: '/faith',
