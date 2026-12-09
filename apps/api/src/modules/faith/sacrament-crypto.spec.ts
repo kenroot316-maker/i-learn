@@ -50,6 +50,37 @@ describe('sacramental field encryption', () => {
     expect(decryptSacramentData({ ...context, encryptedData })).toEqual(payload);
   });
 
+  it('uses a fresh nonce for identical payloads and record context', () => {
+    const first = encryptSacramentData(payload, context);
+    const second = encryptSacramentData(payload, context);
+    expect(first).not.toBe(second);
+    expect(decryptSacramentData({ ...context, encryptedData: first })).toEqual(payload);
+    expect(decryptSacramentData({ ...context, encryptedData: second })).toEqual(payload);
+  });
+
+  it('separates blind-index values across campuses for the same student', () => {
+    const mainCampus = getSacramentStudentLookupHashes('campus-main', payload.studentId);
+    const northCampus = getSacramentStudentLookupHashes('campus-north', payload.studentId);
+    expect(mainCampus).toHaveLength(1);
+    expect(northCampus).toHaveLength(1);
+    expect(mainCampus[0]).not.toBe(northCampus[0]);
+  });
+
+  it('rejects encryption keys that are not canonical base64 for exactly 32 bytes', () => {
+    process.env.SACRAMENT_DATA_ENCRYPTION_KEYS = JSON.stringify({
+      v1: Buffer.from('not-a-32-byte-key').toString('base64'),
+    });
+    expect(() => encryptSacramentData(payload, context)).toThrow(ServiceUnavailableException);
+  });
+
+  it('fails closed when an encrypted row uses a key removed from the keyring', () => {
+    const encryptedData = encryptSacramentData(payload, context);
+    process.env.SACRAMENT_DATA_ENCRYPTION_KEYS = JSON.stringify({ v2: keyV2 });
+    process.env.SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID = 'v2';
+    expect(() => decryptSacramentData({ ...context, encryptedData }))
+      .toThrow(ServiceUnavailableException);
+  });
+
   it('authenticates the record id and campus as additional authenticated data', () => {
     const encryptedData = encryptSacramentData(payload, context);
     expect(() => decryptSacramentData({
