@@ -65,11 +65,15 @@ if (apply) {
 
 const prisma = new PrismaClient();
 
-function needsMigration(row, activeKeyId) {
+function needsMigration(row, activeKeyId, payload) {
   const keyId = getSacramentEnvelopeKeyId(row.encryptedData);
+  const expectedLookupHash = getActiveSacramentStudentLookupHash(
+    row.campusId,
+    payload.studentId,
+  );
   return !row.encryptedData ||
     keyId !== activeKeyId ||
-    !row.studentLookupHash?.startsWith(`${activeKeyId}:`) ||
+    row.studentLookupHash !== expectedLookupHash ||
     row.legacyStudentId !== null ||
     row.type !== null ||
     row.churchName !== null ||
@@ -112,9 +116,12 @@ async function main() {
       if (row.encryptedData) encrypted += 1;
       else legacy += 1;
 
-      if (!needsMigration(row, activeKeyId)) {
+      // Decrypt in memory so the dry-run can verify the complete HMAC value,
+      // not only its key-id prefix. A damaged but correctly-prefixed blind
+      // index would otherwise leave a valid ciphertext permanently unsearchable.
+      const payload = decryptSacramentData(row, { allowLegacyPlaintext: true });
+      if (!needsMigration(row, activeKeyId, payload)) {
         if (verify) {
-          const payload = decryptSacramentData(row);
           const student = await prisma.student.findFirst({
             where: { id: payload.studentId, campusId: row.campusId },
             select: { id: true },
@@ -127,7 +134,6 @@ async function main() {
       needsRotation += 1;
       if (!apply) continue;
 
-      const payload = decryptSacramentData(row, { allowLegacyPlaintext: true });
       const student = await prisma.student.findFirst({
         where: { id: payload.studentId, campusId: row.campusId },
         select: { id: true },
@@ -208,11 +214,11 @@ async function main() {
       });
       if (!rows.length) break;
       for (const row of rows) {
-        if (needsMigration(row, activeKeyId)) {
+        const payload = decryptSacramentData(row);
+        if (needsMigration(row, activeKeyId, payload)) {
           recordsNotOnActiveKey += 1;
           continue;
         }
-        const payload = decryptSacramentData(row);
         const student = await prisma.student.findFirst({
           where: { id: payload.studentId, campusId: row.campusId },
           select: { id: true },
