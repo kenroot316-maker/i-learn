@@ -128,19 +128,11 @@ jobs:
           : "${PG_BIN_DIR:?PostgreSQL cache step did not export PG_BIN_DIR}"
           : "${PG_INSTALL_DIR:?PostgreSQL cache step did not export PG_INSTALL_DIR}"
           DATA_DIR="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          "$PG_BIN_DIR/initdb" --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
-          "$PG_BIN_DIR/pg_ctl" --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
-          "$PG_BIN_DIR/createdb" --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
-          "$PG_BIN_DIR/pg_isready" --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
-          {
-            echo "PG_BIN_DIR=$PG_BIN_DIR"
-            echo "PG_INSTALL_DIR=$PG_INSTALL_DIR"
-            echo "PSQL_BIN=$PG_BIN_DIR/psql"
-            echo "PSQL=$PG_BIN_DIR/psql"
-            echo "PGDATA=$DATA_DIR"
-            echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
-          } >> "$GITHUB_ENV"
-          echo "$PG_BIN_DIR" >> "$GITHUB_PATH"
+          initdb --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
+          pg_ctl --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
+          createdb --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
+          pg_isready --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
+          echo "PGDATA=$DATA_DIR" >> "$GITHUB_ENV"
 
       - name: Prepare schema in disposable CI database
         run: npm run db:push --workspace apps/api
@@ -361,6 +353,6 @@ jobs:
         if: always()
         shell: bash
         run: |
-          if [ -n "${PGDATA:-}" ] && [ -n "${PG_BIN_DIR:-}" ] && [ -x "$PG_BIN_DIR/pg_ctl" ]; then
-            "$PG_BIN_DIR/pg_ctl" --pgdata="$PGDATA" --mode=fast --wait stop || true
+          if [ -n "${PGDATA:-}" ] && [ -n "${PG_BIN_DIR:-}" ] && [ -x pg_ctl ]; then
+            pg_ctl --pgdata="$PGDATA" --mode=fast --wait stop || true
           fi
