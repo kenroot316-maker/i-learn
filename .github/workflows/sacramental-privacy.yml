@@ -37,7 +37,8 @@ jobs:
         uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install locked dependencies
         run: npm ci
@@ -54,17 +55,15 @@ jobs:
       - name: Build shared package, API, and web app
         run: npm run build
 
-      - name: Install user-space PostgreSQL 17 binaries
-        run: python3 -m pip install --disable-pip-version-check --no-warn-script-location --break-system-packages --target "$RUNNER_TEMP/celerp-postgres-python" celerp-postgres==17.10.0
+      - name: Reuse cached user-space PostgreSQL 17 binaries
+        run: bash scripts/ci/ensure-postgres.sh
 
       - name: Initialize disposable PostgreSQL 17
         shell: bash
         run: |
           set -euo pipefail
-          export PYTHONPATH="$RUNNER_TEMP/celerp-postgres-python${PYTHONPATH:+:$PYTHONPATH}"
-          PG_BIN_DIR="$(python3 -c 'from celerp_postgres import bin_dir; print(bin_dir())')"
-          PG_INSTALL_DIR="$(dirname "$PG_BIN_DIR")"
-          export LD_LIBRARY_PATH="$PG_INSTALL_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          : "${PG_BIN_DIR:?PostgreSQL cache step did not export PG_BIN_DIR}"
+          : "${PG_INSTALL_DIR:?PostgreSQL cache step did not export PG_INSTALL_DIR}"
           DATA_DIR="$RUNNER_TEMP/ilearn-faith-privacy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           "$PG_BIN_DIR/initdb" --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
           "$PG_BIN_DIR/pg_ctl" --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-faith-privacy-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
