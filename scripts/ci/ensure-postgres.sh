@@ -66,13 +66,30 @@ fi
 
 PG_BIN_DIR="$(PYTHONPATH="$PG_CACHE_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -c 'from celerp_postgres import bin_dir; print(bin_dir())')"
 PG_INSTALL_DIR="$(dirname "$PG_BIN_DIR")"
+PG_WRAPPER_DIR="$RUNNER_TEMP/i-learn-postgres-$VERSION-bin"
+mkdir -p "$PG_WRAPPER_DIR"
+
+# Give each PostgreSQL executable its bundled library path in a child process
+# only. Exporting this globally made later /usr/bin/bash processes load the
+# package's libtinfo, producing warnings and risking unrelated tool behavior.
+for tool in initdb pg_ctl createdb pg_isready psql; do
+  wrapper="$PG_WRAPPER_DIR/$tool"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -euo pipefail\n'
+    printf 'export LD_LIBRARY_PATH=%q:"${LD_LIBRARY_PATH:-}"\n' "$PG_INSTALL_DIR/lib"
+    printf 'exec %q "$@"\n' "$PG_BIN_DIR/$tool"
+  } > "$wrapper"
+  chmod 0755 "$wrapper"
+done
 
 {
-  echo "PYTHONPATH=$PG_CACHE_DIR${PYTHONPATH:+:$PYTHONPATH}"
   echo "PG_BIN_DIR=$PG_BIN_DIR"
   echo "PG_INSTALL_DIR=$PG_INSTALL_DIR"
-  echo "LD_LIBRARY_PATH=$PG_INSTALL_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  echo "PG_WRAPPER_DIR=$PG_WRAPPER_DIR"
+  echo "PSQL_BIN=$PG_WRAPPER_DIR/psql"
+  echo "PSQL=$PG_WRAPPER_DIR/psql"
 } >> "$GITHUB_ENV"
 
-echo "$PG_BIN_DIR" >> "$GITHUB_PATH"
-echo "Using PostgreSQL $VERSION from $PG_BIN_DIR"
+echo "$PG_WRAPPER_DIR" >> "$GITHUB_PATH"
+echo "Using PostgreSQL $VERSION from persistent cache: $PG_BIN_DIR"
