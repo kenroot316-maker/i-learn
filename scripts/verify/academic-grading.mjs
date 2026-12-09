@@ -77,11 +77,12 @@ function query(params) {
 async function main() {
   console.log('\nI-LEARN academic, enrollment and gradebook integration verification');
 
-  const [registrar, faculty, mariaPortal, parentPortal] = await Promise.all([
+  const [registrar, faculty, mariaPortal, parentPortal, campusAdmin] = await Promise.all([
     login('registrar'),
     login('faculty'),
     login('maria'),
     login('parent'),
+    login('campusadmin'),
   ]);
 
   // Read model smoke: every major academic/registrar directory is served from
@@ -450,6 +451,51 @@ async function main() {
     containsMatG7(studentRePublished));
   check('guardian sees the corrected class record only after fresh re-review and lock',
     containsMatG7(parentRePublished.grades));
+
+  const breakGlass = requireStatus('campus admin can use the audited break-glass unlock',
+    await call(campusAdmin.token, '/grading/unlock', {
+      method: 'POST',
+      body: { loadId: gradeLoadId },
+    }), [201]);
+  check('break-glass unlock reopens the locked load',
+    Number(breakGlass.unlocked) > 0);
+
+  const sheetAfterBreakGlass = requireStatus(
+    'gradebook reloads after the break-glass unlock',
+    await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
+  check('break-glass unlock also revokes stale finalization and reviewer stamps',
+    sheetAfterBreakGlass.reviewState === 'DRAFT' && sheetAfterBreakGlass.review?.status === 'DRAFT');
+
+  const relockAfterBreakGlass = await call(faculty.token, '/grading/lock', {
+    method: 'POST',
+    body: { loadId: gradeLoadId },
+  });
+  check('break-glass unlock cannot be re-locked using stale review approval',
+    relockAfterBreakGlass.status === 409);
+
+  const breakGlassReFinalize = requireStatus('faculty can re-finalize after break-glass unlock',
+    await call(faculty.token, '/grading/finalize', {
+      method: 'POST',
+      body: { loadId: gradeLoadId },
+    }), [201]);
+  const breakGlassReReview = requireStatus('registrar can re-review after break-glass unlock',
+    await call(registrar.token, '/grading/review/reviewed', {
+      method: 'POST',
+      body: {
+        sectionSubjectId: gradeLoadId,
+        termId,
+        note: 'Fresh approval after break-glass recovery.',
+      },
+    }), [201]);
+  const breakGlassReLock = requireStatus('faculty can re-lock after fresh break-glass review',
+    await call(faculty.token, '/grading/lock', {
+      method: 'POST',
+      body: { loadId: gradeLoadId },
+    }), [201]);
+  check('break-glass recovery returns the record through FINALIZED → REVIEWED → LOCKED',
+    breakGlassReFinalize.summary?.reviewStatus === 'FINALIZED' &&
+    breakGlassReReview.status === 'REVIEWED' &&
+    Number(breakGlassReLock.locked) > 0);
 
   // Create/update a synthetic section, subject and faculty schedule to exercise
   // the registrar's production write routes without adding any school records.
