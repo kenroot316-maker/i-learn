@@ -26,6 +26,7 @@ export default function FaithOverviewPage() {
   const canViewSacraments = user?.role === 'FFC';
   const overview = useApi<FaithOverview>(faithEnabled ? '/faith/overview' : null);
   const data = overview.data;
+  const sacramentsByType = data?.sacramentsByType ?? [];
 
   if (!faithEnabled) {
     return (
@@ -48,7 +49,7 @@ export default function FaithOverviewPage() {
 
       <LoadError message={overview.error} onRetry={overview.reload} />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={canViewSacraments ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-4" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"}>
         {canViewSacraments && (
         <StatCard
           label="Sacraments recorded"
@@ -77,7 +78,7 @@ export default function FaithOverviewPage() {
         />
       </div>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-2">
+      <div className={canViewSacraments ? "mt-8 grid gap-6 lg:grid-cols-2" : "mt-8 grid gap-6 lg:grid-cols-1"}>
         {canViewSacraments && (
         <Card>
           <CardHeader
@@ -93,11 +94,11 @@ export default function FaithOverviewPage() {
             <div className="px-5 pb-5">
               <Skeleton className="h-40 rounded-xl" />
             </div>
-          ) : data && data.sacramentsByType.length ? (
+          ) : sacramentsByType.length ? (
             <div className="px-5 pb-5">
               <Table>
                 <TBody>
-                  {data.sacramentsByType.map((s) => (
+                  {sacramentsByType.map((s) => (
                     <TR key={s.type}>
                       <TD>{sacramentLabel(s.type)}</TD>
                       <TD align="right">{s.count}</TD>

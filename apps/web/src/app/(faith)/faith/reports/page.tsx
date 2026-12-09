@@ -108,7 +108,7 @@ export default function FaithReportsPage() {
 
       <LoadError message={reports.error} onRetry={reports.reload} />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={canViewSacraments ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-4" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"}>
         <StatCard
           label="Approved service hours"
           value={reports.loading ? '—' : totals.approved}
@@ -178,7 +178,7 @@ export default function FaithReportsPage() {
         </Card>
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      <div className={canViewSacraments ? "mt-6 grid gap-6 lg:grid-cols-2" : "mt-6 grid gap-6 lg:grid-cols-1"}>
         {canViewSacraments && (
         <Card>
           <CardHeader title="Sacraments by type" />
