@@ -345,13 +345,16 @@ jobs:
         run: sleep 70
 
       # Network tenancy reseeds the disposable database after the Faith Formation
-      # suite. That restores synthetic legacy sacrament rows, so re-encrypt them
-      # before the final production-mode API authorization matrix reads the FFC overview.
+      # suite. Seed and apply tenant policies first, then encrypt the legacy
+      # sacrament fixtures before the final production-mode API authorization matrix.
+      - name: Prepare final 11-role matrix fixture
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs
+
       - name: Encrypt sacramental fixtures before the final role matrix
         run: node scripts/db/backfill-sacraments.mjs --apply
 
       - name: Run all 11 roles, campus isolation and JHS/SHS/College matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/roles-tenancy-levels.mjs
+        run: node scripts/verify/roles-tenancy-levels.mjs
 
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
