@@ -197,11 +197,13 @@ Complete this record outside source control using the school's approved change-m
 
 ## 11. Validation evidence for this implementation
 
-The current branch validation is useful implementation evidence, not production approval:
+The latest validation snapshot is on the draft PR head and demonstrates non-production implementation behavior only:
 
-- Main CI #1776: typecheck, 517 API tests, production builds, browser/mobile checks and all seeded feature matrices passed.
-- Tasks lifecycle matrix: 132 passed, 0 failed after the Prisma advisory-lock result fix.
-- Isolated role/tenant QA #127: 182 passed, 0 failed across 11 roles, campus isolation and JHS/SHS/College checks.
-- The CI encryption key is synthetic and the databases are disposable.
+- Main CI #1782 (run attempt 2): [workflow run](https://github.com/kenroot316-maker/i-learn/actions/runs/48340558953) passed typechecking across all workspaces, 517 API unit tests across 35 suites, shared/API/web production builds, the production dependency audit gate, disposable PostgreSQL setup, API feature matrices and real-browser checks.
+- Browser verification confirmed 57/57 static routes listed with no missing or stale entries, successful Chrome rendering of the role portals and dynamic ballot routes, modal reachability checks, and mobile route checks with zero horizontal overflow at the tested phone widths.
+- Seeded feature matrices passed: Elections 57, Tasks 132, Attendance 111, Admissions 72, Finance 59, Academic/grading 101, Faith Formation 65, Family communications 61, Account/profile security 65, Network/tenancy 42, and the 11-role/tenant/academic-level matrix 182; every listed matrix had zero failures.
+- Isolated Role and Tenant QA #133: [workflow run](https://github.com/kenroot316-maker/i-learn/actions/runs/48340559035) passed 182 checks and zero failures across 11 roles, campus isolation and JHS/SHS/College.
+- The full dependency audit reported 1 low and 18 moderate advisories; the separate production dependency gate (npm audit --omit=dev --audit-level=high) passed. Review and schedule remediation of development-tooling advisories separately.
+- The CI encryption key is synthetic and the databases are disposable. The successful run does not validate production key custody, restore/recovery, approved disclosure or retention policies, independent audit retention, certificate storage, or production migration.
 
-Keep the pull request in draft until the code review and non-production release gates are satisfied. Even after those gates pass, production remains blocked until every approval in Section 10 is recorded and the exact production change is separately authorized.
+Keep the pull request in draft until the remaining code review and non-production release gates are satisfied. Even after those gates pass, production remains blocked until every approval in Section 10 is recorded and the exact production change is separately authorized.
