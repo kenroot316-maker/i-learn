@@ -32,7 +32,7 @@ Every item below must have an accountable owner, evidence and explicit approval.
 | Student/guardian disclosure policy | Written, approved policy and role/purpose matrix | BLOCKED |
 | Retention, correction and deletion | Approved schedule, legal-hold handling and backup-expiry rules | BLOCKED |
 | Certificate/document storage | Approved restricted-storage design and access/deletion tests | BLOCKED |
-| Runtime database role separation | API role is not owner of `AuditLog`, has no table DDL rights or inherited role that can disable/replace audit triggers; separate migration/table-owner identity | BLOCKED |
+| Runtime database role separation | API role is not owner of `AuditLog`, has no DDL or `TRUNCATE` privileges in production, and has no inherited role that can disable/replace audit triggers; separate migration/table-owner identity | BLOCKED |
 | Independent audit protection | Independent, access-separated audit retention, alerting and review procedure | BLOCKED |
 | Database rollout and rollback | Reviewed migration, backup/restore evidence, rehearsed backfill and rollback plan | BLOCKED |
 | Production change authorization | Named approvers, maintenance window and signed go/no-go record | BLOCKED |
