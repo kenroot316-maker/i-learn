@@ -47,6 +47,8 @@ For any real environment, create a new cryptographically random 32-byte key (for
 
 The current implementation reads key material from the application environment. It does not yet integrate an external KMS/HSM, envelope-key service, or managed key lifecycle service. Approval of the key custodian, access policy, backup/recovery process, and rotation cadence is required before production use.
 
+The API also refuses the published disposable CI key ID (`ci-test-v1`) and its known synthetic key material whenever `NODE_ENV=production`, including when the same key material is presented under a different ID. This is a narrow fail-closed tripwire against accidental promotion of the test fixture; it does not replace production key custody, KMS/HSM integration, or independent configuration review.
+
 ### Key rotation
 
 1. Add the new key to the keyring while retaining every key ID still used by stored ciphertext or blind indexes.

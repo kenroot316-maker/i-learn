@@ -14,6 +14,10 @@ const ALGORITHM = 'aes-256-gcm';
 export const CURRENT_SACRAMENT_ENVELOPE_VERSION = 2;
 const ENVELOPE_VERSION = CURRENT_SACRAMENT_ENVELOPE_VERSION;
 const KEY_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+// Public disposable fixture used only by isolated CI. Never allow it to be
+// configured in a production process, even if its key ID is renamed.
+const CI_TEST_KEY_ID = 'ci-test-v1';
+const CI_TEST_KEY_BASE64 = Buffer.from('a'.repeat(32)).toString('base64');
 
 export interface SacramentRecordContext {
   id: string;
@@ -82,6 +86,14 @@ function loadKeyRing(): KeyRing {
     if (key.length !== 32 || key.toString('base64') !== value) {
       throw new ServiceUnavailableException(
         'Each sacramental encryption key must be canonical base64 for exactly 32 bytes.',
+      );
+    }
+    if (
+      process.env.NODE_ENV === 'production' &&
+      (keyId === CI_TEST_KEY_ID || value === CI_TEST_KEY_BASE64)
+    ) {
+      throw new ServiceUnavailableException(
+        'The synthetic CI sacramental encryption key is not allowed in production.',
       );
     }
     keys.set(keyId, key);

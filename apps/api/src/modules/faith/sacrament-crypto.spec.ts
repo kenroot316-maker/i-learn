@@ -185,4 +185,18 @@ describe('sacramental field encryption', () => {
     delete process.env.SACRAMENT_DATA_ENCRYPTION_KEYS;
     expect(() => encryptSacramentData(payload, context)).toThrow(ServiceUnavailableException);
   });
+
+  it('rejects the reserved CI key id in production even with different key material', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.SACRAMENT_DATA_ENCRYPTION_KEYS = JSON.stringify({ 'ci-test-v1': keyV2 });
+    process.env.SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID = 'ci-test-v1';
+    expect(() => encryptSacramentData(payload, context)).toThrow(ServiceUnavailableException);
+  });
+
+  it('rejects the published CI key material in production even under a renamed key id', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.SACRAMENT_DATA_ENCRYPTION_KEYS = JSON.stringify({ 'production-looking-id': keyV1 });
+    process.env.SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID = 'production-looking-id';
+    expect(() => encryptSacramentData(payload, context)).toThrow(ServiceUnavailableException);
+  });
 });
