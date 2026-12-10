@@ -11,11 +11,13 @@ import { createRequire } from 'node:module';
 const apiRequire = createRequire(new URL('../../apps/api/package.json', import.meta.url));
 const { PrismaClient } = apiRequire('@prisma/client');
 const {
+  CURRENT_SACRAMENT_ENVELOPE_VERSION,
   decryptSacramentData,
   encryptSacramentData,
   getActiveSacramentKeyId,
   getActiveSacramentStudentLookupHash,
   getSacramentEnvelopeKeyId,
+  getSacramentEnvelopeVersion,
 } = apiRequire('./dist/src/modules/faith/sacrament-crypto.js');
 
 const args = new Set(process.argv.slice(2));
@@ -67,11 +69,13 @@ const prisma = new PrismaClient();
 
 function needsMigration(row, activeKeyId, payload) {
   const keyId = getSacramentEnvelopeKeyId(row.encryptedData);
+  const envelopeVersion = getSacramentEnvelopeVersion(row.encryptedData);
   const expectedLookupHash = getActiveSacramentStudentLookupHash(
     row.campusId,
     payload.studentId,
   );
   return !row.encryptedData ||
+    envelopeVersion !== CURRENT_SACRAMENT_ENVELOPE_VERSION ||
     keyId !== activeKeyId ||
     row.studentLookupHash !== expectedLookupHash ||
     row.legacyStudentId !== null ||
