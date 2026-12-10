@@ -3,10 +3,11 @@
  * Portable `npm run db:rls` — applies Row-Level Security policies, partial
  * unique indexes and sacramental audit safeguards that live outside Prisma.
  *
- * WHY THIS EXISTS: `prisma db push` recreates tables and drops their policies
- * indexes and sacramental audit guards, so all three SQL files must be
- * be re-applied after every push. The previous script hardcoded
- * made Linux, CI and cloud deploys unable to restore tenant isolation.
+ * WHY THIS EXISTS: `prisma db push` recreates tables and drops their policies,
+ * indexes and sacramental audit guards. All three SQL files must be reapplied
+ * after every push; otherwise tenant isolation or the sacramental safeguards
+ * may be absent. The previous script hardcoded a Windows psql path and could
+ * not run on Linux or CI.
  *
  * psql discovery order:
  *   1. $PSQL_BIN            (explicit override)
@@ -177,7 +178,7 @@ console.log(`apply-rls: ${psql} ${connArgs.join(' ')} ${files.join(' ')}`);
 // One psql invocation per file — several psql builds accept only a single -f
 // and, worse, silently fall back to reading STDIN (a hang) when a second -f is
 // present. Sequential files with ON_ERROR_STOP keep the documented order:
-/// 001-rls.sql, 002-indexes.sql, then 003-sacrament-security.sql.
+// 001-rls.sql, 002-indexes.sql, then 003-sacrament-security.sql.
 for (const file of files) {
   const res = spawnSync(psql, [...connArgs, '-f', file], {
     stdio: 'inherit',
