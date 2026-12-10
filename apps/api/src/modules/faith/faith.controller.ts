@@ -84,6 +84,7 @@ const LOG_STATUSES = Object.values(ServiceLogStatus);
 export class CreateSacramentDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(64)
   studentId!: string;
 
   @IsIn(SACRAMENT_TYPES as unknown as string[])
@@ -96,6 +97,7 @@ export class CreateSacramentDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   date?: string;
 
   @IsOptional()
@@ -116,18 +118,22 @@ export class UpdateSacramentDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(160)
   churchName?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   date?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(160)
   officiant?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   notes?: string;
 }
 
