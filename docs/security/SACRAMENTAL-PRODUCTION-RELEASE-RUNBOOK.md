@@ -13,7 +13,7 @@ The current implementation and isolated validation establish the following:
 - The API currently receives a keyring through server-side environment variables: `SACRAMENT_DATA_ENCRYPTION_KEYS` and `SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID`. Each key is canonical base64 for exactly 32 random bytes; key IDs must match `[A-Za-z0-9._-]{1,64}`.
 - The application does **not** currently call a KMS/HSM, unwrap keys from a managed key service, or manage key custody, escrow, recovery or rotation scheduling. Key material is available to the API process from its environment.
 - One configured keyring and active key ID apply to an API environment. Campus ID is authenticated in the ciphertext and included in blind-index derivation, but the implementation does not currently provision a separate cryptographic keyring per campus. The school/network security owner must explicitly accept this environment-wide key scope or require a separately reviewed per-campus key design before production.
-- The application role is restricted by tenant RLS. The sacramental audit triggers reject application-role UPDATE/DELETE/TRUNCATE attempts, but a sufficiently privileged database owner can disable or replace those triggers. This is not a cryptographic tamper-evident audit service.
+- The application role is restricted by tenant RLS and must not own `AuditLog`, hold table DDL privileges, or inherit a role able to alter that table. The separate migration/database-owner identity retains table ownership. CI checks that the runtime role cannot disable the sacramental trigger and that UPDATE/DELETE/TRUNCATE attempts are blocked. A sufficiently privileged database owner can still disable or replace those triggers. This is not a cryptographic tamper-evident audit service.
 - Only FFC is currently authorized for individual sacramental-record endpoints and sacramental summary disclosure. Student and parent self-service do not return sacramental details. This is the implemented technical boundary, not an approved school disclosure policy.
 - Certificate/document storage and a school-approved retention/deletion schedule are not delivered by this change.
 
@@ -32,6 +32,7 @@ Every item below must have an accountable owner, evidence and explicit approval.
 | Student/guardian disclosure policy | Written, approved policy and role/purpose matrix | BLOCKED |
 | Retention, correction and deletion | Approved schedule, legal-hold handling and backup-expiry rules | BLOCKED |
 | Certificate/document storage | Approved restricted-storage design and access/deletion tests | BLOCKED |
+| Runtime database role separation | API role is not owner of `AuditLog`, has no table DDL rights or inherited role that can disable/replace audit triggers; separate migration/table-owner identity | BLOCKED |
 | Independent audit protection | Independent, access-separated audit retention, alerting and review procedure | BLOCKED |
 | Database rollout and rollback | Reviewed migration, backup/restore evidence, rehearsed backfill and rollback plan | BLOCKED |
 | Production change authorization | Named approvers, maintenance window and signed go/no-go record | BLOCKED |
