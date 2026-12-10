@@ -36,14 +36,14 @@ The API expects two server-only environment variables:
 - `SACRAMENT_DATA_ENCRYPTION_KEYS`: JSON object mapping key IDs to canonical base64 values for exactly 32 random bytes.
 - `SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID`: the key ID used for new encryption and new blind-index hashes.
 
-Example shape only (the value below is a disposable CI test key, **not a production secret**):
+Example shape only; the literal below is a public synthetic test fixture and is rejected in production. GitHub Actions generates a new random key for each disposable run:
 
 ```text
 SACRAMENT_DATA_ENCRYPTION_KEYS={"ci-test-v1":"YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="}
 SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID=ci-test-v1
 ```
 
-For any real environment, create a new cryptographically random 32-byte key (for example, from an approved secret-generation tool), store it in the hosting platform’s server-side Secret store, and never commit it to Git, expose it with a `NEXT_PUBLIC_*` variable, or reuse the CI key. The active key ID is metadata; the key material is secret.
+For any real environment, create a new cryptographically random 32-byte key (for example, from an approved secret-generation tool), store it in the hosting platform’s server-side Secret store, and never commit it to Git, expose it with a `NEXT_PUBLIC_*` variable, or reuse a test key. The active key ID is metadata; the key material is secret. Each GitHub Actions job creates its own random, run-scoped key in the runner environment and does not use the published sample value.
 
 The current implementation reads key material from the application environment. It does not yet integrate an external KMS/HSM, envelope-key service, or managed key lifecycle service. Approval of the key custodian, access policy, backup/recovery process, and rotation cadence is required before production use.
 
