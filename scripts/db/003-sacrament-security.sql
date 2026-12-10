@@ -22,9 +22,9 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
   -- Only a superuser may bypass the append-only guard for controlled
-  -- database maintenance. Do not grant this bypass to the table owner:
-  -- some deployments use the application role as table owner, and that role
-  -- must still be unable to alter or delete sacramental audit entries.
+  -- database maintenance. The runtime application role must not own AuditLog:
+  -- table ownership permits ALTER TABLE and trigger disabling. Keep ownership
+  -- with a separate migration/database-owner identity.
   IF EXISTS (
        SELECT 1 FROM pg_roles
        WHERE rolname = current_user AND rolsuper
