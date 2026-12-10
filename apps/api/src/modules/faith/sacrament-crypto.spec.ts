@@ -1,8 +1,10 @@
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { ServiceUnavailableException } from '@nestjs/common';
 import {
   decryptSacramentData,
   encryptSacramentData,
   getSacramentEnvelopeKeyId,
+  getSacramentEnvelopeVersion,
   getSacramentStudentLookupHashes,
   type SacramentPayload,
 } from './sacrament-crypto';
@@ -23,6 +25,28 @@ const payload: SacramentPayload = {
   officiant: 'Private Officiant',
   notes: 'Private formation note',
 };
+
+function encryptLegacyV1(payload: SacramentPayload, recordContext: typeof context): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from('a'.repeat(32)), iv);
+  cipher.setAAD(Buffer.from(
+    `i-learn:sacrament-record:v1\0${recordContext.id}\0${recordContext.campusId}`,
+    'utf8',
+  ));
+  const ciphertext = Buffer.concat([
+    cipher.update(JSON.stringify(payload), 'utf8'),
+    cipher.final(),
+  ]);
+  return JSON.stringify({
+    v: 1,
+    alg: 'aes-256-gcm',
+    kid: 'v1',
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    ciphertext: ciphertext.toString('base64'),
+  });
+}
+
 
 describe('sacramental field encryption', () => {
   beforeEach(() => {
@@ -47,7 +71,30 @@ describe('sacramental field encryption', () => {
     expect(encryptedData).not.toContain(payload.officiant);
     expect(encryptedData).not.toContain(payload.notes);
     expect(getSacramentEnvelopeKeyId(encryptedData)).toBe('v1');
+    expect(getSacramentEnvelopeVersion(encryptedData)).toBe(2);
     expect(decryptSacramentData({ ...context, encryptedData })).toEqual(payload);
+  });
+
+
+  it('continues to decrypt v1 records so the guarded backfill can upgrade them', () => {
+    const encryptedData = encryptLegacyV1(payload, context);
+    expect(getSacramentEnvelopeKeyId(encryptedData)).toBe('v1');
+    expect(getSacramentEnvelopeVersion(encryptedData)).toBe(1);
+    expect(decryptSacramentData({ ...context, encryptedData })).toEqual(payload);
+  });
+
+  it('authenticates the key id metadata even when two key ids contain the same key bytes', () => {
+    process.env.SACRAMENT_DATA_ENCRYPTION_KEYS = JSON.stringify({
+      v1: keyV1,
+      v1alias: keyV1,
+    });
+    const encryptedData = encryptSacramentData(payload, context);
+    const envelope = JSON.parse(encryptedData);
+    envelope.kid = 'v1alias';
+    expect(() => decryptSacramentData({
+      ...context,
+      encryptedData: JSON.stringify(envelope),
+    })).toThrow('authenticated decryption');
   });
 
   it('uses a fresh nonce for identical payloads and record context', () => {
