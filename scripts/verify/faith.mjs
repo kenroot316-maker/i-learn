@@ -255,7 +255,8 @@ async function main() {
     auditMutationError || 'update was not rejected');
 
   // TRUNCATE is not covered by row-level triggers. Exercise its statement-level
-  // guard only against the explicitly named disposable loopback CI databases.
+  // guard and the runtime role's DDL boundary only against the explicitly named
+  // disposable loopback CI databases.
   const auditProbeHost = (process.env.PGHOST ?? '').toLowerCase();
   const auditProbeDatabase = process.env.PGDATABASE ?? '';
   const auditProbeAllowed =
@@ -282,9 +283,30 @@ async function main() {
     } catch (error) {
       auditTruncateError = String(error?.stderr ?? error?.message ?? error);
     }
-    check('AuditLog TRUNCATE is blocked even when the runtime role owns the table',
+    check('AuditLog TRUNCATE is blocked through the runtime role',
       auditTruncateError.includes('sacramental audit records are append-only'),
       auditTruncateError || 'TRUNCATE was not rejected');
+
+    let auditDdlError = '';
+    try {
+      const psql = process.env.PSQL_BIN || process.env.PSQL || 'psql';
+      execFileSync(psql, [
+        '-X', '-v', 'ON_ERROR_STOP=1', '-c',
+        'ALTER TABLE "AuditLog" DISABLE TRIGGER sacrament_audit_append_only;',
+      ], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PGUSER: process.env.APP_DB_USER || 'aass_app',
+          PGPASSWORD: process.env.APP_DB_PASSWORD || 'aass_app_pw',
+        },
+      });
+    } catch (error) {
+      auditDdlError = String(error?.stderr ?? error?.message ?? error);
+    }
+    check('runtime database role cannot disable the sacramental audit trigger',
+      /must be owner of table|must be owner/i.test(auditDdlError),
+      auditDdlError || 'trigger-disable DDL unexpectedly succeeded');
   } else {
     console.log('  SKIP  AuditLog TRUNCATE probe is restricted to disposable loopback GitHub Actions databases.');
   }
