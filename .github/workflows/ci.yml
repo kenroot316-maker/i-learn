@@ -18,20 +18,28 @@ concurrency:
 jobs:
   verify:
     name: Typecheck, API tests, and production builds
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 30
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
-          cache: npm
+          package-manager-cache: false
+
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
 
       - name: Install locked dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-fund
 
       - name: Report npm security advisories (non-blocking)
         run: |
@@ -90,12 +98,9 @@ jobs:
   browser-and-feature-integration:
     name: Seeded PostgreSQL, API feature matrices, and real-browser checks
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 60
-    services:
-      postgres:
-        image: postgres:17
-        env:
+    env:
           POSTGRES_DB: ilearn_test
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -114,7 +119,6 @@ jobs:
       PGDATABASE: ilearn_test
       PGUSER: postgres
       PGPASSWORD: postgres
-      PSQL: /usr/bin/psql
       DB: ilearn_test
       DB_USER: postgres
       DB_HOST: localhost
@@ -128,21 +132,40 @@ jobs:
       UPLOAD_DIR: /tmp/ilearn-ci-uploads
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
-          cache: npm
+          package-manager-cache: false
+
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
 
       - name: Install locked dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-fund
 
-      - name: Install PostgreSQL client
+      - name: Reuse cached user-space PostgreSQL 17 binaries
+        run: bash scripts/ci/ensure-postgres.sh
+
+      - name: Initialize disposable PostgreSQL 17
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          set -euo pipefail
+          : "${PG_BIN_DIR:?PostgreSQL cache step did not export PG_BIN_DIR}"
+          : "${PG_INSTALL_DIR:?PostgreSQL cache step did not export PG_INSTALL_DIR}"
+          DATA_DIR="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          initdb --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
+          pg_ctl --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
+          createdb --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
+          pg_isready --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
+          echo "PGDATA=$DATA_DIR" >> "$GITHUB_ENV"
 
       - name: Create separate ephemeral migration and runtime database roles
         shell: bash
@@ -246,8 +269,8 @@ jobs:
         id: chrome
         uses: browser-actions/setup-chrome@v2
         with:
-          chrome-version: stable
-          install-dependencies: true
+          chrome-version: 159.0.8154.59
+          install-dependencies: false
 
       - name: Ensure browser route coverage list is complete
         run: node scripts/verify/browser-pass/coverage.mjs
@@ -355,3 +378,11 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 3
+
+      - name: Stop disposable PostgreSQL
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${PGDATA:-}" ] && command -v pg_ctl >/dev/null 2>&1; then
+            pg_ctl --pgdata="$PGDATA" --mode=fast --wait stop || true
+          fi

@@ -47,6 +47,8 @@ A successful clone rehearsal is not production approval. The final DDL, ownershi
 
 ## Code validation in this PR
 
+The workflow reuses the already-registered Linux/WSL self-hosted runner labelled sfc-laptop-backend (i-learn-wsl-laptop) and its verified PostgreSQL 17/npm caches. It does not re-register the runner or alter its service configuration. Runner-host integrity remains a separate release gate.
+
 Disposable CI creates separate ephemeral aass_migrator and aass_app roles and runs:
 - schema push and seed through the dedicated migration connection;
 - RLS/index application through the same verified identity;
