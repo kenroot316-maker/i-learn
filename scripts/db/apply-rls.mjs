@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Portable `npm run db:rls` — applies the Row-Level Security policies and the
- * partial unique indexes that live outside the Prisma schema language.
+ * Portable `npm run db:rls` — applies Row-Level Security policies, partial
+ * unique indexes and sacramental audit safeguards that live outside Prisma.
  *
  * WHY THIS EXISTS: `prisma db push` recreates tables and drops their policies
- * and the partial unique indexes, so both files must be re-applied after every
- * push. The previous script hardcoded a Windows psql path (C:/pgsql/...), which
+ * indexes and sacramental audit guards, so all three SQL files must be
+ * be re-applied after every push. The previous script hardcoded
  * made Linux, CI and cloud deploys unable to restore tenant isolation.
  *
  * psql discovery order:
@@ -26,7 +26,7 @@
  *
  *   1. install a postgresql client (one package, no server needed);
  *   2. point PSQL_BIN at a psql binary that already exists on disk;
- *   3. run the two SQL files through ANY SQL console (psql elsewhere,
+ *   3. run all three SQL files through ANY SQL console (psql elsewhere,
  *      Neon's SQL editor, pgAdmin, DBeaver) — the files are plain SQL and
  *      idempotent, so "somewhere, somehow, in order" is all that matters.
  *
@@ -147,7 +147,7 @@ function findPsql() {
 const psql = findPsql();
 if (!psql) {
   console.error(
-    'apply-rls: psql not found — cannot apply 001-rls.sql / 002-indexes.sql.\n' +
+    'apply-rls: psql not found — cannot apply 001-rls.sql / 002-indexes.sql / 003-sacrament-security.sql.\n' +
       '\n' +
       'Tenant isolation and the sacramental audit safeguards are NOT armed until all three files run. Pick ONE option:\n' +
       '\n' +
@@ -160,11 +160,12 @@ if (!psql) {
       '       PSQL_BIN=/usr/lib/postgresql/17/bin/psql npm run db:rls\n' +
       '       PSQL_BIN="C:/Program Files/PostgreSQL/17/bin/psql.exe" npm run db:rls\n' +
       '\n' +
-      '  3. Run the two files through ANY SQL console — another machine\'s psql,\n' +
+      '  3. Run all three files through ANY SQL console — another machine\'s psql,\n' +
       '     the Neon console (Console → SQL Editor), pgAdmin, DBeaver — IN THIS ORDER:\n' +
       `       ${files[0]}   (RLS policies)\n` +
       `       ${files[1]}   (partial unique indexes)\n` +
-      '     Both are idempotent and plain SQL; run them against the SAME database\n' +
+      `       ${files[2]}   (sacramental encryption columns and append-only audit guards)\n` +
+      '     All three are idempotent and plain SQL; run them against the SAME database\n' +
       '     the API uses (PGDATABASE/PGDATABASE url), as its owner, and stop on the\n' +
       '     first error. Preview exactly what would run with:\n' +
       '       node scripts/db/apply-rls.mjs --dry-run\n',
@@ -176,7 +177,7 @@ console.log(`apply-rls: ${psql} ${connArgs.join(' ')} ${files.join(' ')}`);
 // One psql invocation per file — several psql builds accept only a single -f
 // and, worse, silently fall back to reading STDIN (a hang) when a second -f is
 // present. Sequential files with ON_ERROR_STOP keep the documented order:
-// 001-rls.sql must succeed before 002-indexes.sql runs.
+/// 001-rls.sql, 002-indexes.sql, then 003-sacrament-security.sql.
 for (const file of files) {
   const res = spawnSync(psql, [...connArgs, '-f', file], {
     stdio: 'inherit',
