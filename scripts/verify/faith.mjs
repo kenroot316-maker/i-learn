@@ -207,6 +207,16 @@ async function main() {
     !storageParts[8].includes('CI Faith Formation Officer') &&
     !storageParts[8].includes('Synthetic integration fixture only.'));
 
+  const oversizedUpdate = await call(ffc.accessToken,
+    `/faith/sacraments/${encodeURIComponent(sacrament.id)}`, {
+      method: 'PATCH',
+      body: { notes: 'x'.repeat(501) },
+    });
+  check('FFC cannot store sacramental notes beyond the 500-character limit',
+    oversizedUpdate.status === 400,
+    `received ${oversizedUpdate.status}: ${message(oversizedUpdate)}`);
+
+
   // Exercise immutability as the restricted runtime role, with the campus
   // context set exactly as it is for a tenant-scoped API request.
   let auditMutationError = '';
