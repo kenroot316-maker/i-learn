@@ -28,6 +28,9 @@ jobs:
       PGPASSWORD: postgres
       API_BASE: http://127.0.0.1:4000/v1
       UPLOAD_DIR: /tmp/ilearn-faith-privacy-uploads
+      # Synthetic disposable-CI key only; never reuse in Preview or production.
+      SACRAMENT_DATA_ENCRYPTION_KEYS: '{"ci-test-v1":"YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="}'
+      SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID: ci-test-v1
 
     steps:
       - name: Check out source
