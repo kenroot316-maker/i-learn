@@ -23,6 +23,7 @@ describe('UsersController session generation', () => {
   const prisma = {
     user: {
       findUnique: jest.fn(),
+      findMany: jest.fn(),
       update: jest.fn(),
       findUniqueOrThrow: jest.fn(),
     },
@@ -39,6 +40,7 @@ describe('UsersController session generation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.user.findUnique.mockResolvedValue({ ...target });
+    prisma.user.findMany.mockResolvedValue([]);
     prisma.user.update.mockResolvedValue({ ...target, active: false, sessionGeneration: 1 });
     prisma.user.findUniqueOrThrow.mockResolvedValue({
       ...target,
@@ -48,6 +50,26 @@ describe('UsersController session generation', () => {
     });
     audit.write.mockResolvedValue(undefined);
     controller = new UsersController(prisma as never, audit as never);
+  });
+
+
+  it('keeps the default user directory page bounded at 300 rows', async () => {
+    await controller.list({}, { user: admin } as never);
+
+    expect(prisma.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      take: 300,
+      skip: 0,
+      orderBy: [{ active: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+    }));
+  });
+
+  it('uses the requested bounded page size and offset', async () => {
+    await controller.list({ take: 75, skip: 225 }, { user: admin } as never);
+
+    expect(prisma.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      take: 75,
+      skip: 225,
+    }));
   });
 
   it('increments the session generation when an administrator deactivates an account', async () => {
