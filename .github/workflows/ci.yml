@@ -75,6 +75,9 @@ jobs:
       - name: Build shared workspace before type resolution
         run: node scripts/build-shared.js
 
+      - name: Test migration identity guard
+        run: node --test scripts/db/__tests__/migration-identity-guard.test.mjs
+
       - name: Typecheck all workspaces
         run: npm run typecheck
 
@@ -141,37 +144,51 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-client
 
-      - name: Prepare schema in disposable CI database
-        run: npm run db:push --workspace apps/api
-
-      - name: Seed demo tenants in disposable CI database
-        run: npm run db:seed --workspace apps/api
-
-      - name: Create a least-privilege runtime database role
+      - name: Create separate ephemeral migration and runtime database roles
+        shell: bash
         run: |
-          # Prisma accepts ?schema=public; libpq's psql URI parser does not.
-          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
-          DO $$
-          BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
-              CREATE ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
-                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-            END IF;
-          END $$;
-          ALTER ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          set -euo pipefail
+          MIGRATOR_PASSWORD="$(openssl rand -hex 24)"
+          APP_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$MIGRATOR_PASSWORD"
+          echo "::add-mask::$APP_PASSWORD"
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" \
+            -v ON_ERROR_STOP=1 \
+            -v migrator_password="$MIGRATOR_PASSWORD" \
+            -v app_password="$APP_PASSWORD" <<'SQL'
+          CREATE ROLE aass_migrator LOGIN PASSWORD :'migrator_password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+          CREATE ROLE aass_app LOGIN PASSWORD :'app_password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+          ALTER DATABASE ilearn_test OWNER TO aass_migrator;
+          ALTER SCHEMA public OWNER TO aass_migrator;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
           GRANT CONNECT ON DATABASE ilearn_test TO aass_app;
           GRANT USAGE ON SCHEMA public TO aass_app;
-          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO aass_app;
-          GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO aass_app;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+          ALTER DEFAULT PRIVILEGES FOR ROLE aass_migrator IN SCHEMA public
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+          ALTER DEFAULT PRIVILEGES FOR ROLE aass_migrator IN SCHEMA public
             GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
           SQL
+          MIGRATION_DATABASE_URL="postgresql://aass_migrator:${MIGRATOR_PASSWORD}@127.0.0.1:5432/ilearn_test?schema=public"
+          {
+            echo "MIGRATION_DATABASE_URL=$MIGRATION_DATABASE_URL"
+            echo "MIGRATION_DB_USER=aass_migrator"
+            echo "APP_DB_USER=aass_app"
+            echo "APP_DB_PASSWORD=$APP_PASSWORD"
+          } >> "$GITHUB_ENV"
 
-      - name: Apply tenant RLS policies and indexes
+      - name: Prepare schema as the dedicated migration role
+        run: npm run db:push --workspace apps/api
+
+      - name: Seed synthetic tenants as the dedicated migration role
+        run: npm run db:seed --workspace apps/api
+
+      - name: Apply tenant RLS policies and indexes as the verified migration role
         run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+
+      - name: Verify migration/runtime database role boundary
+        run: node scripts/verify/database-role-boundary.mjs
 
       - name: Verify admission-table RLS denies cross-campus access
         run: node scripts/verify/admissions-rls.mjs
@@ -183,9 +200,9 @@ jobs:
 
       - name: Start API using the non-owner RLS-enforced database role
         env:
+          MIGRATION_DATABASE_URL: ""
           NODE_ENV: production
           PORT: "4000"
-          DATABASE_URL: postgresql://aass_app:aass_app_pw@127.0.0.1:5432/ilearn_test?schema=public
           JWT_SECRET: ci-only-ilearn-jwt-secret-never-used-in-deployments-2026
           MEDIA_SIGNING_SECRET: ci-only-ilearn-media-signing-secret-never-used-in-deployments
           ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
@@ -194,6 +211,7 @@ jobs:
           STORAGE_DRIVER: disk
           UPLOAD_DIR: /tmp/ilearn-ci-uploads
         run: |
+          export DATABASE_URL="postgresql://${APP_DB_USER}:${APP_DB_PASSWORD}@127.0.0.1:5432/ilearn_test?schema=public"
           mkdir -p "$UPLOAD_DIR"
           npm run start --workspace apps/api > /tmp/ilearn-api.log 2>&1 &
           echo $! > /tmp/ilearn-api.pid

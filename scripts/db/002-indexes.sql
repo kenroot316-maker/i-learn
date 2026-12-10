@@ -1,11 +1,10 @@
--- Partial unique indexes — the constraints Prisma's schema language cannot express.
+-- Partial unique indexes — constraints Prisma's schema language cannot express.
 --
--- Applied in the same psql invocation as 001-rls.sql (root package.json `db:rls`
--- passes both with two -f arguments, in this order), and for the same reason:
--- `prisma db push` recreates tables and drops everything that lives outside the
--- schema file. Re-run `npm run db:rls` after every push.
---
--- Everything here is IDEMPOTENT (IF NOT EXISTS), so re-running is safe.
+-- Apply through scripts/db/apply-rls.mjs after the identity guard. The script
+-- runs this file after 001-rls.sql using the direct migration connection.
+-- prisma db push recreates tables and drops policies/indexes; reapply both
+-- files after any approved schema push. All statements are idempotent.
+
 
 -- ---------------------------------------------------------------------------
 -- AttendanceSession — one roll-call window per class per day

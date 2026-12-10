@@ -1,90 +1,103 @@
 /**
- * Neon-safe RLS applier — runs scripts/db/001-rls.sql + 002-indexes.sql
- * against a remote Postgres (Neon) WITHOUT psql (Neon needs SCRAM, the sandbox
- * shim only speaks trust/md5/cleartext).
- *
- * How: splits each file into individual statements with a dollar-quote-aware
- * scanner (DO $$…$$ blocks stay whole), then executes them one-by-one through
- * Prisma's $executeRawUnsafe over the POOLED Neon URL (pgbouncer=true → simple
- * protocol — no prepared-statement clashes).
- *
- * Usage:
- *   DATABASE_URL='postgresql://…neon…/neondb?sslmode=require&pgbouncer=true' \
- *     node scripts/db/apply-rls-neon.mjs
- *
- * Idempotent: both SQL files are idempotent by design (IF EXISTS / DO guards).
- * Run AFTER prisma db push + seed. Order: push → seed → THIS → deploy.
+ * Apply RLS policies and indexes with a direct Neon migration connection.
+ * Never fall back to the pooled runtime DATABASE_URL.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Pool } from 'pg';
+import { assertSafeMigrationIdentity } from './migration-identity-guard.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-
-if (!process.env.DATABASE_URL || !process.env.DATABASE_URL.startsWith('postgresql')) {
-  console.error('apply-rls-neon: set DATABASE_URL to the Neon pooled connection string.');
+const migrationUrl = process.env.MIGRATION_DATABASE_URL;
+if (!migrationUrl) {
+  console.error('apply-rls-neon: set MIGRATION_DATABASE_URL to the direct Neon migration connection.');
+  process.exit(1);
+}
+let parsed;
+try {
+  parsed = new URL(migrationUrl);
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) throw new Error('unsupported protocol');
+} catch {
+  console.error('apply-rls-neon: MIGRATION_DATABASE_URL is not a valid PostgreSQL URL.');
+  process.exit(1);
+}
+if (parsed.hostname.includes('-pooler.') || parsed.searchParams.get('pgbouncer') === 'true') {
+  console.error('apply-rls-neon: a direct Neon migration endpoint is required; pooled runtime URLs are refused.');
+  process.exit(1);
+}
+if (parsed.hostname.endsWith('.neon.tech') && parsed.searchParams.get('sslmode') !== 'require') {
+  console.error('apply-rls-neon: Neon migration connections must require TLS (sslmode=require).');
   process.exit(1);
 }
 
-/** Split SQL text into statements; $-quoted blocks (DO $$…$$) stay intact. */
+/** Keep DO $$ ... $$ blocks intact while separating ordinary SQL statements. */
 function splitStatements(sql) {
-  const out = [];
+  const statements = [];
   let current = '';
-  let inDollar = false;
-  for (let i = 0; i < sql.length; i += 1) {
-    const two = sql.slice(i, i + 2);
-    if (two === '$$') {
-      inDollar = !inDollar;
+  let inDollarBlock = false;
+  for (let index = 0; index < sql.length; index += 1) {
+    const pair = sql.slice(index, index + 2);
+    if (pair === '$$') {
+      inDollarBlock = !inDollarBlock;
       current += '$$';
-      i += 1;
+      index += 1;
       continue;
     }
-    if (two === '--' && !inDollar) {
-      while (i < sql.length && sql[i] !== '\n') i += 1;
+    if (pair === '--' && !inDollarBlock) {
+      while (index < sql.length && sql[index] !== '\n') index += 1;
       current += '\n';
       continue;
     }
-    if (sql[i] === ';' && !inDollar) {
-      if (current.trim()) out.push(current.trim());
+    if (sql[index] === ';' && !inDollarBlock) {
+      if (current.trim()) statements.push(current.trim());
       current = '';
       continue;
     }
-    current += sql[i];
+    current += sql[index];
   }
-  if (current.trim()) out.push(current.trim());
-  return out;
+  if (current.trim()) statements.push(current.trim());
+  return statements;
 }
 
-const { PrismaClient } = await import('@prisma/client').then((m) => m);
-const prisma = new PrismaClient();
-
-const files = ['scripts/db/001-rls.sql', 'scripts/db/002-indexes.sql'];
+const poolUrl = new URL(migrationUrl);
+poolUrl.searchParams.delete('schema');
+const pool = new Pool({ connectionString: poolUrl.toString(), max: 1 });
 let applied = 0;
 try {
-  for (const file of files) {
-    const full = path.join(root, file);
-    const statements = splitStatements(readFileSync(full, 'utf8'));
-    console.log(`apply-rls-neon: ${file} → ${statements.length} statement(s)`);
-    for (const statement of statements) {
-      const label = statement.replace(/\s+/g, ' ').slice(0, 72);
-      try {
-        await prisma.$executeRawUnsafe(statement);
-        applied += 1;
-      } catch (err) {
-        console.error(`apply-rls-neon: FAILED on: ${label}…`);
-        throw err;
+  const client = await pool.connect();
+  try {
+    const result = await assertSafeMigrationIdentity(client);
+    console.log('apply-rls-neon: verified migration identity ' + result.migrationRole);
+    const files = ['scripts/db/001-rls.sql', 'scripts/db/002-indexes.sql'];
+    for (const file of files) {
+      const statements = splitStatements(readFileSync(path.join(root, file), 'utf8'));
+      console.log('apply-rls-neon: ' + file + ' -> ' + statements.length + ' statements');
+      for (const statement of statements) {
+        const label = statement.replace(/\s+/g, ' ').slice(0, 72);
+        try {
+          await client.query(statement);
+          applied += 1;
+        } catch (error) {
+          console.error('apply-rls-neon: failed on ' + label + '...');
+          throw error;
+        }
       }
     }
+    const resultCount = await client.query(
+      "SELECT count(*)::int AS count FROM pg_policies WHERE schemaname = 'public'",
+    );
+    const count = Number(resultCount.rows[0]?.count ?? 0);
+    console.log('apply-rls-neon: ' + applied + ' statements applied; public policy count = ' + count);
+    if (count < 43) throw new Error('Expected at least 43 public RLS policies; stop and inspect the migration result.');
+  } finally {
+    client.release();
   }
-  const [{ count }] = await prisma.$queryRawUnsafe(
-    `SELECT count(*)::int AS count FROM pg_policies WHERE schemaname = 'public'`,
-  );
-  console.log(`apply-rls-neon: ${applied} statements applied — pg_policies now: ${count}`);
-  if (Number(count) < 43) {
-    console.error('apply-rls-neon: expected ≥43 policies — verify before deploying.');
-    process.exit(1);
-  }
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
 } finally {
-  await prisma.$disconnect();
+  await pool.end();
 }
+if (process.exitCode) process.exit(process.exitCode);
 console.log('apply-rls-neon: DONE');

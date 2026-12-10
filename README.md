@@ -24,18 +24,21 @@ enterprise-school-system/
 
 ## Quickstart
 
-**Path A — Docker (standard):**
+**Path A — Docker (standard):** The first database volume initialization creates separate migration and runtime logins.
 
 ```bash
 docker compose up -d                 # postgres, redis, nats, minio, mailpit
 npm install
-npm run db:push                      # prisma db push (creates schema)
-npm run db:rls                       # apply Row-Level Security policies
-npm run db:seed                      # demo org, 2 campuses, users, students
-npm run dev                          # API :4000 + Web :3000
+export MIGRATION_DATABASE_URL='postgresql://aass_migrator:aass_migrator_pw@localhost:5432/aass?schema=public'
+npm run db:push                      # schema changes use the migration role
+npm run db:seed                      # synthetic demo records; never production
+npm run db:rls                       # guarded RLS policy and index application
+export DATABASE_URL='postgresql://aass_app:aass_app_pw@localhost:5432/aass?schema=public'
+unset MIGRATION_DATABASE_URL
+npm run dev                          # API :4000 + Web :3000 (runtime identity only)
 ```
 
-**Path B — no Docker (the path verified on this machine):** any local PostgreSQL 16 with a non-superuser owner role works. Create the `aass` DB, run `docker/postgres/init/01-app-user.sql` as superuser (creates the `aass_app` role that RLS binds to), then `db:push` / `db:rls` / `db:seed` / `npm run dev` as above with `DATABASE_URL` pointing at it.
+**Path B — existing PostgreSQL database:** do not assume the Docker init script will modify an existing database or volume. First inventory schema ownership and grants on a disposable copy, then complete a separately reviewed role migration. Do not delete an existing Docker volume. Keep the API runtime URL separate from MIGRATION_DATABASE_URL; the runtime login must not own schema objects or be a member of the migration role.
 
 **Sign in** at http://localhost:3000 — `registrar@aass.local` or `superadmin@aass.local`, password `ChangeMe_123`. The dashboard lists campuses (switch tenant via header `x-tenant-id`), shows the **M11 Faith Formation toggle ON for hr-main (Catholic) and OFF for hr-north (non-Catholic)**, and lets you enroll students scoped to the active campus.
 
