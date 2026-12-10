@@ -3,7 +3,7 @@ name: Sacramental Data Privacy QA
 on:
   pull_request:
     branches:
-      - test/11-role-tenant-qa
+      - main
   workflow_dispatch:
 
 permissions:
