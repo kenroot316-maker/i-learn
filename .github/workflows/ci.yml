@@ -31,19 +31,6 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-
-      - name: Generate an ephemeral sacramental encryption key for this CI run
-        shell: bash
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const { appendFileSync } = require('node:fs');
-          const { randomBytes } = require('node:crypto');
-          const keyId = `ci-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
-          const key = randomBytes(32).toString('base64');
-          appendFileSync(process.env.GITHUB_ENV, `SACRAMENT_DATA_ENCRYPTION_KEYS=${JSON.stringify({ [keyId]: key })}\n`);
-          appendFileSync(process.env.GITHUB_ENV, `SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID=${keyId}\n`);
-          NODE
       - name: Use persistent runner-local npm cache
         shell: bash
         run: |
@@ -131,6 +118,19 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+
+      - name: Generate an ephemeral sacramental encryption key for this CI run
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const { appendFileSync } = require('node:fs');
+          const { randomBytes } = require('node:crypto');
+          const keyId = `ci-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+          const key = randomBytes(32).toString('base64');
+          appendFileSync(process.env.GITHUB_ENV, `SACRAMENT_DATA_ENCRYPTION_KEYS=${JSON.stringify({ [keyId]: key })}\n`);
+          appendFileSync(process.env.GITHUB_ENV, `SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID=${keyId}\n`);
+          NODE
       - name: Use persistent runner-local npm cache
         shell: bash
         run: |
