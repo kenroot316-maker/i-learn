@@ -105,11 +105,10 @@ jobs:
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
           ALTER DEFAULT PRIVILEGES IN SCHEMA public
             GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
-          -- Make the app role own AuditLog in this disposable database so
-          -- CI verifies that ownership cannot bypass the append-only triggers.
-          GRANT CREATE ON SCHEMA public TO aass_app;
-          ALTER TABLE "AuditLog" OWNER TO aass_app;
-          REVOKE CREATE ON SCHEMA public FROM aass_app;
+          -- Keep AuditLog owned by the separate migration/database-owner role.
+          -- Runtime DML/TRUNCATE probes are granted, but the API role must not
+          -- have table ownership or DDL privileges that could disable triggers.
+          GRANT TRUNCATE ON TABLE "AuditLog" TO aass_app;
           SQL
 
       - name: Apply tenant RLS policies
