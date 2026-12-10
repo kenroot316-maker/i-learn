@@ -11,7 +11,8 @@ import {
 } from '@nestjs/common';
 
 const ALGORITHM = 'aes-256-gcm';
-const ENVELOPE_VERSION = 1;
+export const CURRENT_SACRAMENT_ENVELOPE_VERSION = 2;
+const ENVELOPE_VERSION = CURRENT_SACRAMENT_ENVELOPE_VERSION;
 const KEY_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 export interface SacramentRecordContext {
@@ -93,11 +94,24 @@ function loadKeyRing(): KeyRing {
   return { activeKeyId, keys };
 }
 
-function aad(context: SacramentRecordContext): Buffer {
+function aad(
+  context: SacramentRecordContext,
+  envelopeVersion: number,
+  keyId: string,
+  algorithm: string,
+): Buffer {
   if (!context.id || !context.campusId) {
     throw new InternalServerErrorException('Sacramental encryption context is incomplete.');
   }
-  return Buffer.from(`i-learn:sacrament-record:v1\0${context.id}\0${context.campusId}`, 'utf8');
+  if (envelopeVersion === 1) {
+    // Backward compatibility for ciphertext created before envelope metadata
+    // was included in the authentication context.
+    return Buffer.from(`i-learn:sacrament-record:v1\0${context.id}\0${context.campusId}`, 'utf8');
+  }
+  return Buffer.from(
+    `i-learn:sacrament-record:v2\0${context.id}\0${context.campusId}\0${keyId}\0${algorithm}`,
+    'utf8',
+  );
 }
 
 function normalizePayload(payload: SacramentPayload): SacramentPayload {
@@ -175,12 +189,25 @@ export function getActiveSacramentStudentLookupHash(
   return result;
 }
 
+export function getSacramentEnvelopeVersion(encryptedData: string | null | undefined): number | null {
+  if (!encryptedData) return null;
+  try {
+    const envelope = JSON.parse(encryptedData) as Partial<SacramentEnvelope>;
+    return (envelope.v === 1 || envelope.v === ENVELOPE_VERSION) &&
+      envelope.alg === ALGORITHM ? envelope.v : null;
+  } catch {
+    return null;
+  }
+}
+
 export function getSacramentEnvelopeKeyId(encryptedData: string | null | undefined): string | null {
   if (!encryptedData) return null;
   try {
     const envelope = JSON.parse(encryptedData) as Partial<SacramentEnvelope>;
-    return envelope.v === ENVELOPE_VERSION && envelope.alg === ALGORITHM &&
-      typeof envelope.kid === 'string' ? envelope.kid : null;
+    return getSacramentEnvelopeVersion(encryptedData) !== null &&
+      typeof envelope.kid === 'string' && KEY_ID_PATTERN.test(envelope.kid)
+      ? envelope.kid
+      : null;
   } catch {
     return null;
   }
@@ -194,7 +221,7 @@ export function encryptSacramentData(
   const normalized = normalizePayload(payload);
   const iv = randomBytes(12);
   const cipher = createCipheriv(ALGORITHM, ring.keys.get(ring.activeKeyId)!, iv);
-  cipher.setAAD(aad(context));
+  cipher.setAAD(aad(context, ENVELOPE_VERSION, ring.activeKeyId, ALGORITHM));
   const ciphertext = Buffer.concat([
     cipher.update(JSON.stringify(normalized), 'utf8'),
     cipher.final(),
@@ -248,8 +275,10 @@ export function decryptSacramentData(
   } catch {
     throw new InternalServerErrorException('A sacramental record has an invalid encrypted envelope.');
   }
-  if (envelope.v !== ENVELOPE_VERSION || envelope.alg !== ALGORITHM ||
-      typeof envelope.kid !== 'string' || !ring.keys.has(envelope.kid) ||
+  if ((envelope.v !== 1 && envelope.v !== ENVELOPE_VERSION) ||
+      envelope.alg !== ALGORITHM ||
+      typeof envelope.kid !== 'string' || !KEY_ID_PATTERN.test(envelope.kid) ||
+      !ring.keys.has(envelope.kid) ||
       typeof envelope.iv !== 'string' || typeof envelope.tag !== 'string' ||
       typeof envelope.ciphertext !== 'string') {
     throw new ServiceUnavailableException(
@@ -263,7 +292,7 @@ export function decryptSacramentData(
     const ciphertext = Buffer.from(envelope.ciphertext, 'base64');
     if (iv.length !== 12 || tag.length !== 16) throw new Error('Invalid AES-GCM envelope.');
     const decipher = createDecipheriv(ALGORITHM, ring.keys.get(envelope.kid)!, iv);
-    decipher.setAAD(aad(record));
+    decipher.setAAD(aad(record, envelope.v, envelope.kid, envelope.alg));
     decipher.setAuthTag(tag);
     const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
     return normalizePayload(JSON.parse(plaintext) as SacramentPayload);
