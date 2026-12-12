@@ -70,7 +70,16 @@ The Prisma model moves the old `studentId` column to a nullable legacy-only scal
 - creates the campus/blind-index lookup index; and
 - adds row-level triggers that reject UPDATE/DELETE of audit rows whose action starts with `sacrament.`, plus a statement-level TRUNCATE guard so bulk deletion cannot bypass the row trigger.
 
-`scripts/db/apply-rls.mjs` runs this file after the existing tenant RLS and index scripts. The trigger functions explicitly permit a PostgreSQL superuser to bypass the guard for controlled maintenance. Non-superuser UPDATE/DELETE of sacramental audit rows and TRUNCATE of the audit table are rejected while the triggers remain enabled. The runtime application role must **not** own `AuditLog`, receive table DDL or `TRUNCATE` privileges in production, or inherit a role that can alter the table; PostgreSQL table ownership permits `ALTER TABLE ... DISABLE TRIGGER`. Keep table ownership with a separate migration/database-owner identity. CI grants `TRUNCATE` only in disposable fixtures to exercise the statement trigger; CI verifies that the runtime role's DML/TRUNCATE attempts are rejected and that it cannot disable the trigger. These triggers remain defense in depth, not an immutable or cryptographic tamper-evident log: a database owner or another sufficiently privileged principal may still disable or replace them. An independent, access-separated audit destination is required for production.
+This SQL is a separate schema/security operation, not part of routine tenant-policy maintenance. The default `npm run db:rls` applies only `001-rls.sql` and `002-indexes.sql`; it does **not** alter the sacramental table or install sacramental audit triggers. Apply this file only through the explicit `--include-sacrament-security` flag (or `npm run db:rls:sacramental`) after reviewing and approving the target database and migration plan.
+
+For an isolated disposable database, the selected plan can be previewed and then applied with:
+
+```bash
+node scripts/db/apply-rls.mjs --dry-run --include-sacrament-security
+node scripts/db/apply-rls.mjs --include-sacrament-security
+```
+
+The trigger functions explicitly permit a PostgreSQL superuser to bypass the guard for controlled maintenance. Non-superuser UPDATE/DELETE of sacramental audit rows and TRUNCATE of the audit table are rejected while the triggers remain enabled. The runtime application role must **not** own `AuditLog`, receive table DDL or `TRUNCATE` privileges in production, or inherit a role that can alter the table; PostgreSQL table ownership permits `ALTER TABLE ... DISABLE TRIGGER`. Keep table ownership with a separate migration/database-owner identity. CI grants `TRUNCATE` only in disposable fixtures to exercise the statement trigger; CI verifies that the runtime role's DML/TRUNCATE attempts are rejected and that it cannot disable the trigger. These triggers remain defense in depth, not an immutable or cryptographic tamper-evident log: a database owner or another sufficiently privileged principal may still disable or replace them. An independent, access-separated audit destination is required for production.
 
 ## Legacy-data backfill
 
