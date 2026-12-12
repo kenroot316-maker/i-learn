@@ -159,29 +159,37 @@ function findPsql() {
 
 const psql = findPsql();
 if (!psql) {
-  const selectedFiles = files.map((file) => path.relative(root, file));
-  console.error(
-    `apply-rls: psql not found — cannot apply selected files: ${selectedFiles.join(', ')}.\\n` +
-      '\\n' +
-      'Tenant isolation policies/indexes are NOT applied until the selected files run. Pick ONE option:\\n' +
-      '\\n' +
-      '  1. Install the Postgres CLIENT (no server needed), then re-run the selected command:\\n' +
-      '       Debian/Ubuntu:  sudo apt-get install -y postgresql-client\\n' +
-      '       macOS:          brew install libpq && brew link --force libpq\\n' +
-      '       Windows:        EDB installer, or unzip any portable psql and use option 2.\\n' +
-      '\\n' +
-      '  2. Point PSQL_BIN at a psql binary that already exists on disk, e.g.:\\n' +
-      '       PSQL_BIN=/usr/lib/postgresql/17/bin/psql npm run db:rls\\n' +
-      '       PSQL_BIN="C:/Program Files/PostgreSQL/17/bin/psql.exe" npm run db:rls\\n' +
-      '\\n' +
-      '  3. Run the selected files through ANY SQL console — another machine\\'s psql,\\n' +
-      '     the Neon console (Console → SQL Editor), pgAdmin, DBeaver — IN THIS ORDER:\\n' +
-      files.map((file) => `       ${file}\\n`).join('') +
-      '     Files are idempotent and plain SQL; run them against the SAME database\\n' +
-      '     the API uses, as its owner, and stop on the first error.\\n' +
-      '     Preview exactly what would run with:\\n' +
-      `       node scripts/db/apply-rls.mjs --dry-run${includeSacramentSecurity ? ' --include-sacrament-security' : ''}\\n`,
-  );
+  const selectedFiles = files.map((file, index) => {
+    const label = [
+      'RLS policies',
+      'partial unique indexes',
+      'sacramental schema and append-only audit guards',
+    ][index] ?? 'SQL safeguards';
+    return `       ${path.relative(root, file)}   (${label})`;
+  });
+  const instructions = [
+    `apply-rls: psql not found — cannot apply selected files: ${files.map((file) => path.relative(root, file)).join(', ')}.`,
+    '',
+    'Tenant isolation policies/indexes are NOT applied until the selected files run. Pick ONE option:',
+    '',
+    '  1. Install the Postgres CLIENT (no server needed):',
+    '       Debian/Ubuntu:  sudo apt-get install -y postgresql-client',
+    '       macOS:          brew install libpq && brew link --force libpq',
+    '       Windows:        EDB installer, or unzip any portable psql and use option 2.',
+    '',
+    '  2. Point PSQL_BIN at a psql binary that already exists on disk, e.g.:',
+    '       PSQL_BIN=/usr/lib/postgresql/17/bin/psql npm run db:rls',
+    '       PSQL_BIN="C:/Program Files/PostgreSQL/17/bin/psql.exe" npm run db:rls',
+    '',
+    '  3. Run the selected files through ANY SQL console — another machine psql,',
+    '     the Neon console (Console → SQL Editor), pgAdmin, DBeaver — IN THIS ORDER:',
+    ...selectedFiles,
+    '     Files are idempotent and plain SQL; run them against the SAME database',
+    '     the API uses, as its owner, and stop on the first error.',
+    '     Preview exactly what would run with:',
+    `       node scripts/db/apply-rls.mjs --dry-run${includeSacramentSecurity ? ' --include-sacrament-security' : ''}`,
+  ];
+  console.error(instructions.join('\\n'));
   process.exit(1);
 }
 
