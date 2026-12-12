@@ -26,11 +26,21 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7.0.1
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version: 22
-          package-manager-cache: false
+      - name: Use runner-installed Node.js 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+          if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+            echo "::error::NVM not found at $NVM_DIR; install Node.js 22 on the self-hosted runner."
+            exit 1
+          fi
+          source "$NVM_DIR/nvm.sh"
+          nvm use --silent 22
+          node --version
+          npm --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 22) throw new Error("Node.js 22 is required");'
+          echo "$NVM_BIN" >> "$GITHUB_PATH"
       - name: Use persistent runner-local npm cache
         shell: bash
         run: |
@@ -116,11 +126,21 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7.0.1
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version: 22
-          package-manager-cache: false
+      - name: Use runner-installed Node.js 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+          if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+            echo "::error::NVM not found at $NVM_DIR; install Node.js 22 on the self-hosted runner."
+            exit 1
+          fi
+          source "$NVM_DIR/nvm.sh"
+          nvm use --silent 22
+          node --version
+          npm --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 22) throw new Error("Node.js 22 is required");'
+          echo "$NVM_BIN" >> "$GITHUB_PATH"
 
       - name: Generate an ephemeral sacramental encryption key for this CI run
         shell: bash
