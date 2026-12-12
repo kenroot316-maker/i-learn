@@ -8,6 +8,7 @@ export const RUNTIME_ROLE_NAMES = Object.freeze(['aass_app', 'i_learn_app']);
 export async function assertSafeMigrationIdentity(client) {
   const identityResult = await client.query(`
     SELECT
+      session_user AS session_role,
       current_user AS role_name,
       r.rolcanlogin,
       r.rolsuper,
@@ -45,6 +46,9 @@ export async function assertSafeMigrationIdentity(client) {
   };
 
   if (!identity) refuse('could not resolve the connected PostgreSQL role.');
+  if (identity.session_role !== identity.role_name) {
+    refuse('the migration connection must authenticate directly as its current role (session_user must equal current_user).');
+  }
   if (!identity.rolcanlogin) refuse('the migration role is not a login.');
   const forbidden = [
     identity.rolsuper && 'SUPERUSER',
@@ -80,6 +84,7 @@ export async function assertSafeMigrationIdentity(client) {
       r.rolcreaterole,
       r.rolreplication,
       r.rolbypassrls,
+      r.rolinherit,
       has_schema_privilege(r.oid, 'public', 'USAGE') AS can_use_public,
       has_schema_privilege(r.oid, 'public', 'CREATE') AS can_create_public,
       (SELECT count(*)::int
@@ -104,7 +109,11 @@ export async function assertSafeMigrationIdentity(client) {
          JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public'
           AND c.relkind IN ('r', 'p')
-          AND has_table_privilege(r.oid, c.oid, 'TRUNCATE')) AS public_tables_with_truncate,
+          AND (
+            has_table_privilege(r.oid, c.oid, 'TRUNCATE')
+            OR has_table_privilege(r.oid, c.oid, 'REFERENCES')
+            OR has_table_privilege(r.oid, c.oid, 'TRIGGER')
+          )) AS public_tables_with_extra_privileges,
       (SELECT count(*)::int
          FROM pg_class c
          JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -128,7 +137,7 @@ export async function assertSafeMigrationIdentity(client) {
       refuse('the connected role is also the application runtime role ' + runtime.rolname + '.');
     }
     if (!runtime.rolcanlogin || runtime.rolsuper || runtime.rolcreatedb ||
-        runtime.rolcreaterole || runtime.rolreplication || runtime.rolbypassrls) {
+        runtime.rolcreaterole || runtime.rolreplication || runtime.rolbypassrls || runtime.rolinherit) {
       refuse('runtime role ' + runtime.rolname + ' has unsafe PostgreSQL role attributes.');
     }
     if (!runtime.can_use_public) refuse('runtime role ' + runtime.rolname + ' lacks USAGE on public.');
@@ -139,24 +148,35 @@ export async function assertSafeMigrationIdentity(client) {
     if (Number(runtime.public_tables_missing_dml) !== 0) {
       refuse('runtime role ' + runtime.rolname + ' lacks required DML on ' + runtime.public_tables_missing_dml + ' public tables.');
     }
-    if (Number(runtime.public_tables_with_truncate) !== 0) {
-      refuse('runtime role ' + runtime.rolname + ' has TRUNCATE on ' + runtime.public_tables_with_truncate + ' public tables.');
+    if (Number(runtime.public_tables_with_extra_privileges) !== 0) {
+      refuse('runtime role ' + runtime.rolname + ' has TRUNCATE, REFERENCES or TRIGGER on ' + runtime.public_tables_with_extra_privileges + ' public tables.');
     }
     if (Number(runtime.public_sequences_missing_privileges) !== 0) {
       refuse('runtime role ' + runtime.rolname + ' lacks sequence privileges on ' + runtime.public_sequences_missing_privileges + ' public sequences.');
     }
 
-    const forward = await client.query(
-      "SELECT pg_has_role($1, $2, 'MEMBER') AS member",
-      [identity.role_name, runtime.rolname],
-    );
-    const reverse = await client.query(
-      "SELECT pg_has_role($1, $2, 'MEMBER') AS member",
-      [runtime.rolname, identity.role_name],
-    );
-    if (forward.rows?.[0]?.member || reverse.rows?.[0]?.member) {
-      refuse('migration and runtime roles must not be members of one another (' + runtime.rolname + ').');
-    }
+  }
+
+  // Reject every membership edge touching a protected login. PostgreSQL has
+  // separate INHERIT and SET membership options, so NOINHERIT alone is not
+  // enough: a runtime login may still SET ROLE to a third-party owner role.
+  const protectedRoleNames = [identity.role_name, ...runtimeRoles.map((role) => role.rolname)];
+  const membershipResult = await client.query(`
+    SELECT
+      member_record.rolname AS member_role,
+      granted_record.rolname AS granted_role
+    FROM pg_auth_members membership
+    JOIN pg_roles member_record ON member_record.oid = membership.member
+    JOIN pg_roles granted_record ON granted_record.oid = membership.roleid
+    WHERE member_record.rolname = ANY($1::text[])
+       OR granted_record.rolname = ANY($1::text[])
+    ORDER BY member_role, granted_role
+  `, [protectedRoleNames]);
+  if (membershipResult.rows?.length) {
+    const descriptions = membershipResult.rows
+      .map((row) => row.member_role + ' -> ' + row.granted_role)
+      .join(', ');
+    refuse('migration and runtime identities must not participate in any inbound or outbound role memberships: ' + descriptions + '.');
   }
 
   return {

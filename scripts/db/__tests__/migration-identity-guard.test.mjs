@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { assertSafeMigrationIdentity } from '../migration-identity-guard.mjs';
 
 const safeIdentity = {
+  session_role: 'aass_migrator',
   role_name: 'aass_migrator',
   rolcanlogin: true,
   rolsuper: false,
@@ -26,26 +27,25 @@ const safeRuntime = {
   rolcreaterole: false,
   rolreplication: false,
   rolbypassrls: false,
+  rolinherit: false,
   can_use_public: true,
   can_create_public: false,
   public_objects_owned: 0,
   public_tables_missing_dml: 0,
-  public_tables_with_truncate: 0,
+  public_tables_with_extra_privileges: 0,
   public_sequences_missing_privileges: 0,
 };
 
 function fakeClient({
   identity = safeIdentity,
   runtimeRoles = [safeRuntime],
-  memberships = new Set(),
+  roleMemberships = [],
 } = {}) {
   return {
-    async query(sql, values = []) {
+    async query(sql) {
       if (sql.includes('public_schema_owner')) return { rows: identity ? [identity] : [] };
       if (sql.includes('public_tables_missing_dml')) return { rows: runtimeRoles };
-      if (sql.includes('pg_has_role')) {
-        return { rows: [{ member: memberships.has(values[0] + '->' + values[1]) }] };
-      }
+      if (sql.includes('FROM pg_auth_members')) return { rows: roleMemberships };
       throw new Error('Unexpected SQL in guard test: ' + sql.slice(0, 80));
     },
   };
@@ -54,6 +54,15 @@ function fakeClient({
 test('accepts a separate non-privileged migration role and DML-only runtime role', async () => {
   const result = await assertSafeMigrationIdentity(fakeClient());
   assert.deepEqual(result, { migrationRole: 'aass_migrator', runtimeRoles: ['aass_app'] });
+});
+
+test('rejects a session that has SET ROLEd into the migration identity', async () => {
+  await assert.rejects(
+    assertSafeMigrationIdentity(fakeClient({
+      identity: { ...safeIdentity, session_role: 'postgres' },
+    })),
+    /authenticate directly/,
+  );
 });
 
 test('rejects missing migration role', async () => {
@@ -94,11 +103,12 @@ test('rejects a missing runtime identity', async () => {
   await assert.rejects(assertSafeMigrationIdentity(fakeClient({ runtimeRoles: [] })), /no recognized application runtime role/);
 });
 
-test('rejects runtime schema CREATE, object ownership, and TRUNCATE', async () => {
+test('rejects runtime schema CREATE, object ownership, and extra table privileges', async () => {
   for (const patch of [
     { can_create_public: true },
     { public_objects_owned: 1 },
-    { public_tables_with_truncate: 1 },
+    { public_tables_with_extra_privileges: 1 },
+    { rolinherit: true },
   ]) {
     await assert.rejects(
       assertSafeMigrationIdentity(fakeClient({ runtimeRoles: [{ ...safeRuntime, ...patch }] })),
@@ -119,11 +129,20 @@ test('rejects runtime roles missing DML or sequence privileges', async () => {
   }
 });
 
-test('rejects role membership in either direction', async () => {
-  await assert.rejects(
-    assertSafeMigrationIdentity(fakeClient({
-      memberships: new Set(['aass_migrator->aass_app']),
-    })),
-    /must not be members/,
-  );
+test('rejects every inbound or outbound membership touching a protected login', async () => {
+  const cases = [
+    // The migration login must not be able to SET ROLE into a separate owner.
+    [{ member_role: 'aass_migrator', granted_role: 'i_learn_owner' }],
+    // INHERIT FALSE does not prevent SET ROLE when SET is granted.
+    [{ member_role: 'aass_app', granted_role: 'i_learn_owner' }],
+    // No other login may be granted a path to assume either protected login.
+    [{ member_role: 'deployment_user', granted_role: 'aass_migrator' }],
+    [{ member_role: 'deployment_user', granted_role: 'aass_app' }],
+  ];
+  for (const roleMemberships of cases) {
+    await assert.rejects(
+      assertSafeMigrationIdentity(fakeClient({ roleMemberships })),
+      /inbound or outbound role memberships/,
+    );
+  }
 });

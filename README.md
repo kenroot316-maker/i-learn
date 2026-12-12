@@ -38,7 +38,7 @@ unset MIGRATION_DATABASE_URL
 npm run dev                          # API :4000 + Web :3000 (runtime identity only)
 ```
 
-**Path B — existing PostgreSQL database:** do not assume the Docker init script will modify an existing database or volume. First inventory schema ownership and grants on a disposable copy, then complete a separately reviewed role migration. Do not delete an existing Docker volume. Keep the API runtime URL separate from MIGRATION_DATABASE_URL; the runtime login must not own schema objects or be a member of the migration role.
+**Path B — existing PostgreSQL database:** do not assume the Docker init script will modify an existing database or volume. First inventory schema ownership and grants on a disposable copy, then complete a separately reviewed role migration. Do not delete an existing Docker volume. Keep the API runtime URL separate from MIGRATION_DATABASE_URL; the runtime login must be NOINHERIT, must not own schema objects, and must have no inbound or outbound role membership with any other role. Migration commands also require a direct login where session_user equals current_user.
 
 **Sign in** at http://localhost:3000 — `registrar@aass.local` or `superadmin@aass.local`, password `ChangeMe_123`. The dashboard lists campuses (switch tenant via header `x-tenant-id`), shows the **M11 Faith Formation toggle ON for hr-main (Catholic) and OFF for hr-north (non-Catholic)**, and lets you enroll students scoped to the active campus.
 

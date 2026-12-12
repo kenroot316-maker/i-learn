@@ -27,6 +27,28 @@ const app = new Pool({ connectionString: appUrl.toString(), max: 2 });
 let passed = 0;
 const failures = [];
 
+const migrationRole = process.env.MIGRATION_DB_USER || 'aass_migrator';
+const appRole = process.env.APP_DB_USER || 'aass_app';
+
+function quoteIdentifier(value) {
+  return '"' + String(value).replaceAll('"', '""') + '"';
+}
+
+async function expectGuardRefusesMembership(name) {
+  const client = await migrator.connect();
+  let reason = '';
+  try {
+    try {
+      await assertSafeMigrationIdentity(client);
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
+    }
+    check(name, reason.includes('role memberships'), reason || 'guard unexpectedly accepted the membership');
+  } finally {
+    client.release();
+  }
+}
+
 function check(name, condition, detail = '') {
   if (condition) {
     passed += 1;
@@ -59,17 +81,29 @@ try {
   }
 
   const roles = await admin.query(`
-    SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolcanlogin
+    SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, rolcanlogin, rolinherit
     FROM pg_roles WHERE rolname = ANY($1::text[])
-  `, [[process.env.MIGRATION_DB_USER || 'aass_migrator', process.env.APP_DB_USER || 'aass_app']]);
+  `, [[migrationRole, appRole]]);
   const roleMap = new Map(roles.rows.map((row) => [row.rolname, row]));
-  const migration = roleMap.get(process.env.MIGRATION_DB_USER || 'aass_migrator');
-  const runtime = roleMap.get(process.env.APP_DB_USER || 'aass_app');
+  const migration = roleMap.get(migrationRole);
+  const runtime = roleMap.get(appRole);
   check('separate migration and runtime logins exist', Boolean(migration && runtime));
   check('both roles are non-superuser, non-createdb, non-createrole, non-replication and NOBYPASSRLS',
     Boolean(migration && runtime && [migration, runtime].every((role) =>
       role.rolcanlogin && !role.rolsuper && !role.rolcreatedb && !role.rolcreaterole &&
-      !role.rolreplication && !role.rolbypassrls)));
+      !role.rolreplication && !role.rolbypassrls && !role.rolinherit)));
+
+  const roleMemberships = await admin.query(`
+    SELECT member_record.rolname AS member_role, granted_record.rolname AS granted_role
+    FROM pg_auth_members membership
+    JOIN pg_roles member_record ON member_record.oid = membership.member
+    JOIN pg_roles granted_record ON granted_record.oid = membership.roleid
+    WHERE member_record.rolname = ANY($1::text[])
+       OR granted_record.rolname = ANY($1::text[])
+    ORDER BY member_role, granted_role
+  `, [[migrationRole, appRole]]);
+  check('migration and runtime logins have no inbound or outbound role memberships',
+    roleMemberships.rows.length === 0, JSON.stringify(roleMemberships.rows));
 
   const owner = await admin.query(`
     SELECT pg_get_userbyid(nspowner) AS owner
@@ -105,18 +139,82 @@ try {
            has_table_privilege($1, 'public."Student"', 'UPDATE') AS can_update,
            has_table_privilege($1, 'public."Student"', 'DELETE') AS can_delete,
            has_table_privilege($1, 'public."Student"', 'TRUNCATE') AS can_truncate,
+           has_table_privilege($1, 'public."Student"', 'REFERENCES') AS can_references,
+           has_table_privilege($1, 'public."Student"', 'TRIGGER') AS can_trigger,
            pg_has_role($1, $2, 'MEMBER') AS migrator_membership
   `, [process.env.APP_DB_USER || 'aass_app', process.env.MIGRATION_DB_USER || 'aass_migrator']);
   const grants = appGrants.rows[0];
   check('runtime has schema usage but no schema CREATE', grants.schema_usage && !grants.schema_create, JSON.stringify(grants));
-  check('runtime has Student DML but no TRUNCATE',
-    grants.can_select && grants.can_insert && grants.can_update && grants.can_delete && !grants.can_truncate,
+  check('runtime has Student DML but no TRUNCATE, REFERENCES or TRIGGER',
+    grants.can_select && grants.can_insert && grants.can_update && grants.can_delete &&
+      !grants.can_truncate && !grants.can_references && !grants.can_trigger,
     JSON.stringify(grants));
   check('runtime is not a member of migration role', !grants.migrator_membership, JSON.stringify(grants));
 
   await app.query('SELECT id FROM public."Student" LIMIT 0');
   check('runtime can execute a read query against Student', true);
-  await expectDenied('runtime cannot SET ROLE migration identity', 'SET ROLE ' + (process.env.MIGRATION_DB_USER || 'aass_migrator'));
+  await expectDenied('runtime cannot SET ROLE migration identity', 'SET ROLE ' + migrationRole);
+
+  const probeOwner = '"aass_probe_owner"';
+  const probeMember = '"aass_probe_member"';
+  const appRoleIdentifier = quoteIdentifier(appRole);
+  const migrationRoleIdentifier = quoteIdentifier(migrationRole);
+
+  // NOINHERIT does not block SET ROLE when the membership has SET TRUE.
+  // This owner-role grant is created only in the disposable CI database.
+  await admin.query('CREATE ROLE ' + probeOwner + ' NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT');
+  try {
+    await admin.query('GRANT CREATE ON SCHEMA public TO ' + probeOwner);
+    await admin.query('GRANT ' + probeOwner + ' TO ' + appRoleIdentifier + ' WITH INHERIT FALSE, SET TRUE');
+
+    const probeClient = await app.connect();
+    try {
+      await probeClient.query('SET ROLE ' + probeOwner);
+      const switched = await probeClient.query(
+        "SELECT current_user AS current_role, session_user AS session_role, " +
+        "has_schema_privilege(current_user, 'public', 'CREATE') AS can_create_public",
+      );
+      check('NOINHERIT runtime login can still SET ROLE when third-party membership grants SET',
+        switched.rows[0]?.current_role === 'aass_probe_owner' &&
+        switched.rows[0]?.session_role === appRole &&
+        switched.rows[0]?.can_create_public === true,
+        JSON.stringify(switched.rows[0] ?? null));
+    } catch (error) {
+      check('NOINHERIT runtime login can still SET ROLE when third-party membership grants SET',
+        false, error instanceof Error ? error.message : String(error));
+    } finally {
+      await probeClient.query('RESET ROLE').catch(() => undefined);
+      probeClient.release();
+    }
+
+    await expectGuardRefusesMembership(
+      'migration guard rejects runtime SET-role membership in a third-party owner role',
+    );
+  } finally {
+    await admin.query('REVOKE ' + probeOwner + ' FROM ' + appRoleIdentifier).catch(() => undefined);
+    await admin.query('REVOKE CREATE ON SCHEMA public FROM ' + probeOwner).catch(() => undefined);
+    await admin.query('DROP ROLE IF EXISTS ' + probeOwner).catch(() => undefined);
+  }
+
+  await admin.query('CREATE ROLE ' + probeMember + ' NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT');
+  try {
+    await admin.query('GRANT ' + migrationRoleIdentifier + ' TO ' + probeMember + ' WITH INHERIT FALSE, SET TRUE');
+    await expectGuardRefusesMembership(
+      'migration guard rejects another role granted SET-role membership in migration identity',
+    );
+  } finally {
+    await admin.query('REVOKE ' + migrationRoleIdentifier + ' FROM ' + probeMember).catch(() => undefined);
+    await admin.query('DROP ROLE IF EXISTS ' + probeMember).catch(() => undefined);
+  }
+
+  const restoredGuard = await migrator.connect();
+  try {
+    const result = await assertSafeMigrationIdentity(restoredGuard);
+    check('migration guard passes after disposable membership probes are cleaned up',
+      result.migrationRole === migrationRole);
+  } finally {
+    restoredGuard.release();
+  }
   await expectDenied('runtime cannot create public schema objects', 'CREATE TABLE public.__runtime_ddl_probe (id integer)');
   await expectDenied('runtime cannot alter Student columns', 'ALTER TABLE public."Student" ADD COLUMN "__runtime_ddl_probe" boolean');
   await expectDenied('runtime cannot disable Student RLS', 'ALTER TABLE public."Student" DISABLE ROW LEVEL SECURITY');
