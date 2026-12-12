@@ -8,9 +8,9 @@ export function parsePostgresBackfillTarget(databaseUrl) {
   try {
     const parsed = new URL(databaseUrl);
     if (!POSTGRES_PROTOCOLS.has(parsed.protocol) || !parsed.hostname) return null;
-    const database = decodeURIComponent(parsed.pathname.replace(/^\\/+/, ''));
+    const database = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
     const port = parsed.port || '5432';
-    if (!database || !/^\\d+$/.test(port)) return null;
+    if (!database || !/^\d+$/.test(port)) return null;
     const numericPort = Number(port);
     if (!Number.isInteger(numericPort) || numericPort < 1 || numericPort > 65535) return null;
     return { host: parsed.hostname.toLowerCase(), database, port: String(numericPort) };
