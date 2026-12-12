@@ -861,7 +861,11 @@ export class GradingService {
       const blocked = lockBlocker(review?.status ?? null);
       if (blocked) throw new ConflictException(blocked);
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // Lock every enrollment history row in the section, not only currently
+      // enrolled learners. The portal publication gate evaluates every saved
+      // grade row in the load, so an inactive learner's legacy row must not
+      // remain unlocked and block release for the whole class.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
       const where = this.gradeWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
@@ -870,7 +874,21 @@ export class GradingService {
       const lockedBefore = await tx.grade.count({ where: { ...where, lockedAt: { not: null } } });
       const updated = await tx.grade.updateMany({
         where: { ...where, lockedAt: null },
-        data: { lockedAt: new Date(), lockedById: caller.sub },
+        // Backfill the load link as part of the authoritative class-record
+        // lock. Older imported/seeded grade rows may predate sectionSubjectId;
+        // associating them here makes the whole locked load publishable and
+        // prevents legacy rows from being silently omitted from portal views.
+        data: {
+          sectionSubjectId: scope.loadId,
+          lockedAt: new Date(),
+          lockedById: caller.sub,
+        },
+      });
+      // Also repair any rows already locked by an earlier/partial legacy
+      // operation. Preserve their original lock timestamp and actor.
+      await tx.grade.updateMany({
+        where: { ...where, lockedAt: { not: null } },
+        data: { sectionSubjectId: scope.loadId },
       });
       return {
         scope,
@@ -908,7 +926,8 @@ export class GradingService {
   async unlock(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // Unlock the same complete historical scope that lock() freezes.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
       const where = this.gradeWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
@@ -1093,7 +1112,9 @@ export class GradingService {
         );
       }
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // A request concerns the complete load, including historical enrollment
+      // rows that were locked by lock() and must be eligible for approval.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
       const lockedRows = await tx.grade.count({
         where: { ...this.gradeWhere(scope, ids), lockedAt: { not: null } },
       });
@@ -1239,7 +1260,9 @@ export class GradingService {
       }
 
       const scope = await this.resolveScope(tx, caller, request.sectionSubjectId);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // An approved unlock must reopen the complete load, including historical
+      // enrollment rows, matching lock() and the portal's all-row publication gate.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
 
       let unlocked = 0;
       if (dto.decision === 'APPROVED') {
@@ -1572,6 +1595,15 @@ export class GradingService {
   private async enrollmentIds(tx: Tx, sectionId: string): Promise<string[]> {
     const rows = await tx.enrollment.findMany({
       where: { sectionId, status: EnrollmentStatus.ENROLLED },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /** Every enrollment record in a section, including historical/inactive rows. */
+  private async allEnrollmentIds(tx: Tx, sectionId: string): Promise<string[]> {
+    const rows = await tx.enrollment.findMany({
+      where: { sectionId },
       select: { id: true },
     });
     return rows.map((row) => row.id);

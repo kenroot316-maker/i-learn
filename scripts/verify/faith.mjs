@@ -103,6 +103,13 @@ async function main() {
   check('North Campus student portal respects the disabled Faith Formation gate',
     (await call(pedro.accessToken, '/portal/me/faith')).status === 403);
 
+  const studentFaith = expectStatus('Main Campus student can read non-sacramental Faith Formation data',
+    await call(maria.accessToken, '/portal/me/faith'), [200]);
+  check('student self-service payload omits sacramental details pending approved disclosure policy',
+    !Object.prototype.hasOwnProperty.call(studentFaith, 'sacraments'));
+  check('student self-service still includes service-hour and event information',
+    Array.isArray(studentFaith.logs) && Array.isArray(studentFaith.events));
+
   /* -------------------------------- sacraments ------------------------------- */
 
   const originalSacraments = expectStatus('FFC can read the campus sacrament register',
