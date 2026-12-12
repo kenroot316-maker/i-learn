@@ -138,7 +138,7 @@ jobs:
           SQL
 
       - name: Apply and verify tenant RLS policies
-        run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+        run: node scripts/db/apply-rls.mjs --dry-run --include-sacrament-security && node scripts/db/apply-rls.mjs --include-sacrament-security
 
       - name: Encrypt synthetic sacrament fixtures in disposable QA database
         run: node scripts/db/backfill-sacraments.mjs --apply
