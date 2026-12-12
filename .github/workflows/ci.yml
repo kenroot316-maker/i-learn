@@ -89,6 +89,20 @@ jobs:
       - name: Test sacramental backfill target guard
         run: node --test scripts/db/__tests__/sacramental-backfill-target.test.mjs
 
+      - name: Verify sacramental schema SQL requires explicit opt-in
+        shell: bash
+        run: |
+          set -euo pipefail
+          default_plan="$(node scripts/db/apply-rls.mjs --dry-run)"
+          grep -q '001-rls.sql' <<< "$default_plan"
+          grep -q '002-indexes.sql' <<< "$default_plan"
+          if grep -q '003-sacrament-security.sql' <<< "$default_plan"; then
+            echo "::error::Routine RLS maintenance must not apply sacramental schema/security SQL."
+            exit 1
+          fi
+          sacramental_plan="$(node scripts/db/apply-rls.mjs --dry-run --include-sacrament-security)"
+          grep -q '003-sacrament-security.sql' <<< "$sacramental_plan"
+
       - name: Typecheck all workspaces
         run: npm run typecheck
 
