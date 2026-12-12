@@ -361,11 +361,20 @@ async function main() {
       method: 'POST',
       body: {
         loadId: gradeLoadId,
-        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 83, baseScore: 100 }],
+        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 84, baseScore: 100 }],
       },
     }), [201]);
   check('post-approval grade edit saves one corrected cell',
     editAfterApproval.saved === 1);
+
+  const sheetAfterApprovedUnlock = requireStatus(
+    'gradebook reloads the post-unlock score correction',
+    await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
+  const mariaAfterApprovedUnlock = sheetAfterApprovedUnlock.rows?.find(
+    (row) => row.enrollmentId === mariaRow.enrollmentId,
+  );
+  check('post-approval grade edit persists the corrected cell',
+    mariaAfterApprovedUnlock?.components?.WW?.raw === 84);
 
   // Create/update a synthetic section, subject and faculty schedule to exercise
   // the registrar's production write routes without adding any school records.
