@@ -78,14 +78,39 @@ jobs:
           }
           NODE
 
-      - name: Preserve the full dependency audit report
+      - name: Preserve npm audit report in the job summary
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: npm-audit-report
-          path: npm-audit-report.json
-          if-no-files-found: ignore
-          retention-days: 14
+        shell: bash
+        run: |
+          node <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require('node:fs');
+          console.log('## npm dependency audit report');
+          if (!fs.existsSync('npm-audit-report.json')) {
+            console.log('The npm audit report was not generated for this run.');
+            process.exit(0);
+          }
+          let report;
+          try {
+            report = JSON.parse(fs.readFileSync('npm-audit-report.json', 'utf8'));
+          } catch (error) {
+            console.log('The npm audit report could not be parsed:', error.message);
+            process.exit(0);
+          }
+          const size = fs.statSync('npm-audit-report.json').size;
+          console.log('Report size:', size, 'bytes');
+          if (size <= 600000) {
+            console.log('');
+            console.log('```json');
+            console.log(fs.readFileSync('npm-audit-report.json', 'utf8'));
+            console.log('```');
+          } else {
+            console.log('Report exceeds the 600 KB job-summary limit; listing advisory metadata instead.');
+            console.log(JSON.stringify(report.metadata?.vulnerabilities ?? {}, null, 2));
+            for (const [name, item] of Object.entries(report.vulnerabilities ?? {})) {
+              console.log(`- ${item.severity}: ${name} | range=${item.range} | direct=${item.isDirect}`);
+            }
+          }
+          NODE
 
       - name: Block high and critical production dependency advisories
         run: npm audit --omit=dev --audit-level=high
@@ -373,20 +398,44 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
           NODE_ENV: test
 
-      - name: Upload browser screenshots and server logs
+      - name: Preserve browser integration evidence in the job summary
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ilearn-browser-integration
-          path: |
-            .browser-pass/*.png
-            .browser-pass/results.json
-            .browser-pass/browser.log
-            /tmp/ilearn-api.log
-            /tmp/ilearn-web.log
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 3
+        shell: bash
+        run: |
+          {
+            echo "## Browser integration evidence"
+            if [ -s .browser-pass/results.json ]; then
+              echo
+              echo "### Browser results"
+              echo '```json'
+              cat .browser-pass/results.json
+              echo
+              echo '```'
+            else
+              echo
+              echo "No browser results file was produced."
+            fi
+            if [ -s .browser-pass/browser.log ]; then
+              echo
+              echo "### Browser log (last 160 lines)"
+              echo '```text'
+              tail -n 160 .browser-pass/browser.log
+              echo
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Print API and web server diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          for file in /tmp/ilearn-api.log /tmp/ilearn-web.log; do
+            if [ -s "$file" ]; then
+              echo "::group::[object Object] (last 120 lines)"
+              tail -n 120 "$file"
+              echo "::endgroup::"
+            fi
+          done
 
       - name: Stop disposable PostgreSQL
         if: always()
