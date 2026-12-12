@@ -3,33 +3,38 @@ name: I-LEARN CI
 on:
   push:
     branches:
-      - "**"
+      - main
   pull_request:
     branches:
       - main
+      - test/11-role-tenant-qa
 
 permissions:
   contents: read
 
 concurrency:
-  group: ilearn-ci-${{ github.ref }}
+  # Use the source branch for both push and pull_request events so a fresh
+  # PR validation replaces a stale push run for the same branch, not other work.
+  group: ilearn-ci-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
     name: Typecheck, API tests, and production builds
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 30
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
+        with:
+          # Keep main PRs on GitHub's merge ref; test the exact PR head for isolated QA branch runs.
+          ref: ${{ github.event.pull_request.base.ref == 'test/11-role-tenant-qa' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
-          cache: npm
-
+          package-manager-cache: false
       - name: Install locked dependencies
         run: npm ci
 
@@ -60,15 +65,6 @@ jobs:
           }
           NODE
 
-      - name: Preserve the full dependency audit report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: npm-audit-report
-          path: npm-audit-report.json
-          if-no-files-found: ignore
-          retention-days: 14
-
       - name: Block high and critical production dependency advisories
         run: npm audit --omit=dev --audit-level=high
 
@@ -87,31 +83,16 @@ jobs:
   browser-and-feature-integration:
     name: Seeded PostgreSQL, API feature matrices, and real-browser checks
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 60
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_DB: ilearn_test
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d ilearn_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
-      PGHOST: localhost
+      PGHOST: 127.0.0.1
       PGPORT: "5432"
       PGDATABASE: ilearn_test
       PGUSER: postgres
       PGPASSWORD: postgres
-      PSQL: /usr/bin/psql
       DB: ilearn_test
       DB_USER: postgres
       DB_HOST: localhost
@@ -125,21 +106,44 @@ jobs:
       UPLOAD_DIR: /tmp/ilearn-ci-uploads
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
+        with:
+          # Keep main PRs on GitHub's merge ref; test the exact PR head for isolated QA branch runs.
+          ref: ${{ github.event.pull_request.base.ref == 'test/11-role-tenant-qa' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
-          cache: npm
-
+          package-manager-cache: false
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Install PostgreSQL client
+      - name: Install user-space PostgreSQL 17 binaries
+        run: python3 -m pip install --disable-pip-version-check --no-warn-script-location --break-system-packages --target "$RUNNER_TEMP/celerp-postgres-python" celerp-postgres==17.10.0
+
+      - name: Initialize disposable PostgreSQL 17
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          set -euo pipefail
+          export PYTHONPATH="$RUNNER_TEMP/celerp-postgres-python${PYTHONPATH:+:$PYTHONPATH}"
+          PG_BIN_DIR="$(python3 -c 'from celerp_postgres import bin_dir; print(bin_dir())')"
+          PG_INSTALL_DIR="$(dirname "$PG_BIN_DIR")"
+          export LD_LIBRARY_PATH="$PG_INSTALL_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          DATA_DIR="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "$PG_BIN_DIR/initdb" --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
+          "$PG_BIN_DIR/pg_ctl" --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
+          "$PG_BIN_DIR/createdb" --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
+          "$PG_BIN_DIR/pg_isready" --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
+          {
+            echo "PG_BIN_DIR=$PG_BIN_DIR"
+            echo "PG_INSTALL_DIR=$PG_INSTALL_DIR"
+            echo "PSQL_BIN=$PG_BIN_DIR/psql"
+            echo "PSQL=$PG_BIN_DIR/psql"
+            echo "PGDATA=$DATA_DIR"
+            echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
+          } >> "$GITHUB_ENV"
+          echo "$PG_BIN_DIR" >> "$GITHUB_PATH"
 
       - name: Prepare schema in disposable CI database
         run: npm run db:push --workspace apps/api
@@ -197,14 +201,24 @@ jobs:
           mkdir -p "$UPLOAD_DIR"
           npm run start --workspace apps/api > /tmp/ilearn-api.log 2>&1 &
           echo $! > /tmp/ilearn-api.pid
-          for attempt in $(seq 1 90); do
-            if curl --fail --silent http://127.0.0.1:4000/v1/health/ready; then
+          API_PID="$(cat /tmp/ilearn-api.pid)"
+          for attempt in $(seq 1 30); do
+            if curl --connect-timeout 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:4000/v1/health/ready; then
               echo
+              echo "API readiness succeeded on attempt $attempt."
               exit 0
+            fi
+            if ! kill -0 "$API_PID" 2>/dev/null; then
+              echo "API process exited before readiness became healthy."
+              break
             fi
             sleep 2
           done
-          cat /tmp/ilearn-api.log
+          echo "API readiness did not succeed within the bounded startup window."
+          echo "===== API startup log ====="
+          tail -n 300 /tmp/ilearn-api.log || true
+          echo "===== API process status ====="
+          ps -fp "$API_PID" || true
           exit 1
 
       - name: Start Next.js production server
@@ -214,14 +228,21 @@ jobs:
         run: |
           npm run start --workspace apps/web > /tmp/ilearn-web.log 2>&1 &
           echo $! > /tmp/ilearn-web.pid
-          for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:3000/sign-in > /dev/null; then
+          WEB_PID="$(cat /tmp/ilearn-web.pid)"
+          for attempt in $(seq 1 30); do
+            if curl --connect-timeout 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:3000/sign-in > /dev/null; then
               echo "Next.js is serving the production build."
               exit 0
             fi
+            if ! kill -0 "$WEB_PID" 2>/dev/null; then
+              echo "Next.js process exited before it became ready."
+              break
+            fi
             sleep 2
           done
-          cat /tmp/ilearn-web.log
+          echo "Next.js readiness did not succeed within the bounded startup window."
+          tail -n 300 /tmp/ilearn-web.log || true
+          ps -fp "$WEB_PID" || true
           exit 1
 
       - name: Install Chrome for real client-render and interaction checks
@@ -229,7 +250,9 @@ jobs:
         uses: browser-actions/setup-chrome@v2
         with:
           chrome-version: stable
-          install-dependencies: true
+          # Chrome runtime libraries are installed once on the WSL host; Actions
+          # cannot authenticate to interactive sudo for apt on this self-hosted runner.
+          install-dependencies: false
 
       - name: Ensure browser route coverage list is complete
         run: node scripts/verify/browser-pass/coverage.mjs
@@ -314,6 +337,14 @@ jobs:
       - name: Verify network and tenancy administration
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
 
+      # This matrix signs in as all 11 seeded roles. Let the shared IP limiter
+      # expire after the network suite's login burst before beginning.
+      - name: Reset the shared login rate-limit window
+        run: sleep 70
+
+      - name: Run all 11 roles, campus isolation and JHS/SHS/College matrix
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/roles-tenancy-levels.mjs
+
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
         run: |
@@ -323,17 +354,21 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
           NODE_ENV: test
 
-      - name: Upload browser screenshots and server logs
+      - name: Print browser and server diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          for file in /tmp/ilearn-api.log /tmp/ilearn-web.log .browser-pass/results.json .browser-pass/browser.log; do
+            if [ -f "$file" ]; then
+              echo "===== $file ====="
+              tail -n 250 "$file" || true
+            fi
+          done
+
+      - name: Stop disposable PostgreSQL
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ilearn-browser-integration
-          path: |
-            .browser-pass/*.png
-            .browser-pass/results.json
-            .browser-pass/browser.log
-            /tmp/ilearn-api.log
-            /tmp/ilearn-web.log
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 3
+        shell: bash
+        run: |
+          if [ -n "${PGDATA:-}" ] && [ -n "${PG_BIN_DIR:-}" ] && [ -x "$PG_BIN_DIR/pg_ctl" ]; then
+            "$PG_BIN_DIR/pg_ctl" --pgdata="$PGDATA" --mode=fast --wait stop || true
+          fi

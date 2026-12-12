@@ -92,7 +92,7 @@ function NewApplicationWizard() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const campusCode = payload?.campus.code ?? code;
-  const open = payload?.window?.state === 'OPEN';
+  const open = payload?.window?.state === 'OPEN' && payload?.intakePaused !== true;
 
   /* -------------------------- resolving the campus ------------------------- */
 
@@ -372,7 +372,11 @@ function NewApplicationWizard() {
         <ApplyHead
           eyebrow="Admissions"
           title={`Apply to ${payload.campus.name}`}
-          sub="This campus is not accepting new applications right now."
+          sub={
+            payload.intakePaused
+              ? 'The school office has temporarily paused new applications.'
+              : 'This campus is not accepting new applications right now.'
+          }
         />
         <Card className="mb-6">
           <div className="px-5 py-8 text-center">
@@ -380,16 +384,24 @@ function NewApplicationWizard() {
               <Icon name="hourglass" className="h-6 w-6" />
             </div>
             <h3 className="mt-4 text-[15px] font-semibold tracking-tight">
-              There is no application window open
+              {payload.intakePaused
+                ? 'New application intake is paused'
+                : 'There is no application window open'}
             </h3>
             <p className="mx-auto mt-1 max-w-sm text-[13px] text-ink-2">
-              {payload.nextWindow
-                ? `The next window, ${payload.nextWindow.name}, opens soon. The office can tell you the date.`
-                : 'The office can tell you when the next enrolment window opens.'}
+              {payload.intakePaused
+                ? payload.intakePauseMessage?.trim() ||
+                  'The school office has temporarily paused new applications. Please check back later.'
+                : payload.nextWindow
+                  ? `The next window, ${payload.nextWindow.name}, opens soon. The office can tell you the date.`
+                  : 'The office can tell you when the next enrolment window opens.'}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
               <LinkButton href="/apply" variant="secondary">
                 Back
+              </LinkButton>
+              <LinkButton href="/apply/status" variant="secondary">
+                Check an existing application
               </LinkButton>
             </div>
           </div>
