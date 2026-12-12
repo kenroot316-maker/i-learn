@@ -214,7 +214,7 @@ jobs:
           SQL
 
       - name: Apply tenant RLS policies and indexes
-        run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+        run: node scripts/db/apply-rls.mjs --dry-run --include-sacrament-security && node scripts/db/apply-rls.mjs --include-sacrament-security
 
       - name: Verify admission-table RLS denies cross-campus access
         run: node scripts/verify/admissions-rls.mjs
@@ -325,48 +325,48 @@ jobs:
         run: node scripts/verify/browser-pass/routes.mjs 400
 
       - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/elections.mjs
 
       # The disposable CI API uses the same request limits with a bounded 5-second
       # window. Normal deployments retain the complete configured rate-limit window.
 
       - name: Run Tasks submission, grading, ownership, and deadline matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/tasks.mjs
 
 
       - name: Run Attendance session, scanner, deduplication, and tenant matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/attendance.mjs
 
 
       - name: Run Admissions public-boundary, application, and review matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/admissions.mjs
 
 
       - name: Run finance, statements, receipts, allocations, and reconciliation matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/finance.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/finance.mjs
 
 
       - name: Run academic setup, enrollment, gradebook, and governance matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/academic-grading.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/academic-grading.mjs
 
 
       - name: Run Faith Formation lifecycle and campus-integrity matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/db/backfill-sacraments.mjs --apply && node scripts/verify/faith.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/db/backfill-sacraments.mjs --apply && node scripts/verify/faith.mjs
 
       # Reset the shared IP-based login throttle before the family portal matrix.
 
       - name: Run family portal, excuse and notification privacy matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/family-communications.mjs
 
       # Clear the per-IP login budget before exercising temporary users and
       # deliberate failed-password assertions in the account lifecycle matrix.
 
       - name: Run account, profile and session security matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/user-profile-security.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/user-profile-security.mjs
 
 
       - name: Verify network and tenancy administration
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/network-tenancy.mjs
 
       # This matrix signs in as all 11 seeded roles. Let the shared IP limiter
       # expire after the network suite's login burst before beginning.
@@ -375,7 +375,7 @@ jobs:
       # suite. Seed and apply tenant policies first, then encrypt the legacy
       # sacrament fixtures before the final production-mode API authorization matrix.
       - name: Prepare final 11-role matrix fixture
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security
 
       - name: Encrypt sacramental fixtures before the final role matrix
         run: node scripts/db/backfill-sacraments.mjs --apply
@@ -387,7 +387,7 @@ jobs:
         if: always()
         run: |
           npm run db:seed --workspace apps/api
-          node scripts/db/apply-rls.mjs
+          node scripts/db/apply-rls.mjs --include-sacrament-security
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
           NODE_ENV: test
