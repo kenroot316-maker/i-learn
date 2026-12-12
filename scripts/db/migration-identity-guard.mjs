@@ -113,6 +113,11 @@ export async function assertSafeMigrationIdentity(client) {
             has_table_privilege(r.oid, c.oid, 'TRUNCATE')
             OR has_table_privilege(r.oid, c.oid, 'REFERENCES')
             OR has_table_privilege(r.oid, c.oid, 'TRIGGER')
+            OR CASE
+                 WHEN current_setting('server_version_num')::integer >= 170000
+                 THEN has_table_privilege(r.oid, c.oid, 'MAINTAIN')
+                 ELSE false
+               END
           )) AS public_tables_with_extra_privileges,
       (SELECT count(*)::int
          FROM pg_class c
@@ -149,7 +154,7 @@ export async function assertSafeMigrationIdentity(client) {
       refuse('runtime role ' + runtime.rolname + ' lacks required DML on ' + runtime.public_tables_missing_dml + ' public tables.');
     }
     if (Number(runtime.public_tables_with_extra_privileges) !== 0) {
-      refuse('runtime role ' + runtime.rolname + ' has TRUNCATE, REFERENCES or TRIGGER on ' + runtime.public_tables_with_extra_privileges + ' public tables.');
+      refuse('runtime role ' + runtime.rolname + ' has TRUNCATE, REFERENCES, TRIGGER or MAINTAIN on ' + runtime.public_tables_with_extra_privileges + ' public tables.');
     }
     if (Number(runtime.public_sequences_missing_privileges) !== 0) {
       refuse('runtime role ' + runtime.rolname + ' lacks sequence privileges on ' + runtime.public_sequences_missing_privileges + ' public sequences.');

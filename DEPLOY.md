@@ -83,7 +83,7 @@ and read env values from a **gitignored** local file `.env.vercel.<project>`
 Schema operations must use a **direct** MIGRATION_DATABASE_URL for a dedicated,
 least-privilege migration identity. The pooled DATABASE_URL is reserved for the
 API runtime identity. The repository's wrappers run a read-only catalog guard
-before schema push, seed, or RLS/index application. It requires the migration connection to authenticate directly (session_user = current_user) and rejects any inbound or outbound role membership touching the migration/runtime logins, including SET-only memberships that bypass NOINHERIT.
+before schema push, seed, or RLS/index application. It requires the migration connection to authenticate directly (session_user = current_user) and rejects any inbound or outbound role membership touching the migration/runtime logins, including SET-only memberships that bypass NOINHERIT. PostgreSQL 17's MAINTAIN table privilege is also rejected as outside runtime DML/sequence access.
 
 For a new local Docker database, the first-initialization SQL creates
 aass_migrator and aass_app. The SQL does not modify an existing Docker volume.

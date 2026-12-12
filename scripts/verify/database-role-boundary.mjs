@@ -141,13 +141,14 @@ try {
            has_table_privilege($1, 'public."Student"', 'TRUNCATE') AS can_truncate,
            has_table_privilege($1, 'public."Student"', 'REFERENCES') AS can_references,
            has_table_privilege($1, 'public."Student"', 'TRIGGER') AS can_trigger,
+           has_table_privilege($1, 'public."Student"', 'MAINTAIN') AS can_maintain,
            pg_has_role($1, $2, 'MEMBER') AS migrator_membership
   `, [process.env.APP_DB_USER || 'aass_app', process.env.MIGRATION_DB_USER || 'aass_migrator']);
   const grants = appGrants.rows[0];
   check('runtime has schema usage but no schema CREATE', grants.schema_usage && !grants.schema_create, JSON.stringify(grants));
-  check('runtime has Student DML but no TRUNCATE, REFERENCES or TRIGGER',
+  check('runtime has Student DML but no TRUNCATE, REFERENCES, TRIGGER or MAINTAIN',
     grants.can_select && grants.can_insert && grants.can_update && grants.can_delete &&
-      !grants.can_truncate && !grants.can_references && !grants.can_trigger,
+      !grants.can_truncate && !grants.can_references && !grants.can_trigger && !grants.can_maintain,
     JSON.stringify(grants));
   check('runtime is not a member of migration role', !grants.migrator_membership, JSON.stringify(grants));
 
