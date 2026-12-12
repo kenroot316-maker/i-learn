@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - test/11-role-tenant-qa
 
 permissions:
   contents: read
@@ -25,6 +26,9 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7.0.1
+        with:
+          # Keep main PRs on GitHub's merge ref; test the exact PR head for isolated QA branch runs.
+          ref: ${{ github.event.pull_request.base.ref == 'test/11-role-tenant-qa' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7.1.0
@@ -103,6 +107,9 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7.0.1
+        with:
+          # Keep main PRs on GitHub's merge ref; test the exact PR head for isolated QA branch runs.
+          ref: ${{ github.event.pull_request.base.ref == 'test/11-role-tenant-qa' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7.1.0
