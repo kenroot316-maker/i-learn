@@ -55,3 +55,8 @@ AASS is a **cloud-based, multi-tenant SaaS platform** for Philippine educational
 2. **Approve the phase scope** in doc 06, especially the P1 exit criteria and pilot campus selection criteria.
 3. **Scaffold the project** — upon approval, create the monorepo (NestJS backend, Next.js frontend, infrastructure-as-code) following the architecture in doc 04.
 4. **Begin Phase 0** — UX design system, final data model, compliance gap analysis, and pilot campus recruitment.
+
+
+## Current implementation security runbooks
+
+For the current I-LEARN implementation, see [Sacramental data security and controlled migration](security/SACRAMENTAL-DATA-SECURITY.md) and the [Sacramental records production release runbook](security/SACRAMENTAL-PRODUCTION-RELEASE-RUNBOOK.md). These documents distinguish implemented safeguards from production approvals that are still outstanding.

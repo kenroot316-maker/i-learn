@@ -67,7 +67,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     (async () => {
       try {
         const me = await api<SessionUser>('/auth/me');
-        const list = await api<Campus[]>('/tenancy/campuses');
+        // Only network-scoped roles can enumerate the network campus directory.
+        // Campus-bound roles fetch the single campus selected by their verified
+        // tenant context, keeping the UI session aligned with API authorization.
+        const networkScoped = me.role === 'SUPER_ADMIN' || me.role === 'HR_OFFICER';
+        const list = networkScoped
+          ? await api<Campus[]>('/tenancy/campuses')
+          : [await api<Campus>('/tenancy/my-campus')];
         if (cancelled) return;
         setUser(me);
         setCampuses(list);

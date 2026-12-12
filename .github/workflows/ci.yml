@@ -3,7 +3,7 @@ name: I-LEARN CI
 on:
   push:
     branches:
-      - "**"
+      - main
   pull_request:
     branches:
       - main
@@ -12,26 +12,44 @@ permissions:
   contents: read
 
 concurrency:
-  group: ilearn-ci-${{ github.ref }}
+  # Use the source branch for both push and pull_request events so a fresh
+  # PR validation replaces a stale push run for the same branch, not other work.
+  group: ilearn-ci-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
     name: Typecheck, API tests, and production builds
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 30
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
+      - name: Use runner-installed Node.js 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+          if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+            echo "::error::NVM not found at $NVM_DIR; install Node.js 22 on the self-hosted runner."
+            exit 1
+          fi
+          source "$NVM_DIR/nvm.sh"
+          nvm use --silent 22
+          node --version
+          npm --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 22) throw new Error("Node.js 22 is required");'
+          echo "$NVM_BIN" >> "$GITHUB_PATH"
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
       - name: Install locked dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-fund
 
       - name: Report npm security advisories (non-blocking)
         run: |
@@ -53,27 +71,37 @@ jobs:
               return (rank[a[1].severity] ?? 5) - (rank[b[1].severity] ?? 5);
             });
           for (const [name, item] of rows) {
-            if (!['critical', 'high'].includes(item.severity)) continue;
+            const advisories = (item.via ?? []).map((entry) =>
+              typeof entry === 'string' ? entry : `${entry.title ?? 'advisory'} (${entry.url ?? 'no url'})`,
+            ).join('; ');
             console.log(
-              `${item.severity.toUpperCase()} ${name} | direct=${item.isDirect} | range=${item.range} | fix=${JSON.stringify(item.fixAvailable)}`,
+              `${item.severity.toUpperCase()} ${name} | direct=${item.isDirect} | range=${item.range} | fix=${JSON.stringify(item.fixAvailable)} | via=${advisories}`,
             );
           }
           NODE
-
-      - name: Preserve the full dependency audit report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: npm-audit-report
-          path: npm-audit-report.json
-          if-no-files-found: ignore
-          retention-days: 14
 
       - name: Block high and critical production dependency advisories
         run: npm audit --omit=dev --audit-level=high
 
       - name: Build shared workspace before type resolution
         run: node scripts/build-shared.js
+
+      - name: Test sacramental backfill target guard
+        run: node --test scripts/db/__tests__/sacramental-backfill-target.test.mjs
+
+      - name: Verify sacramental schema SQL requires explicit opt-in
+        shell: bash
+        run: |
+          set -euo pipefail
+          default_plan="$(node scripts/db/apply-rls.mjs --dry-run)"
+          grep -q '001-rls.sql' <<< "$default_plan"
+          grep -q '002-indexes.sql' <<< "$default_plan"
+          if grep -q '003-sacrament-security.sql' <<< "$default_plan"; then
+            echo "::error::Routine RLS maintenance must not apply sacramental schema/security SQL."
+            exit 1
+          fi
+          sacramental_plan="$(node scripts/db/apply-rls.mjs --dry-run --include-sacrament-security)"
+          grep -q '003-sacrament-security.sql' <<< "$sacramental_plan"
 
       - name: Typecheck all workspaces
         run: npm run typecheck
@@ -87,31 +115,16 @@ jobs:
   browser-and-feature-integration:
     name: Seeded PostgreSQL, API feature matrices, and real-browser checks
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 60
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_DB: ilearn_test
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d ilearn_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
-      PGHOST: localhost
+      PGHOST: 127.0.0.1
       PGPORT: "5432"
       PGDATABASE: ilearn_test
       PGUSER: postgres
       PGPASSWORD: postgres
-      PSQL: /usr/bin/psql
       DB: ilearn_test
       DB_USER: postgres
       DB_HOST: localhost
@@ -125,21 +138,61 @@ jobs:
       UPLOAD_DIR: /tmp/ilearn-ci-uploads
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install locked dependencies
-        run: npm ci
-
-      - name: Install PostgreSQL client
+      - name: Use runner-installed Node.js 22
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          set -euo pipefail
+          export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+          if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+            echo "::error::NVM not found at $NVM_DIR; install Node.js 22 on the self-hosted runner."
+            exit 1
+          fi
+          source "$NVM_DIR/nvm.sh"
+          nvm use --silent 22
+          node --version
+          npm --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 22) throw new Error("Node.js 22 is required");'
+          echo "$NVM_BIN" >> "$GITHUB_PATH"
+
+      - name: Generate an ephemeral sacramental encryption key for this CI run
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const { appendFileSync } = require('node:fs');
+          const { randomBytes } = require('node:crypto');
+          const keyId = `ci-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+          const key = randomBytes(32).toString('base64');
+          appendFileSync(process.env.GITHUB_ENV, `SACRAMENT_DATA_ENCRYPTION_KEYS=${JSON.stringify({ [keyId]: key })}\n`);
+          appendFileSync(process.env.GITHUB_ENV, `SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID=${keyId}\n`);
+          NODE
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
+      - name: Install locked dependencies
+        run: npm ci --prefer-offline --no-fund
+
+      - name: Reuse cached user-space PostgreSQL 17 binaries
+        run: bash scripts/ci/ensure-postgres.sh
+
+      - name: Initialize disposable PostgreSQL 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${PG_BIN_DIR:?PostgreSQL cache step did not export PG_BIN_DIR}"
+          : "${PG_INSTALL_DIR:?PostgreSQL cache step did not export PG_INSTALL_DIR}"
+          DATA_DIR="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          initdb --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
+          pg_ctl --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
+          createdb --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
+          pg_isready --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
+          echo "PGDATA=$DATA_DIR" >> "$GITHUB_ENV"
 
       - name: Prepare schema in disposable CI database
         run: npm run db:push --workspace apps/api
@@ -168,10 +221,14 @@ jobs:
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
           ALTER DEFAULT PRIVILEGES IN SCHEMA public
             GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
+          -- Keep AuditLog owned by the separate migration/database-owner role.
+          -- Runtime DML/TRUNCATE probes are granted, but the API role must not
+          -- have table ownership or DDL privileges that could disable triggers.
+          GRANT TRUNCATE ON TABLE "AuditLog" TO aass_app;
           SQL
 
       - name: Apply tenant RLS policies and indexes
-        run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+        run: node scripts/db/apply-rls.mjs --dry-run --include-sacrament-security && node scripts/db/apply-rls.mjs --include-sacrament-security
 
       - name: Verify admission-table RLS denies cross-campus access
         run: node scripts/verify/admissions-rls.mjs
@@ -181,6 +238,12 @@ jobs:
           API_PROXY_TARGET: http://localhost:4000
         run: npm run build
 
+      # Demo seed data intentionally includes legacy plaintext sacrament rows.
+      # Encrypt them before any production-mode API/browser request; production
+      # reads correctly fail closed with HTTP 503 while legacy rows remain.
+      - name: Encrypt sacramental fixtures before production-mode browser checks
+        run: node scripts/db/backfill-sacraments.mjs --apply
+
       - name: Start API using the non-owner RLS-enforced database role
         env:
           NODE_ENV: production
@@ -189,6 +252,8 @@ jobs:
           JWT_SECRET: ci-only-ilearn-jwt-secret-never-used-in-deployments-2026
           MEDIA_SIGNING_SECRET: ci-only-ilearn-media-signing-secret-never-used-in-deployments
           ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
+          # Preserve request counts; shorten only the window in this disposable CI API.
+          I_LEARN_CI_RATE_LIMIT_WINDOW_MS: "5000"
           CORS_ORIGIN: http://localhost:3000
           PAYMENTS_MOCK: "true"
           STORAGE_DRIVER: disk
@@ -197,14 +262,24 @@ jobs:
           mkdir -p "$UPLOAD_DIR"
           npm run start --workspace apps/api > /tmp/ilearn-api.log 2>&1 &
           echo $! > /tmp/ilearn-api.pid
-          for attempt in $(seq 1 90); do
-            if curl --fail --silent http://127.0.0.1:4000/v1/health/ready; then
+          API_PID="$(cat /tmp/ilearn-api.pid)"
+          for attempt in $(seq 1 30); do
+            if curl --connect-timeout 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:4000/v1/health/ready; then
               echo
+              echo "API readiness succeeded on attempt $attempt."
               exit 0
+            fi
+            if ! kill -0 "$API_PID" 2>/dev/null; then
+              echo "API process exited before readiness became healthy."
+              break
             fi
             sleep 2
           done
-          cat /tmp/ilearn-api.log
+          echo "API readiness did not succeed within the bounded startup window."
+          echo "===== API startup log ====="
+          tail -n 300 /tmp/ilearn-api.log || true
+          echo "===== API process status ====="
+          ps -fp "$API_PID" || true
           exit 1
 
       - name: Start Next.js production server
@@ -214,22 +289,34 @@ jobs:
         run: |
           npm run start --workspace apps/web > /tmp/ilearn-web.log 2>&1 &
           echo $! > /tmp/ilearn-web.pid
-          for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:3000/sign-in > /dev/null; then
+          WEB_PID="$(cat /tmp/ilearn-web.pid)"
+          for attempt in $(seq 1 30); do
+            if curl --connect-timeout 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:3000/sign-in > /dev/null; then
               echo "Next.js is serving the production build."
               exit 0
             fi
+            if ! kill -0 "$WEB_PID" 2>/dev/null; then
+              echo "Next.js process exited before it became ready."
+              break
+            fi
             sleep 2
           done
-          cat /tmp/ilearn-web.log
+          echo "Next.js readiness did not succeed within the bounded startup window."
+          tail -n 300 /tmp/ilearn-web.log || true
+          ps -fp "$WEB_PID" || true
           exit 1
 
-      - name: Install Chrome for real client-render and interaction checks
+      # Pin the exact Chrome build already installed in the self-hosted runner tool cache.
+      # This keeps browser verification deterministic and avoids a runtime dependency on
+      # googlechromelabs.github.io, which has intermittently timed out from this runner.
+      - name: Install or reuse pinned Chrome for browser checks
         id: chrome
         uses: browser-actions/setup-chrome@v2
         with:
-          chrome-version: stable
-          install-dependencies: true
+          chrome-version: 159.0.8154.59
+          # Chrome runtime libraries are installed once on the WSL host; Actions
+          # cannot authenticate to interactive sudo for apt on this self-hosted runner.
+          install-dependencies: false
 
       - name: Ensure browser route coverage list is complete
         run: node scripts/verify/browser-pass/coverage.mjs
@@ -252,88 +339,88 @@ jobs:
         run: node scripts/verify/browser-pass/routes.mjs 400
 
       - name: Run Elections lifecycle, privacy, and ballot-integrity matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/elections.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/elections.mjs
 
-      # The login limiter is per source IP and intentionally protects a campus NAT.
-      # The browser and Elections matrix run multiple synthetic role logins first;
-      # allow its fixed 60-second window to expire before the next independent suite.
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
+      # The disposable CI API uses the same request limits with a bounded 5-second
+      # window. Normal deployments retain the complete configured rate-limit window.
 
       - name: Run Tasks submission, grading, ownership, and deadline matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/tasks.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/tasks.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run Attendance session, scanner, deduplication, and tenant matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/attendance.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/attendance.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run Admissions public-boundary, application, and review matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/admissions.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/admissions.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run finance, statements, receipts, allocations, and reconciliation matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/finance.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/finance.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run academic setup, enrollment, gradebook, and governance matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/academic-grading.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/academic-grading.mjs
 
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run Faith Formation lifecycle and campus-integrity matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/faith.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/db/backfill-sacraments.mjs --apply && node scripts/verify/faith.mjs
 
       # Reset the shared IP-based login throttle before the family portal matrix.
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run family portal, excuse and notification privacy matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/family-communications.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/family-communications.mjs
 
       # Clear the per-IP login budget before exercising temporary users and
       # deliberate failed-password assertions in the account lifecycle matrix.
-      - name: Let the shared login rate-limit window reset
-        run: sleep 65
 
       - name: Run account, profile and session security matrix
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/user-profile-security.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/user-profile-security.mjs
 
-      - name: Reset login throttle before network integration
-        run: sleep 70
 
       - name: Verify network and tenancy administration
-        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security && node scripts/verify/network-tenancy.mjs
+
+      # This matrix signs in as all 11 seeded roles. Let the shared IP limiter
+      # expire after the network suite's login burst before beginning.
+
+      # Network tenancy reseeds the disposable database after the Faith Formation
+      # suite. Seed and apply tenant policies first, then encrypt the legacy
+      # sacrament fixtures before the final production-mode API authorization matrix.
+      - name: Prepare final 11-role matrix fixture
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs --include-sacrament-security
+
+      - name: Encrypt sacramental fixtures before the final role matrix
+        run: node scripts/db/backfill-sacraments.mjs --apply
+
+      - name: Run all 11 roles, campus isolation and JHS/SHS/College matrix
+        run: node scripts/verify/roles-tenancy-levels.mjs
 
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
         run: |
           npm run db:seed --workspace apps/api
-          node scripts/db/apply-rls.mjs
+          node scripts/db/apply-rls.mjs --include-sacrament-security
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
           NODE_ENV: test
 
-      - name: Upload browser screenshots and server logs
+      - name: Print browser and server diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          for file in /tmp/ilearn-api.log /tmp/ilearn-web.log .browser-pass/results.json .browser-pass/browser.log; do
+            if [ -f "$file" ]; then
+              echo "===== $file ====="
+              tail -n 250 "$file" || true
+            fi
+          done
+
+      - name: Stop disposable PostgreSQL
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ilearn-browser-integration
-          path: |
-            .browser-pass/*.png
-            .browser-pass/results.json
-            .browser-pass/browser.log
-            /tmp/ilearn-api.log
-            /tmp/ilearn-web.log
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 3
+        shell: bash
+        run: |
+          if [ -n "${PGDATA:-}" ] && command -v pg_ctl >/dev/null 2>&1; then
+            pg_ctl --pgdata="$PGDATA" --mode=fast --wait stop || true
+          fi

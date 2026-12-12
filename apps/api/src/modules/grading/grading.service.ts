@@ -36,6 +36,7 @@ import {
   lockBlocker,
   reviewBlocker,
   statusAfterFinalize,
+  statusAfterGradeChange,
 } from './grading-review';
 import {
   BasicEdComponent,
@@ -146,6 +147,7 @@ export class GradingService {
   async sheet(campusId: string, loadId: string, caller: AuthUser) {
     return withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
+      await this.lockGradeScope(tx, campusId, scope);
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
         include: { student: { include: { person: true } } },
@@ -433,7 +435,7 @@ export class GradingService {
 
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, dto.loadId);
-      await this.lockGradeScope(tx, scope);
+      await this.lockGradeScope(tx, campusId, scope);
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
         select: { id: true, studentId: true },
@@ -511,27 +513,8 @@ export class GradingService {
         if (rawScore === null) cleared += 1;
         else saved += 1;
       }
-
-      // A review certifies a specific set of scores. Any real edit after
-      // REVIEWED invalidates that sign-off, even before the teacher locks the
-      // record; the updated record must be finalized and reviewed again.
-      if (saved + cleared > 0) {
-        await tx.classRecordReview.updateMany({
-          where: {
-            sectionSubjectId: scope.loadId,
-            termId: scope.termId,
-            status: ClassRecordReviewStatus.REVIEWED,
-          },
-          data: {
-            status: ClassRecordReviewStatus.DRAFT,
-            finalizedById: null,
-            finalizedAt: null,
-            finalizedByName: null,
-            reviewedById: null,
-            reviewedAt: null,
-            reviewedByName: null,
-          },
-        });
+      if (saved > 0 || cleared > 0) {
+        await this.invalidateReviewAfterGradeChange(tx, scope);
       }
       return { scope, saved, cleared, submitted: wanted.size, filledBefore };
     });
@@ -563,7 +546,6 @@ export class GradingService {
   async finalize(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
-      await this.lockGradeScope(tx, scope);
       const enrollments = await tx.enrollment.findMany({
         where: { sectionId: scope.sectionId, status: EnrollmentStatus.ENROLLED },
         include: { student: { include: { person: true } } },
@@ -874,7 +856,7 @@ export class GradingService {
   async lock(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
-      await this.lockGradeScope(tx, scope);
+      await this.lockGradeScope(tx, campusId, scope);
       // C3: the freeze is authorized by a REVIEWED record — finalize alone only
       // submits the record for the principal/registrar review.
       const review = await tx.classRecordReview.findUnique({
@@ -886,7 +868,11 @@ export class GradingService {
       const blocked = lockBlocker(review?.status ?? null);
       if (blocked) throw new ConflictException(blocked);
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // Lock every enrollment history row in the section, not only currently
+      // enrolled learners. The portal publication gate evaluates every saved
+      // grade row in the load, so an inactive learner's legacy row must not
+      // remain unlocked and block release for the whole class.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
       const where = this.gradeWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
@@ -895,7 +881,21 @@ export class GradingService {
       const lockedBefore = await tx.grade.count({ where: { ...where, lockedAt: { not: null } } });
       const updated = await tx.grade.updateMany({
         where: { ...where, lockedAt: null },
-        data: { lockedAt: new Date(), lockedById: caller.sub },
+        // Backfill the load link as part of the authoritative class-record
+        // lock. Older imported/seeded grade rows may predate sectionSubjectId;
+        // associating them here makes the whole locked load publishable and
+        // prevents legacy rows from being silently omitted from portal views.
+        data: {
+          sectionSubjectId: scope.loadId,
+          lockedAt: new Date(),
+          lockedById: caller.sub,
+        },
+      });
+      // Also repair any rows already locked by an earlier/partial legacy
+      // operation. Preserve their original lock timestamp and actor.
+      await tx.grade.updateMany({
+        where: { ...where, lockedAt: { not: null } },
+        data: { sectionSubjectId: scope.loadId },
       });
       return {
         scope,
@@ -933,8 +933,9 @@ export class GradingService {
   async unlock(campusId: string, loadId: string, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, loadId);
-      await this.lockGradeScope(tx, scope);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      await this.lockGradeScope(tx, campusId, scope);
+      // Unlock the same complete historical scope that lock() freezes.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
       const where = this.gradeWhere(scope, ids);
       const total = await tx.grade.count({ where });
       if (!total) {
@@ -944,6 +945,9 @@ export class GradingService {
         where: { ...where, lockedAt: { not: null } },
         data: { lockedAt: null, lockedById: null },
       });
+      // Even a no-op break-glass unlock revokes the prior approval. It must
+      // never leave a REVIEWED stamp that could be used to re-lock stale marks.
+      await this.invalidateReviewAfterGradeChange(tx, scope);
       return { scope, unlocked: updated.count, total };
     });
 
@@ -973,10 +977,10 @@ export class GradingService {
   async markReviewed(campusId: string, dto: MarkReviewedDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, dto.sectionSubjectId);
-      await this.lockGradeScope(tx, scope);
       if (dto.termId !== scope.termId) {
         throw new BadRequestException('That teaching load does not belong to this term.');
       }
+      await this.lockGradeScope(tx, campusId, scope);
       const existing = await tx.classRecordReview.findUnique({
         where: {
           sectionSubjectId_termId: { sectionSubjectId: scope.loadId, termId: scope.termId },
@@ -1103,10 +1107,10 @@ export class GradingService {
   async createUnlockRequest(campusId: string, dto: CreateUnlockRequestDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, dto.sectionSubjectId);
-      await this.lockGradeScope(tx, scope);
       if (dto.termId !== scope.termId) {
         throw new BadRequestException('That teaching load does not belong to this term.');
       }
+      await this.lockGradeScope(tx, campusId, scope);
       const duplicate = await tx.gradeUnlockRequest.findFirst({
         where: {
           sectionSubjectId: scope.loadId,
@@ -1121,7 +1125,9 @@ export class GradingService {
         );
       }
 
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
+      // A request concerns the complete load, including historical enrollment
+      // rows that were locked by lock() and must be eligible for approval.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
       const lockedRows = await tx.grade.count({
         where: { ...this.gradeWhere(scope, ids), lockedAt: { not: null } },
       });
@@ -1260,33 +1266,23 @@ export class GradingService {
     caller: AuthUser,
   ) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
+      const initialRequest = await tx.gradeUnlockRequest.findUnique({ where: { id: requestId } });
+      if (!initialRequest) throw new NotFoundException('Unlock request not found');
+
+      const scope = await this.resolveScope(tx, caller, initialRequest.sectionSubjectId);
+      await this.lockGradeScope(tx, campusId, scope);
+
+      // Re-read after taking the per-load transaction lock so two concurrent
+      // decisions cannot both act on the same PENDING request.
       const request = await tx.gradeUnlockRequest.findUnique({ where: { id: requestId } });
       if (!request) throw new NotFoundException('Unlock request not found');
       if (request.status !== GradeUnlockStatus.PENDING) {
         throw new ConflictException('This unlock request has already been decided.');
       }
 
-      const scope = await this.resolveScope(tx, caller, request.sectionSubjectId);
-      await this.lockGradeScope(tx, scope);
-      const ids = await this.enrollmentIds(tx, scope.sectionId);
-
-      // Claim the pending request with a conditional write before changing
-      // any grade locks. Concurrent approvers may both have read PENDING above;
-      // only one may transition it. The transaction rolls this claim back if
-      // the subsequent grade update fails.
-      const claim = await tx.gradeUnlockRequest.updateMany({
-        where: { id: requestId, status: GradeUnlockStatus.PENDING },
-        data: {
-          status: dto.decision,
-          decidedById: caller.sub,
-          decidedByName: caller.name ?? caller.email,
-          decidedAt: new Date(),
-          ...(dto.decisionNote ? { decisionNote: dto.decisionNote } : {}),
-        },
-      });
-      if (claim.count !== 1) {
-        throw new ConflictException('This unlock request has already been decided.');
-      }
+      // An approved unlock must reopen the complete load, including historical
+      // enrollment rows, matching lock() and the portal's all-row publication gate.
+      const ids = await this.allEnrollmentIds(tx, scope.sectionId);
 
       let unlocked = 0;
       if (dto.decision === 'APPROVED') {
@@ -1295,10 +1291,20 @@ export class GradingService {
           data: { lockedAt: null, lockedById: null },
         });
         unlocked = updated.count;
+        // Revoke the prior finalize and reviewer decision atomically with the
+        // unlock. The faculty member must submit changed marks for fresh review.
+        await this.invalidateReviewAfterGradeChange(tx, scope);
       }
 
-      const decided = await tx.gradeUnlockRequest.findUniqueOrThrow({
+      const decided = await tx.gradeUnlockRequest.update({
         where: { id: requestId },
+        data: {
+          status: dto.decision,
+          decidedById: caller.sub,
+          decidedByName: caller.name ?? caller.email,
+          decidedAt: new Date(),
+          ...(dto.decisionNote ? { decisionNote: dto.decisionNote } : {}),
+        },
       });
       return { request: decided, scope, unlocked };
     });
@@ -1397,7 +1403,7 @@ export class GradingService {
   ): Promise<PushComponentAggregateResult> {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
       const scope = await this.resolveScope(tx, caller, input.loadId);
-      await this.lockGradeScope(tx, scope);
+      await this.lockGradeScope(tx, campusId, scope);
       this.assertComponentAllowed(scope, input.component);
 
       const enrollments = await tx.enrollment.findMany({
@@ -1481,6 +1487,9 @@ export class GradingService {
         });
       }
 
+      if (updated > 0 || created > 0) {
+        await this.invalidateReviewAfterGradeChange(tx, scope);
+      }
       return { scope, updated, created, pushed };
     });
 
@@ -1533,6 +1542,41 @@ export class GradingService {
   }
 
   /* -------------------------------- helpers -------------------------------- */
+
+  /**
+   * Score changes and unlocks revoke every prior approval stamp. Keep this
+   * inside the same tenant transaction as the grade mutation so a reviewer
+   * can never observe a changed grade with an old REVIEWED authorization.
+   */
+  /**
+   * Serialize every grade/review transition for one class load and term.
+   * All writers and the lock/review endpoints take this transaction-scoped
+   * PostgreSQL advisory lock before reading grade or approval state. That
+   * prevents a concurrent score save from racing a stale REVIEWED read.
+   */
+  private async lockGradeScope(tx: Tx, campusId: string, scope: GradeScope): Promise<void> {
+    const key = `i-learn:grade-scope:v1:${campusId}:${scope.loadId}:${scope.termId}`;
+    // pg_advisory_xact_lock returns PostgreSQL's `void` type. Selecting that
+    // value directly makes Prisma fail while deserializing the result, even
+    // though the database lock itself was acquired. Project a boolean instead
+    // so the transaction lock remains effective and Prisma can decode the row.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0)) IS NULL AS acquired`;
+  }
+
+  private async invalidateReviewAfterGradeChange(tx: Tx, scope: GradeScope): Promise<void> {
+    await tx.classRecordReview.updateMany({
+      where: { sectionSubjectId: scope.loadId, termId: scope.termId },
+      data: {
+        status: statusAfterGradeChange(),
+        finalizedById: null,
+        finalizedAt: null,
+        finalizedByName: null,
+        reviewedById: null,
+        reviewedAt: null,
+        reviewedByName: null,
+      },
+    });
+  }
 
   private async resolveScope(tx: Tx, caller: AuthUser, loadId: string): Promise<GradeScope> {
     const load = await tx.sectionSubject.findUnique({
@@ -1618,6 +1662,15 @@ export class GradingService {
     return rows.map((row) => row.id);
   }
 
+  /** Every enrollment record in a section, including historical/inactive rows. */
+  private async allEnrollmentIds(tx: Tx, sectionId: string): Promise<string[]> {
+    const rows = await tx.enrollment.findMany({
+      where: { sectionId },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
   /** Grades of one load in one term — matched by subject + term + enrollment. */
   private gradeWhere(scope: GradeScope, enrollmentIds: string[]): Prisma.GradeWhereInput {
     return {
@@ -1627,31 +1680,6 @@ export class GradingService {
     };
   }
 
-  /**
-   * Serialize every grade mutation and governance transition for a teaching
-   * load. The stable SectionSubject row exists before any Grade rows do, so it
-   * also protects first-time inserts. All writers/lockers must acquire this
-   * lock before reading lock state or touching grades.
-   */
-  private async lockGradeScope(tx: Tx, scope: GradeScope): Promise<void> {
-    // Every MAPEH component finalization writes the same parent-subject FINAL
-    // rows. Serialize sibling component operations on a family-wide key first
-    // (including first-time parent rollup inserts), then lock this load row.
-    if (scope.mapehFamily) {
-      const familyKey = `${scope.sectionId}:${scope.termId}:${scope.mapehFamily.parentSubjectId}`;
-      // Advisory lock functions return PostgreSQL void; convert the result
-      // to a boolean column so Prisma's raw-query decoder can consume it.
-      await tx.$queryRaw<Array<{ locked: boolean }>>`
-        SELECT (pg_advisory_xact_lock(hashtextextended(${familyKey}, 0)) IS NOT NULL) AS locked
-      `;
-    }
-    await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT "id"
-      FROM "SectionSubject"
-      WHERE "id" = ${scope.loadId}
-      FOR UPDATE
-    `;
-  }
   private async assertUnlocked(tx: Tx, scope: GradeScope, enrollmentIds: string[]): Promise<void> {
     if (!enrollmentIds.length) return;
     const locked = await tx.grade.findFirst({

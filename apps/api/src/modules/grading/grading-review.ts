@@ -23,6 +23,14 @@ export function statusAfterFinalize(): ClassRecordReviewStatus {
 }
 
 /**
+ * Any score mutation invalidates the prior calculation and reviewer decision.
+ * A fresh finalize and review are required before the load may be locked again.
+ */
+export function statusAfterGradeChange(): ClassRecordReviewStatus {
+  return ClassRecordReviewStatus.DRAFT;
+}
+
+/**
  * Why a lock is blocked, or null when the record may lock. Locking demands a
  * REVIEWED record: finalize alone (FINALIZED) only submits the record for the
  * principal/registrar review — it does not authorize the freeze.

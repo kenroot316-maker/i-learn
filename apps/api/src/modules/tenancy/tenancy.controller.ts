@@ -11,9 +11,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AcademicLevelType, Prisma, Role } from '@prisma/client';
+import { campusAdmissionsIntakeControl } from '@aass/shared';
 import { IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString } from 'class-validator';
 import { PrismaService } from '../../common/prisma.service';
-import { tenantStorage } from '../../common/tenant-context';
+import { requireTenantCampusId, tenantStorage } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -75,8 +76,26 @@ export class TenancyController {
   }
 
   @Get('campuses')
+  @Roles(Role.SUPER_ADMIN, Role.HR_OFFICER)
   listCampuses() {
     return this.prisma.campus.findMany({ orderBy: { name: 'asc' } });
+  }
+
+  /**
+   * Returns the one campus already bound to the verified request context.
+   *
+   * Campus-scoped roles must not enumerate the network campus directory, but
+   * every authenticated portal needs its own campus configuration. The
+   * JwtAuthGuard binds this request to the user's database campus (or, for
+   * network roles, the explicitly selected x-tenant-id); requireTenantCampusId
+   * reads only that reconciled value, never a caller-supplied campus path.
+   */
+  @Get('my-campus')
+  async myCampus() {
+    const campusId = requireTenantCampusId();
+    const campus = await this.prisma.campus.findUnique({ where: { id: campusId } });
+    if (!campus) throw new NotFoundException('Campus not found');
+    return campus;
   }
 
   /**
@@ -122,6 +141,14 @@ export class TenancyController {
     const campus = await this.prisma.campus.findUnique({ where: { id } });
     if (!campus) throw new NotFoundException('Campus not found');
 
+    const intakeBefore = campusAdmissionsIntakeControl(campus.featureFlags);
+    const intakeAfter =
+      dto.featureFlags !== undefined
+        ? campusAdmissionsIntakeControl(dto.featureFlags)
+        : intakeBefore;
+    const intakeControlChanged =
+      intakeBefore.paused !== intakeAfter.paused || intakeBefore.message !== intakeAfter.message;
+
     const data: Prisma.CampusUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.faithFormationEnabled !== undefined) {
@@ -149,6 +176,9 @@ export class TenancyController {
             ? { faithFormationEnabled: dto.faithFormationEnabled }
             : {}),
           ...(dto.featureFlags !== undefined ? { featureFlags: 'edited' } : {}),
+          ...(intakeControlChanged
+            ? { admissionsIntake: { before: intakeBefore, after: intakeAfter } }
+            : {}),
           ...(dto.levelTypes !== undefined ? { levelTypes: dto.levelTypes } : {}),
         },
       },

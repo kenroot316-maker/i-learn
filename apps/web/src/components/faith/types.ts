@@ -3,8 +3,8 @@
 export interface FaithOverview {
   upcomingEvents: number;
   totalEvents: number;
-  sacraments: number;
-  sacramentsByType: Array<{ type: string; count: number }>;
+  sacraments?: number;
+  sacramentsByType?: Array<{ type: string; count: number }>;
   pendingServiceLogs: number;
   approvedHours: number;
 }
@@ -76,6 +76,6 @@ export interface FaithReports {
     pending: number;
     rejected: number;
   }>;
-  sacramentsByType: Array<{ type: string; count: number }>;
+  sacramentsByType?: Array<{ type: string; count: number }>;
   events: Array<{ id: string; title: string; kind: string; startsAt: string; attended: number }>;
 }

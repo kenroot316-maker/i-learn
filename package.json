@@ -17,7 +17,8 @@
     "test": "npm run test -w apps/api",
     "db:push": "npm run db:push -w apps/api",
     "db:seed": "npm run db:seed -w apps/api",
-    "db:rls": "node scripts/db/apply-rls.mjs"
+    "db:rls": "node scripts/db/apply-rls.mjs",
+    "db:rls:sacramental": "node scripts/db/apply-rls.mjs --include-sacrament-security"
   },
   "devDependencies": {
     "concurrently": "^9.0.1",

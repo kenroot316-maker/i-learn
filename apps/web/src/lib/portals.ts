@@ -152,7 +152,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
     {
       heading: 'Formation',
       items: [
-        { label: 'Faith Formation', href: '/faith', icon: 'sparkle', roles: ['SUPER_ADMIN'], faithOnly: true },
+        { label: 'Faith Formation', href: '/faith', icon: 'sparkle', roles: ['SUPER_ADMIN', 'CAMPUS_ADMIN'], faithOnly: true },
       ],
     },
     {
@@ -312,7 +312,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
     {
       items: [
         { label: 'Overview', href: '/faith', icon: 'grid' },
-        { label: 'Sacramental Records', href: '/faith/sacraments', icon: 'heart' },
+        { label: 'Sacramental Records', href: '/faith/sacraments', icon: 'heart', roles: ['FFC'] },
         { label: 'Retreats & Events', href: '/faith/retreats', icon: 'calendar' },
         { label: 'Service Hours', href: '/faith/service', icon: 'clock' },
         { label: 'Reports', href: '/faith/reports', icon: 'docText' },

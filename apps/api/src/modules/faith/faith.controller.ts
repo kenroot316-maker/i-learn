@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
+  InternalServerErrorException,
   NotFoundException,
   Param,
   Patch,
@@ -42,6 +45,36 @@ import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { audit, parseDate, parseDay } from '../portal/tenant-helpers';
 import { assertFaithEnabled } from './faith-gate';
+import {
+  decryptSacramentData,
+  encryptSacramentData,
+  getActiveSacramentStudentLookupHash,
+  getSacramentStudentLookupHashes,
+  type SacramentPayload,
+} from './sacrament-crypto';
+
+function sacramentApiRecord<T extends { encryptedData?: string | null; legacyStudentId?: string | null; studentLookupHash?: string | null }>(
+  record: T,
+  payload: SacramentPayload,
+  student?: unknown,
+) {
+  const {
+    encryptedData: _encryptedData,
+    legacyStudentId: _legacyStudentId,
+    studentLookupHash: _studentLookupHash,
+    ...safeRecord
+  } = record;
+  return {
+    ...safeRecord,
+    studentId: payload.studentId,
+    type: payload.type as SacramentType,
+    churchName: payload.churchName,
+    date: payload.date ? new Date(payload.date) : null,
+    officiant: payload.officiant,
+    notes: payload.notes,
+    ...(student === undefined ? {} : { student }),
+  };
+}
 
 const FAITH_ROLES = [Role.FFC, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN] as const;
 const SACRAMENT_TYPES = Object.values(SacramentType);
@@ -51,6 +84,7 @@ const LOG_STATUSES = Object.values(ServiceLogStatus);
 export class CreateSacramentDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(64)
   studentId!: string;
 
   @IsIn(SACRAMENT_TYPES as unknown as string[])
@@ -63,6 +97,7 @@ export class CreateSacramentDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   date?: string;
 
   @IsOptional()
@@ -83,18 +118,22 @@ export class UpdateSacramentDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(160)
   churchName?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   date?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(160)
   officiant?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   notes?: string;
 }
 
@@ -224,31 +263,73 @@ export class FaithController {
 
   @Get('overview')
   @Roles(...FAITH_ROLES)
-  async overview() {
+  async overview(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
       const now = new Date();
-      const [upcoming, sacraments, pendingLogs, approvedHours, eventCount] =
-        await Promise.all([
-          tx.formationEvent.count({ where: { startsAt: { gte: now } } }),
-          tx.sacramentRecord.count(),
-          tx.serviceHourLog.count({ where: { status: ServiceLogStatus.PENDING } }),
-          tx.serviceHourLog.aggregate({
-            where: { status: ServiceLogStatus.APPROVED },
-            _sum: { hours: true },
-          }),
-          tx.formationEvent.count(),
-        ]);
-      const byType = await tx.sacramentRecord.groupBy({
-        by: ['type'],
-        _count: { _all: true },
-      });
+      const [upcoming, pendingLogs, approvedHours, eventCount] = await Promise.all([
+        tx.formationEvent.count({ where: { startsAt: { gte: now } } }),
+        tx.serviceHourLog.count({ where: { status: ServiceLogStatus.PENDING } }),
+        tx.serviceHourLog.aggregate({
+          where: { status: ServiceLogStatus.APPROVED },
+          _sum: { hours: true },
+        }),
+        tx.formationEvent.count(),
+      ]);
+
+      // Campus/network administrators can manage the module toggle and event
+      // operations, but sacrament aggregates are disclosed only to the FFC.
+      let sacramentSummary: {
+        sacraments: number;
+        sacramentsByType: { type: string; count: number }[];
+      } | null = null;
+      if (req.user.role === Role.FFC) {
+        const byType = new Map<string, number>();
+        let sacramentCount = 0;
+        let cursor: string | undefined;
+
+        // Decrypt in bounded pages so the summary remains correct for campuses
+        // with more than 1,000 historical sacrament records.
+        while (true) {
+          const rows = await tx.sacramentRecord.findMany({
+            select: {
+              id: true,
+              campusId: true,
+              legacyStudentId: true,
+              studentLookupHash: true,
+              encryptedData: true,
+              type: true,
+              churchName: true,
+              date: true,
+              officiant: true,
+              notes: true,
+            },
+            orderBy: { id: 'asc' },
+            take: 500,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          });
+          if (!rows.length) break;
+          for (const row of rows) {
+            const payload = decryptSacramentData(row);
+            byType.set(payload.type, (byType.get(payload.type) ?? 0) + 1);
+          }
+          sacramentCount += rows.length;
+          if (rows.length < 500) break;
+          cursor = rows[rows.length - 1].id;
+        }
+
+        sacramentSummary = {
+          sacraments: sacramentCount,
+          sacramentsByType: [...byType.entries()].map(([type, count]) => ({ type, count })),
+        };
+        await audit(tx, campusId, req.user, 'sacrament.summary_viewed', 'SacramentRecord', undefined, {});
+      }
+
       return {
         upcomingEvents: upcoming,
         totalEvents: eventCount,
-        sacraments,
-        sacramentsByType: byType.map((r) => ({ type: r.type, count: r._count._all })),
+        ...(sacramentSummary ?? {}),
         pendingServiceLogs: pendingLogs,
         approvedHours: approvedHours._sum.hours ?? 0,
       };
@@ -258,56 +339,120 @@ export class FaithController {
   /* -------------------------------- sacraments ------------------------------- */
 
   @Get('sacraments')
-  @Roles(...FAITH_ROLES)
-  async listSacraments(@Query('studentId') studentId?: string, @Query('type') type?: string) {
+  @Roles(Role.FFC)
+  async listSacraments(
+    @Query('studentId') studentId: string | undefined,
+    @Query('type') type: string | undefined,
+    @Req() req: { user: AuthUser },
+  ) {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
-    const where: Prisma.SacramentRecordWhereInput = {};
-    if (studentId) where.studentId = studentId;
-    if (type && (SACRAMENT_TYPES as string[]).includes(type)) where.type = type as SacramentType;
-    return withTenant(this.prisma, campusId, (tx) =>
-      tx.sacramentRecord.findMany({
-        where,
-        include: {
-          student: {
+    if (type && !(SACRAMENT_TYPES as string[]).includes(type)) {
+      throw new BadRequestException('Unknown sacrament type.');
+    }
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const where: Prisma.SacramentRecordWhereInput = {};
+      if (studentId) {
+        const hashes = getSacramentStudentLookupHashes(campusId, studentId);
+        where.OR = [
+          { studentLookupHash: { in: hashes } },
+          ...(process.env.NODE_ENV === 'production' ? [] : [{ legacyStudentId: studentId }]),
+        ];
+      }
+      const decoded: { record: Prisma.SacramentRecordGetPayload<{}>; payload: SacramentPayload }[] = [];
+      let cursor: string | undefined;
+
+      // Sacrament type/date are encrypted, so the database cannot filter or
+      // sort them. Page until 500 matching rows are found rather than taking
+      // the first 500 campus rows and accidentally hiding an older match.
+      while (decoded.length < 500) {
+        const rows = await tx.sacramentRecord.findMany({
+          where,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 500,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        if (!rows.length) break;
+        for (const record of rows) {
+          const payload = decryptSacramentData(record);
+          if (!type || payload.type === type) {
+            decoded.push({ record, payload });
+            if (decoded.length === 500) break;
+          }
+        }
+        cursor = rows[rows.length - 1].id;
+        if (rows.length < 500 || decoded.length === 500) break;
+      }
+      const wantedStudentIds = [...new Set(decoded.map(({ payload }) => payload.studentId))];
+      const students = wantedStudentIds.length
+        ? await tx.student.findMany({
+            where: { campusId, id: { in: wantedStudentIds } },
             select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } },
-          },
-        },
-        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-        take: 500,
-      }),
-    );
+          })
+        : [];
+      const studentsById = new Map(students.map((student) => [student.id, student]));
+      const result = decoded
+        .map(({ record, payload }) => {
+          const student = studentsById.get(payload.studentId);
+          if (!student) throw new InternalServerErrorException('A sacramental record references an unavailable student in this campus.');
+          return sacramentApiRecord(record, payload, student);
+        })
+        .sort((a, b) =>
+          (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0) ||
+          b.createdAt.getTime() - a.createdAt.getTime(),
+        );
+      await audit(tx, campusId, req.user, 'sacrament.listed', 'SacramentRecord', undefined, {
+        resultCount: result.length,
+      });
+      return result;
+    });
   }
 
   @Post('sacraments')
-  @Roles(...FAITH_ROLES)
+  @Roles(Role.FFC)
   async createSacrament(@Body() dto: CreateSacramentDto, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const student = await tx.student.findFirst({ where: { id: dto.studentId } });
-      if (!student) throw new NotFoundException('Student not found');
-      const record = await tx.sacramentRecord.create({
-        data: {
-          campusId,
-          studentId: dto.studentId,
-          type: dto.type,
-          churchName: dto.churchName ?? null,
-          date: dto.date ? parseDate(dto.date) : null,
-          officiant: dto.officiant ?? null,
-          notes: dto.notes ?? null,
-        },
+      const student = await tx.student.findFirst({
+        where: { id: dto.studentId, campusId },
+        include: { person: { select: { firstName: true, lastName: true } } },
       });
-      await audit(tx, campusId, req.user, 'sacrament.created', 'SacramentRecord', record.id, {
+      if (!student) throw new NotFoundException('Student not found');
+      const id = randomUUID();
+      const payload: SacramentPayload = {
         studentId: dto.studentId,
         type: dto.type,
+        churchName: dto.churchName ?? null,
+        date: dto.date ? parseDate(dto.date).toISOString() : null,
+        officiant: dto.officiant ?? null,
+        notes: dto.notes ?? null,
+      };
+      const record = await tx.sacramentRecord.create({
+        data: {
+          id,
+          campusId,
+          legacyStudentId: null,
+          studentLookupHash: getActiveSacramentStudentLookupHash(campusId, dto.studentId),
+          encryptedData: encryptSacramentData(payload, { id, campusId }),
+          type: null,
+          churchName: null,
+          date: null,
+          officiant: null,
+          notes: null,
+        },
       });
-      return record;
+      await audit(tx, campusId, req.user, 'sacrament.created', 'SacramentRecord', record.id, {});
+      return sacramentApiRecord(record, payload, {
+        id: student.id,
+        lrn: student.lrn,
+        person: student.person,
+      });
     });
   }
 
   @Patch('sacraments/:id')
-  @Roles(...FAITH_ROLES)
+  @Roles(Role.FFC)
   async updateSacrament(
     @Param('id') id: string,
     @Body() dto: UpdateSacramentDto,
@@ -318,23 +463,37 @@ export class FaithController {
     return withTenant(this.prisma, campusId, async (tx) => {
       const existing = await tx.sacramentRecord.findFirst({ where: { id } });
       if (!existing) throw new NotFoundException('Sacrament record not found');
+      const current = decryptSacramentData(existing);
+      const next: SacramentPayload = {
+        studentId: current.studentId,
+        type: dto.type ?? current.type,
+        churchName: dto.churchName !== undefined ? dto.churchName : current.churchName,
+        date: dto.date !== undefined
+          ? (dto.date ? parseDate(dto.date).toISOString() : null)
+          : current.date,
+        officiant: dto.officiant !== undefined ? dto.officiant : current.officiant,
+        notes: dto.notes !== undefined ? dto.notes : current.notes,
+      };
       const record = await tx.sacramentRecord.update({
         where: { id },
         data: {
-          ...(dto.type !== undefined ? { type: dto.type } : {}),
-          ...(dto.churchName !== undefined ? { churchName: dto.churchName } : {}),
-          ...(dto.date !== undefined ? { date: dto.date ? parseDate(dto.date) : null } : {}),
-          ...(dto.officiant !== undefined ? { officiant: dto.officiant } : {}),
-          ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+          studentLookupHash: getActiveSacramentStudentLookupHash(campusId, next.studentId),
+          encryptedData: encryptSacramentData(next, { id, campusId }),
+          legacyStudentId: null,
+          type: null,
+          churchName: null,
+          date: null,
+          officiant: null,
+          notes: null,
         },
       });
       await audit(tx, campusId, req.user, 'sacrament.updated', 'SacramentRecord', id, {});
-      return record;
+      return sacramentApiRecord(record, next);
     });
   }
 
   @Delete('sacraments/:id')
-  @Roles(...FAITH_ROLES)
+  @Roles(Role.FFC)
   async deleteSacrament(@Param('id') id: string, @Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
@@ -590,11 +749,11 @@ export class FaithController {
 
   @Get('reports')
   @Roles(...FAITH_ROLES)
-  async reports() {
+  async reports(@Req() req: { user: AuthUser }) {
     const campusId = requireTenantCampusId();
     await assertFaithEnabled(this.prisma, campusId);
     return withTenant(this.prisma, campusId, async (tx) => {
-      const [logs, sacraments, events] = await Promise.all([
+      const [logs, events] = await Promise.all([
         tx.serviceHourLog.findMany({
           include: {
             student: {
@@ -611,7 +770,6 @@ export class FaithController {
             },
           },
         }),
-        tx.sacramentRecord.groupBy({ by: ['type'], _count: { _all: true } }),
         tx.formationEvent.findMany({
           // Same filtered count as listEvents — students who attended, so the
           // per-event rows and the "Event attendance" total add up.
@@ -644,9 +802,55 @@ export class FaithController {
         else row.rejected += log.hours;
       }
 
+      // Sacramental categories are restricted to FFC. Campus/network admins
+      // receive operational reports only; even aggregate counts are omitted.
+      let sacramentSummary: { sacramentsByType: { type: string; count: number }[] } | null = null;
+      if (req.user.role === Role.FFC) {
+        const byType = new Map<string, number>();
+        let sacramentCount = 0;
+        let cursor: string | undefined;
+
+        // Read encrypted payloads in bounded pages; never trust the legacy
+        // plaintext type column, which is null for encrypted records.
+        while (true) {
+          const rows = await tx.sacramentRecord.findMany({
+            select: {
+              id: true,
+              campusId: true,
+              legacyStudentId: true,
+              studentLookupHash: true,
+              encryptedData: true,
+              type: true,
+              churchName: true,
+              date: true,
+              officiant: true,
+              notes: true,
+            },
+            orderBy: { id: 'asc' },
+            take: 500,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          });
+          if (!rows.length) break;
+          for (const row of rows) {
+            const payload = decryptSacramentData(row);
+            byType.set(payload.type, (byType.get(payload.type) ?? 0) + 1);
+          }
+          sacramentCount += rows.length;
+          if (rows.length < 500) break;
+          cursor = rows[rows.length - 1].id;
+        }
+
+        sacramentSummary = {
+          sacramentsByType: [...byType.entries()].map(([type, count]) => ({ type, count })),
+        };
+        await audit(tx, campusId, req.user, 'sacrament.report_summary_viewed', 'SacramentRecord', undefined, {
+          resultCount: sacramentCount,
+        });
+      }
+
       return {
         serviceHours: [...perStudent.values()].sort((a, b) => a.name.localeCompare(b.name)),
-        sacramentsByType: sacraments.map((s) => ({ type: s.type, count: s._count._all })),
+        ...(sacramentSummary ?? {}),
         events: events.map((e) => ({
           id: e.id,
           title: e.title,
