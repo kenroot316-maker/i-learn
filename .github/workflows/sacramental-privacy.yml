@@ -134,7 +134,7 @@ jobs:
           SQL
 
       - name: Apply tenant RLS policies
-        run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+        run: node scripts/db/apply-rls.mjs --dry-run --include-sacrament-security && node scripts/db/apply-rls.mjs --include-sacrament-security
 
       - name: Start API with non-owner RLS enforcement
         env:
