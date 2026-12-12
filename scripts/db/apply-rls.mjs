@@ -189,7 +189,7 @@ if (!psql) {
     '     Preview exactly what would run with:',
     `       node scripts/db/apply-rls.mjs --dry-run${includeSacramentSecurity ? ' --include-sacrament-security' : ''}`,
   ];
-  console.error(instructions.join('\\n'));
+  console.error(instructions.join('\n'));
   process.exit(1);
 }
 
