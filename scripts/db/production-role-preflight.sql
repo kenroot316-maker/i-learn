@@ -1,10 +1,14 @@
 -- READ-ONLY production database role/ownership/RLS preflight.
 -- Run against a disposable Neon clone first. This file contains SELECT only.
 -- Do not paste passwords, connection strings, tokens, or secret values into output.
+-- Review session_matches_current_role and all runtime extra-privilege counts.
+-- MAINTAIN is checked only on PostgreSQL 17+, where that privilege exists.
 
 SELECT 'database' AS section, current_database() AS item,
        jsonb_build_object(
+         'session_role', session_user,
          'connected_role', current_user,
+         'session_matches_current_role', session_user = current_user,
          'database_owner', pg_get_userbyid(d.datdba),
          'public_schema_owner', (
            SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'
@@ -57,11 +61,56 @@ SELECT 'runtime_grants' AS section, r.rolname AS item,
        jsonb_build_object(
          'schema_usage', has_schema_privilege(r.oid, 'public', 'USAGE'),
          'schema_create', has_schema_privilege(r.oid, 'public', 'CREATE'),
+         'public_tables', (
+           SELECT count(*)::integer
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+         ),
+         'public_tables_with_truncate', (
+           SELECT count(*)::integer
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+             AND has_table_privilege(r.oid, c.oid, 'TRUNCATE')
+         ),
+         'public_tables_with_references', (
+           SELECT count(*)::integer
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+             AND has_table_privilege(r.oid, c.oid, 'REFERENCES')
+         ),
+         'public_tables_with_trigger', (
+           SELECT count(*)::integer
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+             AND has_table_privilege(r.oid, c.oid, 'TRIGGER')
+         ),
+         'public_tables_with_maintain', CASE
+           WHEN current_setting('server_version_num')::integer >= 170000 THEN (
+             SELECT count(*)::integer
+             FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+               AND has_table_privilege(r.oid, c.oid, 'MAINTAIN')
+           )
+           ELSE NULL
+         END,
          'student_select', CASE WHEN to_regclass('public."Student"') IS NULL THEN NULL ELSE has_table_privilege(r.oid, 'public."Student"', 'SELECT') END,
          'student_insert', CASE WHEN to_regclass('public."Student"') IS NULL THEN NULL ELSE has_table_privilege(r.oid, 'public."Student"', 'INSERT') END,
          'student_update', CASE WHEN to_regclass('public."Student"') IS NULL THEN NULL ELSE has_table_privilege(r.oid, 'public."Student"', 'UPDATE') END,
          'student_delete', CASE WHEN to_regclass('public."Student"') IS NULL THEN NULL ELSE has_table_privilege(r.oid, 'public."Student"', 'DELETE') END,
-         'student_truncate', CASE WHEN to_regclass('public."Student"') IS NULL THEN NULL ELSE has_table_privilege(r.oid, 'public."Student"', 'TRUNCATE') END
+         'student_truncate', CASE WHEN to_regclass('public."Student"') IS NULL THEN NULL ELSE has_table_privilege(r.oid, 'public."Student"', 'TRUNCATE') END,
+         'student_references', CASE WHEN to_regclass('public."Student"') IS NULL THEN NULL ELSE has_table_privilege(r.oid, 'public."Student"', 'REFERENCES') END,
+         'student_trigger', CASE WHEN to_regclass('public."Student"') IS NULL THEN NULL ELSE has_table_privilege(r.oid, 'public."Student"', 'TRIGGER') END,
+         'student_maintain', CASE
+           WHEN to_regclass('public."Student"') IS NULL THEN NULL
+           WHEN current_setting('server_version_num')::integer >= 170000
+             THEN has_table_privilege(r.oid, 'public."Student"', 'MAINTAIN')
+           ELSE NULL
+         END
        ) AS details
 FROM pg_roles r
 WHERE r.rolname IN ('i_learn_app', 'aass_app')
