@@ -17,6 +17,8 @@ The current implementation and isolated validation establish the following:
 - Only FFC is currently authorized for individual sacramental-record endpoints and sacramental summary disclosure. Student and parent self-service do not return sacramental details. This is the implemented technical boundary, not an approved school disclosure policy.
 - Certificate/document storage and a school-approved retention/deletion schedule are not delivered by this change.
 
+Routine database maintenance and the sacramental schema change are deliberately separated: `npm run db:rls` applies only tenant RLS policies and indexes. The sacramental column changes and audit triggers in `003-sacrament-security.sql` require the explicit `--include-sacrament-security` option (or `npm run db:rls:sacramental`) after a separate migration review and target approval. Do not run that opt-in merely to refresh tenant policies.
+
 Do not treat successful CI as evidence that production secrets, backups, policy, storage or database controls have been provisioned.
 
 ## 2. Go/no-go gate register
