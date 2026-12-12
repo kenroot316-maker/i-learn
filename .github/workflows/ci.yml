@@ -76,6 +76,9 @@ jobs:
       - name: Build shared workspace before type resolution
         run: node scripts/build-shared.js
 
+      - name: Test sacramental backfill target guard
+        run: node --test scripts/db/__tests__/sacramental-backfill-target.test.mjs
+
       - name: Typecheck all workspaces
         run: npm run typecheck
 

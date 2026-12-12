@@ -69,7 +69,7 @@ The present code contract accepts raw 32-byte data keys in the process environme
 3. Run a dry-run of the backfill tool against a disposable, production-like database using a direct, non-pooled connection. Review only its counts and sanitized output.
 4. Apply the rotation to that disposable database and run verification. Confirm authenticated decryption, same-campus student resolution, no legacy plaintext columns and no records left on a retired key.
 5. Rehearse restore from a backup containing old ciphertext using the retained old keyring. Verify that the restored dataset remains decryptable.
-6. Only after the rehearsal passes may a separate production change request be prepared. It must specify the exact database host, backup point, operator, approver, maintenance window, expected counts, stop conditions and rollback path.
+6. Only after the rehearsal passes may a separate production change request be prepared. It must specify the exact database host, database name and port, backup point, operator, approver, maintenance window, expected counts, stop conditions and rollback path. The backfill script requires `--allow-production`, `NODE_ENV=production`, and all three `SACRAMENT_BACKFILL_EXPECTED_HOST`, `SACRAMENT_BACKFILL_EXPECTED_DATABASE` and `SACRAMENT_BACKFILL_EXPECTED_PORT` values to match the direct non-pooled `DATABASE_URL` exactly.
 7. Retire an old key only after every retained database, snapshot, backup and approved retention/restore window that may contain its ciphertext has expired or been re-encrypted and verified.
 
 **Important:** changing the active key does not automatically make old backups decryptable with the new key. Removing an old key before backup expiry can permanently destroy access to otherwise intact records.
@@ -89,7 +89,7 @@ NODE_ENV=test node scripts/db/backfill-sacraments.mjs --apply --allow-disposable
 NODE_ENV=test node scripts/db/backfill-sacraments.mjs --verify
 ```
 
-The script rejects non-loopback disposable targets, pooled hostnames and production apply without its separate explicit guards. These command examples do not authorize a production run. Do not adapt them to a production URL in this runbook.
+The script rejects non-loopback disposable targets, pooled hostnames and production apply without its separate explicit guards. A production apply must match the expected hostname, database name and port; a matching hostname alone is not sufficient. These command examples do not authorize a production run. Do not adapt them to a production URL in this runbook.
 
 ## 4. Backup, recovery and restore rehearsal
 

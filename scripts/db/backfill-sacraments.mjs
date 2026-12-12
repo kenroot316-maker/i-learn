@@ -7,6 +7,7 @@
  * sacrament-crypto.js and after the reviewed schema change has been applied.
  */
 import { createRequire } from 'node:module';
+import { matchesExpectedBackfillTarget, parsePostgresBackfillTarget } from './sacrament-backfill-target.mjs';
 
 const apiRequire = createRequire(new URL('../../apps/api/package.json', import.meta.url));
 const { PrismaClient } = apiRequire('@prisma/client');
@@ -32,14 +33,13 @@ if (!databaseUrl) {
   process.exit(1);
 }
 
-let databaseHost;
-try {
-  databaseHost = new URL(databaseUrl).hostname;
-} catch {
-  console.error('DATABASE_URL is invalid.');
+const databaseTarget = parsePostgresBackfillTarget(databaseUrl);
+if (!databaseTarget) {
+  console.error('DATABASE_URL must be a valid PostgreSQL URL with an explicit database name.');
   process.exit(1);
 }
-if (databaseHost.toLowerCase().includes('-pooler')) {
+const databaseHost = databaseTarget.host;
+if (databaseHost.includes('-pooler')) {
   console.error('Use a direct, non-pooled Postgres URL for sacramental backfill.');
   process.exit(1);
 }
@@ -52,14 +52,19 @@ if (apply) {
   const productionAuthorized =
     allowProduction &&
     process.env.NODE_ENV === 'production' &&
-    process.env.SACRAMENT_BACKFILL_EXPECTED_HOST === databaseHost;
+    matchesExpectedBackfillTarget(databaseUrl, {
+      host: process.env.SACRAMENT_BACKFILL_EXPECTED_HOST,
+      database: process.env.SACRAMENT_BACKFILL_EXPECTED_DATABASE,
+      port: process.env.SACRAMENT_BACKFILL_EXPECTED_PORT,
+    });
 
   if (!disposableAuthorized && !productionAuthorized) {
     console.error(
       'Backfill apply blocked. Disposable runs require --allow-disposable, ' +
       'NODE_ENV=test and a loopback database URL. Production runs require ' +
-      '--allow-production, NODE_ENV=production and ' +
-      'SACRAMENT_BACKFILL_EXPECTED_HOST matching the direct database hostname.',
+      '--allow-production, NODE_ENV=production and SACRAMENT_BACKFILL_EXPECTED_HOST, ' +
+      'SACRAMENT_BACKFILL_EXPECTED_DATABASE and SACRAMENT_BACKFILL_EXPECTED_PORT ' +
+      'to match the direct database URL exactly.',
     );
     process.exit(1);
   }
