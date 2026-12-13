@@ -87,6 +87,7 @@ export async function assertSafeMigrationIdentity(client) {
       r.rolinherit,
       has_schema_privilege(r.oid, 'public', 'USAGE') AS can_use_public,
       has_schema_privilege(r.oid, 'public', 'CREATE') AS can_create_public,
+      has_database_privilege(r.oid, current_database(), 'CREATE') AS can_create_database,
       (SELECT count(*)::int
          FROM pg_class c
          JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -146,6 +147,7 @@ export async function assertSafeMigrationIdentity(client) {
       refuse('runtime role ' + runtime.rolname + ' has unsafe PostgreSQL role attributes.');
     }
     if (!runtime.can_use_public) refuse('runtime role ' + runtime.rolname + ' lacks USAGE on public.');
+    if (runtime.can_create_database) refuse('runtime role ' + runtime.rolname + ' can CREATE schemas in the current database.');
     if (runtime.can_create_public) refuse('runtime role ' + runtime.rolname + ' can CREATE in public.');
     if (Number(runtime.public_objects_owned) !== 0) {
       refuse('runtime role ' + runtime.rolname + ' still owns public database objects.');
