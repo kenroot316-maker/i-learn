@@ -12,7 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ilearn-ci-${{ github.ref }}
+  # Use one normalized source-branch key for push and pull_request events.
+  # A newer validation supersedes stale work instead of competing for the single WSL runner.
+  group: ilearn-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
