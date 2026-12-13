@@ -1,14 +1,12 @@
 -- Tenant isolation via PostgreSQL Row-Level Security.
--- Applied as the aass_owner superuser after `prisma db push`:
---   C:/pgsql/pgsql/bin/psql.exe -U aass_owner -d aass -h localhost -v ON_ERROR_STOP=1 -f scripts/db/001-rls.sql
--- (root package.json `db:rls` runs exactly this on the verified local-Postgres path)
+-- Apply only through scripts/db/apply-rls.mjs after its migration-identity guard.
+-- The migration role owns the public schema objects; the runtime role is a
+-- separate non-owner login and cannot alter policies or disable RLS.
+-- The runtime connection is still subject to FORCE ROW LEVEL SECURITY.
 --
--- The runtime connection (aass_app) owns the tables but is not a superuser, so
--- FORCE ROW LEVEL SECURITY makes these policies binding for the application.
--- Every tenant-owned table gets the same pattern: a "campusId" column compared
--- against the `app.tenant_id` session setting, which the API sets per
--- transaction (see apps/api/src/common/with-tenant.ts).
--- See docs/04 §2 (multi-tenancy) and docs/05 §3 (data protection).
+-- Every tenant-owned table gets the standard campusId/app.tenant_id pattern.
+-- See apps/api/src/common/with-tenant.ts for the transaction-local tenant GUC.
+
 
 DO $$
 DECLARE

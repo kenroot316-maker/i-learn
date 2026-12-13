@@ -1,187 +1,115 @@
 #!/usr/bin/env node
 /**
- * Portable `npm run db:rls` — applies the Row-Level Security policies and the
- * partial unique indexes that live outside the Prisma schema language.
- *
- * WHY THIS EXISTS: `prisma db push` recreates tables and drops their policies
- * and the partial unique indexes, so both files must be re-applied after every
- * push. The previous script hardcoded a Windows psql path (C:/pgsql/...), which
- * made Linux, CI and cloud deploys unable to restore tenant isolation.
- *
- * psql discovery order:
- *   1. $PSQL_BIN            (explicit override)
- *   2. psql on $PATH
- *   3. common install locations (Linux, macOS, Windows pgsql, EDB)
- *
- * Connection defaults match docker/postgres/init (host localhost, db aass,
- * owner aass_owner). Everything is overridable: PGHOST, PGPORT, PGDATABASE,
- * PGUSER, PGPASSWORD.
- *
- * NO-PSQL MACHINES (fresh CI runners, schema workstations without a Postgres
- * install): this script deliberately does NOT bundle a pure-JS Postgres client
- * — the SQL files contain DO $$ blocks and session GUCs that a hand-rolled
- * client would have to reimplement correctly, and getting tenant isolation
- * subtly wrong is the one bug this repo cannot afford. Instead, when psql
- * cannot be found the script prints three precise, actionable options:
- *
- *   1. install a postgresql client (one package, no server needed);
- *   2. point PSQL_BIN at a psql binary that already exists on disk;
- *   3. run the two SQL files through ANY SQL console (psql elsewhere,
- *      Neon's SQL editor, pgAdmin, DBeaver) — the files are plain SQL and
- *      idempotent, so "somewhere, somehow, in order" is all that matters.
- *
- * `--dry-run` works everywhere (no psql required): it prints the exact psql
- * command(s) that WOULD run — password never appears, it travels via
- * PGPASSWORD — plus a contents summary of each SQL file, so you can preview or
- * hand-execute the plan.
+ * Apply tenant RLS policies and partial unique indexes as a verified migration
+ * role. A direct MIGRATION_DATABASE_URL is mandatory; DATABASE_URL belongs to
+ * the API runtime role and is never used as a schema-privileged fallback.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { Pool } from 'pg';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { assertSafeMigrationIdentity } from './migration-identity-guard.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const files = [
   path.join(root, 'scripts', 'db', '001-rls.sql'),
   path.join(root, 'scripts', 'db', '002-indexes.sql'),
 ];
-
-const DRY_RUN = process.argv.includes('--dry-run');
+const dryRun = process.argv.includes('--dry-run');
 if (process.argv.includes('-h') || process.argv.includes('--help')) {
-  console.log(`usage: node scripts/db/apply-rls.mjs [--dry-run]
-
-Applies scripts/db/001-rls.sql then scripts/db/002-indexes.sql to the database
-pointed at by PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD (defaults: localhost,
-5432, aass, aass_owner). psql is found via $PSQL_BIN, then $PATH, then common
-install locations.
-
-  --dry-run   Print the exact psql command(s) that WOULD run plus a per-file
-              contents summary, then exit. Works on machines without psql.`);
+  console.log('usage: MIGRATION_DATABASE_URL=<direct-url> node scripts/db/apply-rls.mjs [--dry-run]');
+  console.log('Runs 001-rls.sql then 002-indexes.sql using a verified migration role.');
   process.exit(0);
 }
-
-for (const f of files) {
-  if (!existsSync(f)) {
-    console.error(`apply-rls: missing ${f}`);
+for (const file of files) {
+  if (!existsSync(file)) {
+    console.error('apply-rls: missing ' + file);
     process.exit(1);
   }
 }
-
-const connArgs = [
-  '-h',
-  process.env.PGHOST ?? 'localhost',
-  '-p',
-  process.env.PGPORT ?? '5432',
-  '-U',
-  process.env.PGUSER ?? 'aass_owner',
-  '-d',
-  process.env.PGDATABASE ?? 'aass',
-  '-v',
-  'ON_ERROR_STOP=1',
-];
-
-/* ------------------------------- dry run --------------------------------- */
-
-/** Rough but honest per-file summary — what would be executed, at a glance. */
-function summarizeFile(file) {
-  const content = readFileSync(file, 'utf8');
-  const count = (re) => (content.match(re) ?? []).length;
-  const bytes = statSync(file).size;
-  const lines = content.split('\n').length;
-  return [
-    `${path.relative(root, file)} — ${bytes} bytes, ${lines} lines`,
-    `  CREATE POLICY statements : ${count(/CREATE POLICY/gi)}`,
-    `  ALTER TABLE … ENABLE/FORCE RLS : ${count(/ENABLE ROW LEVEL SECURITY|FORCE ROW LEVEL SECURITY/gi)}`,
-    `  CREATE [UNIQUE] INDEX statements : ${count(/CREATE (UNIQUE )?INDEX/gi)}`,
-    `  DO $$ blocks : ${count(/DO \$\$/gi)}`,
-  ].join('\n');
+const migrationUrl = process.env.MIGRATION_DATABASE_URL;
+if (!migrationUrl) {
+  console.error('apply-rls: MIGRATION_DATABASE_URL is required; DATABASE_URL is runtime-only.');
+  process.exit(1);
 }
-
-if (DRY_RUN) {
-  console.log('apply-rls: DRY RUN — nothing was executed. The plan:');
-  console.log('');
-  console.log('psql discovery: $PSQL_BIN → $PATH → common install locations');
-  console.log(`connection: host=${process.env.PGHOST ?? 'localhost'} port=${process.env.PGPORT ?? '5432'} db=${process.env.PGDATABASE ?? 'aass'} user=${process.env.PGUSER ?? 'aass_owner'} (password via PGPASSWORD — never printed)`);
-  for (const file of files) {
-    console.log('');
-    console.log(`would run:  psql ${connArgs.join(' ')} -f ${file}`);
-    console.log(summarizeFile(file));
-  }
-  console.log('');
-  console.log('Files run sequentially with ON_ERROR_STOP=1: 001-rls.sql must succeed before 002-indexes.sql starts.');
-  console.log('No psql on this machine? See the three options printed by a real (non-dry) run, or paste both files into any SQL console, in order.');
-  process.exit(0);
+let url;
+try {
+  url = new URL(migrationUrl);
+  if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('unsupported protocol');
+} catch {
+  console.error('apply-rls: MIGRATION_DATABASE_URL must be a valid PostgreSQL URL.');
+  process.exit(1);
 }
-
-/* ---------------------------- psql discovery ----------------------------- */
-
-function findPsql() {
-  if (process.env.PSQL_BIN && existsSync(process.env.PSQL_BIN)) return process.env.PSQL_BIN;
-
-  const probe = spawnSync('psql', ['--version'], { stdio: 'ignore' });
-  if (probe.status === 0) return 'psql';
-
-  const candidates = process.platform === 'win32'
-    ? [
-        'C:/pgsql/pgsql/bin/psql.exe',
-        'C:/Program Files/PostgreSQL/16/bin/psql.exe',
-        'C:/Program Files/PostgreSQL/17/bin/psql.exe',
-      ]
-    : [
-        '/usr/lib/postgresql/16/bin/psql',
-        '/usr/lib/postgresql/17/bin/psql',
-        '/usr/local/bin/psql',
-        '/usr/local/pgsql/bin/psql',
-        '/opt/homebrew/opt/postgresql@16/bin/psql',
-        '/opt/homebrew/opt/libpq/bin/psql',
-        '/opt/homebrew/bin/psql',
-      ];
-  for (const c of candidates) {
-    if (existsSync(c)) return c;
-  }
-  return null;
-}
-
-const psql = findPsql();
-if (!psql) {
-  console.error(
-    'apply-rls: psql not found — cannot apply 001-rls.sql / 002-indexes.sql.\n' +
-      '\n' +
-      'Tenant isolation (RLS) is NOT armed until these two files run. Pick ONE option:\n' +
-      '\n' +
-      '  1. Install the Postgres CLIENT (no server needed), then re-run `npm run db:rls`:\n' +
-      '       Debian/Ubuntu:  sudo apt-get install -y postgresql-client\n' +
-      '       macOS:          brew install libpq && brew link --force libpq\n' +
-      '       Windows:        EDB installer, or unzip any portable psql and use option 2.\n' +
-      '\n' +
-      '  2. Point PSQL_BIN at a psql binary that already exists on disk, e.g.:\n' +
-      '       PSQL_BIN=/usr/lib/postgresql/17/bin/psql npm run db:rls\n' +
-      '       PSQL_BIN="C:/Program Files/PostgreSQL/17/bin/psql.exe" npm run db:rls\n' +
-      '\n' +
-      '  3. Run the two files through ANY SQL console — another machine\'s psql,\n' +
-      '     the Neon console (Console → SQL Editor), pgAdmin, DBeaver — IN THIS ORDER:\n' +
-      `       ${files[0]}   (RLS policies)\n` +
-      `       ${files[1]}   (partial unique indexes)\n` +
-      '     Both are idempotent and plain SQL; run them against the SAME database\n' +
-      '     the API uses (PGDATABASE/PGDATABASE url), as its owner, and stop on the\n' +
-      '     first error. Preview exactly what would run with:\n' +
-      '       node scripts/db/apply-rls.mjs --dry-run\n',
-  );
+if (url.hostname.includes('-pooler.')) {
+  console.error('apply-rls: a direct database endpoint is required, not a pooler hostname.');
   process.exit(1);
 }
 
-console.log(`apply-rls: ${psql} ${connArgs.join(' ')} ${files.join(' ')}`);
-// One psql invocation per file — several psql builds accept only a single -f
-// and, worse, silently fall back to reading STDIN (a hang) when a second -f is
-// present. Sequential files with ON_ERROR_STOP keep the documented order:
-// 001-rls.sql must succeed before 002-indexes.sql runs.
+function summarize(file) {
+  const content = readFileSync(file, 'utf8');
+  const count = (expression) => (content.match(expression) ?? []).length;
+  return [
+    path.relative(root, file) + ' — ' + statSync(file).size + ' bytes, ' + content.split('\n').length + ' lines',
+    '  CREATE POLICY statements: ' + count(/CREATE POLICY/gi),
+    '  ENABLE/FORCE RLS statements: ' + count(/ENABLE ROW LEVEL SECURITY|FORCE ROW LEVEL SECURITY/gi),
+    '  CREATE INDEX statements: ' + count(/CREATE (UNIQUE )?INDEX/gi),
+    '  DO blocks: ' + count(/DO \$\$/gi),
+  ].join('\n');
+}
+if (dryRun) {
+  console.log('apply-rls: DRY RUN — no database connection or SQL execution.');
+  console.log('target: ' + url.hostname + '/' + decodeURIComponent(url.pathname.replace(/^\//, '')) + ' as ' + decodeURIComponent(url.username));
+  for (const file of files) console.log('\n' + summarize(file));
+  process.exit(0);
+}
+
+const poolUrl = new URL(migrationUrl);
+poolUrl.searchParams.delete('schema');
+const pool = new Pool({ connectionString: poolUrl.toString(), max: 1 });
+try {
+  const client = await pool.connect();
+  try {
+    const result = await assertSafeMigrationIdentity(client);
+    console.log('apply-rls: verified migration identity ' + result.migrationRole);
+  } finally {
+    client.release();
+  }
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+} finally {
+  await pool.end();
+}
+
+function findPsql() {
+  if (process.env.PSQL_BIN && existsSync(process.env.PSQL_BIN)) return process.env.PSQL_BIN;
+  const probe = spawnSync('psql', ['--version'], { stdio: 'ignore' });
+  if (probe.status === 0) return 'psql';
+  const candidates = process.platform === 'win32'
+    ? ['C:/Program Files/PostgreSQL/16/bin/psql.exe', 'C:/Program Files/PostgreSQL/17/bin/psql.exe']
+    : ['/usr/lib/postgresql/16/bin/psql', '/usr/lib/postgresql/17/bin/psql', '/usr/local/bin/psql'];
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+}
+const psql = findPsql();
+if (!psql) {
+  console.error('apply-rls: psql was not found. Install the PostgreSQL client or set PSQL_BIN.');
+  process.exit(1);
+}
+const psqlEnv = { ...process.env };
+delete psqlEnv.MIGRATION_DATABASE_URL;
+psqlEnv.PGHOST = url.hostname;
+psqlEnv.PGPORT = url.port || '5432';
+psqlEnv.PGUSER = decodeURIComponent(url.username);
+psqlEnv.PGPASSWORD = decodeURIComponent(url.password);
+psqlEnv.PGDATABASE = decodeURIComponent(url.pathname.replace(/^\//, ''));
+if (url.searchParams.get('sslmode')) psqlEnv.PGSSLMODE = url.searchParams.get('sslmode');
+const args = ['-v', 'ON_ERROR_STOP=1'];
 for (const file of files) {
-  const res = spawnSync(psql, [...connArgs, '-f', file], {
-    stdio: 'inherit',
-    env: { ...process.env, PGPASSWORD: process.env.PGPASSWORD ?? 'aass_owner_pw' },
-  });
-  if (res.status !== 0) {
-    console.error(`apply-rls: FAILED on ${file}`);
-    process.exit(res.status ?? 1);
+  const result = spawnSync(psql, [...args, '-f', file], { stdio: 'inherit', env: psqlEnv });
+  if (result.error || result.status !== 0) {
+    console.error('apply-rls: FAILED on ' + file);
+    process.exit(result.status ?? 1);
   }
 }
+console.log('apply-rls: RLS policies and partial indexes applied successfully.');

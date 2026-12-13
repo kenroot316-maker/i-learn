@@ -78,42 +78,44 @@ and read env values from a **gitignored** local file `.env.vercel.<project>`
 3. **Copy the DIRECT connection string** (no `-pooler` host) too — it is for
    schema work only, from a machine that has `psql`.
 
-### 2a. Schema, RLS, indexes, seed (run from a machine with psql)
+### 2a. Schema, RLS, indexes, seed — disposable/local database only
 
-Order matters. `prisma db push` recreates tables and **drops every RLS policy
-and the partial unique indexes** — so the raw SQL must be re-applied after the
-LAST push. `db:seed` itself contains a `prisma db push`, so seed first:
+Schema operations must use a **direct** MIGRATION_DATABASE_URL for a dedicated,
+least-privilege migration identity. The pooled DATABASE_URL is reserved for the
+API runtime identity. The repository's wrappers run a read-only catalog guard
+before schema push, seed, or RLS/index application. It requires the migration connection to authenticate directly (session_user = current_user) and rejects any inbound or outbound role membership touching the migration/runtime logins, including SET-only memberships that bypass NOINHERIT. PostgreSQL 17's MAINTAIN table privilege is also rejected as outside runtime DML/sequence access.
+
+For a new local Docker database, the first-initialization SQL creates
+aass_migrator and aass_app. The SQL does not modify an existing Docker volume.
+Do not delete a volume to force it to rerun.
+
+Example for a disposable local database:
 
 ```sh
-# 1. point at the DIRECT Neon url (schema work needs the direct endpoint)
-export PGHOST='ep-xxxxx-123456.ap-southeast-1.aws.neon.tech'
-export PGDATABASE=neondb
-export PGUSER='<neon-owner-user>'
-export PGPASSWORD='<password>'
-
-# 2. schema push (from apps/api, DATABASE_URL can also carry the direct url)
+export MIGRATION_DATABASE_URL='postgresql://aass_migrator:<password>@localhost:5432/aass?schema=public'
 npm run db:push -w apps/api
-
-# 3. optional: demo data (also pushes; skip for a clean production tenant set)
 npm run db:seed -w apps/api
-
-# 4. RLS policies (001) + partial unique indexes (002) — idempotent, both files
 npm run db:rls
+export DATABASE_URL='postgresql://aass_app:<password>@localhost:5432/aass?schema=public'
+unset MIGRATION_DATABASE_URL
+npm run dev
 ```
 
-`scripts/db/apply-rls.mjs` (root `db:rls`) applies `scripts/db/001-rls.sql`
-then `scripts/db/002-indexes.sql` via psql with `ON_ERROR_STOP`; CI runs the
-exact same command. If seeding after `db:rls` instead, **re-run `db:rls`**.
+For Neon, use a direct endpoint with sslmode=require for MIGRATION_DATABASE_URL.
+Never set this variable in Vercel's API runtime. Vercel receives only the pooled
+DATABASE_URL for the existing runtime account.
 
-> **Standing rule: `db:push` drops RLS.** Never push without re-running
-> `npm run db:rls` afterwards. This is the migration discipline `docs/04`
-> asks for until real Prisma migrations replace pushes.
+These schema-push and seed commands are **not a production migration procedure**.
+Do not run them, apply RLS SQL, change ownership/grants, or alter roles on the
+production Neon branch. Production role separation requires a read-only catalog
+preflight, a disposable clone rehearsal, a reviewed ownership/grant plan and
+explicit owner approval. See
+docs/engineering/production-database-role-migration.md.
 
-Seeded demo media (candidate photos, banners) is written to **local disk** by
-the seed (`apps/api/uploads/`), so on a `STORAGE_DRIVER=db` deployment the rows
-exist but serve 404 — decorative demo imagery only; real uploads re-attach
-per campus. (See §3c for the storage driver.)
-
+The RLS helper applies 001-rls.sql followed by 002-indexes.sql using the direct
+migration connection and refuses runtime/pooler identities. Reapply both files
+after any separately approved schema push because Prisma db push can remove
+policies and partial indexes.
 ---
 
 ## 3. Vercel projects

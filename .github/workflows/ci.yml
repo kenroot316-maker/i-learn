@@ -18,20 +18,38 @@ concurrency:
 jobs:
   verify:
     name: Typecheck, API tests, and production builds
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 30
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+      - name: Use runner-installed Node.js 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+          if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+            echo "::error::NVM not found at $NVM_DIR; install Node.js 22 on the self-hosted runner."
+            exit 1
+          fi
+          source "$NVM_DIR/nvm.sh"
+          nvm use --silent 22
+          node --version
+          npm --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 22) throw new Error("Node.js 22 is required");'
+          echo "$NVM_BIN" >> "$GITHUB_PATH"
+
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
 
       - name: Install locked dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-fund
 
       - name: Report npm security advisories (non-blocking)
         run: |
@@ -60,20 +78,48 @@ jobs:
           }
           NODE
 
-      - name: Preserve the full dependency audit report
+      - name: Preserve npm audit report in the job summary
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: npm-audit-report
-          path: npm-audit-report.json
-          if-no-files-found: ignore
-          retention-days: 14
+        shell: bash
+        run: |
+          node <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require('node:fs');
+          console.log('## npm dependency audit report');
+          if (!fs.existsSync('npm-audit-report.json')) {
+            console.log('The npm audit report was not generated for this run.');
+            process.exit(0);
+          }
+          let report;
+          try {
+            report = JSON.parse(fs.readFileSync('npm-audit-report.json', 'utf8'));
+          } catch (error) {
+            console.log('The npm audit report could not be parsed:', error.message);
+            process.exit(0);
+          }
+          const size = fs.statSync('npm-audit-report.json').size;
+          console.log('Report size:', size, 'bytes');
+          if (size <= 600000) {
+            console.log('');
+            console.log('```json');
+            console.log(fs.readFileSync('npm-audit-report.json', 'utf8'));
+            console.log('```');
+          } else {
+            console.log('Report exceeds the 600 KB job-summary limit; listing advisory metadata instead.');
+            console.log(JSON.stringify(report.metadata?.vulnerabilities ?? {}, null, 2));
+            for (const [name, item] of Object.entries(report.vulnerabilities ?? {})) {
+              console.log(`- ${item.severity}: ${name} | range=${item.range} | direct=${item.isDirect}`);
+            }
+          }
+          NODE
 
       - name: Block high and critical production dependency advisories
         run: npm audit --omit=dev --audit-level=high
 
       - name: Build shared workspace before type resolution
         run: node scripts/build-shared.js
+
+      - name: Test migration identity guard
+        run: node --test scripts/db/__tests__/migration-identity-guard.test.mjs
 
       - name: Typecheck all workspaces
         run: npm run typecheck
@@ -87,22 +133,8 @@ jobs:
   browser-and-feature-integration:
     name: Seeded PostgreSQL, API feature matrices, and real-browser checks
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 60
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_DB: ilearn_test
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d ilearn_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
@@ -111,7 +143,6 @@ jobs:
       PGDATABASE: ilearn_test
       PGUSER: postgres
       PGPASSWORD: postgres
-      PSQL: /usr/bin/psql
       DB: ilearn_test
       DB_USER: postgres
       DB_HOST: localhost
@@ -125,53 +156,96 @@ jobs:
       UPLOAD_DIR: /tmp/ilearn-ci-uploads
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+      - name: Use runner-installed Node.js 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+          if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+            echo "::error::NVM not found at $NVM_DIR; install Node.js 22 on the self-hosted runner."
+            exit 1
+          fi
+          source "$NVM_DIR/nvm.sh"
+          nvm use --silent 22
+          node --version
+          npm --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 22) throw new Error("Node.js 22 is required");'
+          echo "$NVM_BIN" >> "$GITHUB_PATH"
+
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
 
       - name: Install locked dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-fund
 
-      - name: Install PostgreSQL client
+      - name: Reuse cached user-space PostgreSQL 17 binaries
+        run: bash scripts/ci/ensure-postgres.sh
+
+      - name: Initialize disposable PostgreSQL 17
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          set -euo pipefail
+          : "${PG_BIN_DIR:?PostgreSQL cache step did not export PG_BIN_DIR}"
+          : "${PG_INSTALL_DIR:?PostgreSQL cache step did not export PG_INSTALL_DIR}"
+          DATA_DIR="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          initdb --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
+          pg_ctl --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
+          createdb --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
+          pg_isready --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
+          echo "PGDATA=$DATA_DIR" >> "$GITHUB_ENV"
 
-      - name: Prepare schema in disposable CI database
-        run: npm run db:push --workspace apps/api
-
-      - name: Seed demo tenants in disposable CI database
-        run: npm run db:seed --workspace apps/api
-
-      - name: Create a least-privilege runtime database role
+      - name: Create separate ephemeral migration and runtime database roles
+        shell: bash
         run: |
-          # Prisma accepts ?schema=public; libpq's psql URI parser does not.
-          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
-          DO $$
-          BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
-              CREATE ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
-                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-            END IF;
-          END $$;
-          ALTER ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          set -euo pipefail
+          MIGRATOR_PASSWORD="$(openssl rand -hex 24)"
+          APP_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$MIGRATOR_PASSWORD"
+          echo "::add-mask::$APP_PASSWORD"
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" \
+            -v ON_ERROR_STOP=1 \
+            -v migrator_password="$MIGRATOR_PASSWORD" \
+            -v app_password="$APP_PASSWORD" <<'SQL'
+          CREATE ROLE aass_migrator LOGIN PASSWORD :'migrator_password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+          CREATE ROLE aass_app LOGIN PASSWORD :'app_password'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+          ALTER DATABASE ilearn_test OWNER TO aass_migrator;
+          ALTER SCHEMA public OWNER TO aass_migrator;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
           GRANT CONNECT ON DATABASE ilearn_test TO aass_app;
           GRANT USAGE ON SCHEMA public TO aass_app;
-          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO aass_app;
-          GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO aass_app;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+          ALTER DEFAULT PRIVILEGES FOR ROLE aass_migrator IN SCHEMA public
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
-          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+          ALTER DEFAULT PRIVILEGES FOR ROLE aass_migrator IN SCHEMA public
             GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
           SQL
+          MIGRATION_DATABASE_URL="postgresql://aass_migrator:${MIGRATOR_PASSWORD}@127.0.0.1:5432/ilearn_test?schema=public"
+          {
+            echo "MIGRATION_DATABASE_URL=$MIGRATION_DATABASE_URL"
+            echo "MIGRATION_DB_USER=aass_migrator"
+            echo "APP_DB_USER=aass_app"
+            echo "APP_DB_PASSWORD=$APP_PASSWORD"
+          } >> "$GITHUB_ENV"
 
-      - name: Apply tenant RLS policies and indexes
+      - name: Prepare schema as the dedicated migration role
+        run: npm run db:push --workspace apps/api
+
+      - name: Seed synthetic tenants as the dedicated migration role
+        run: npm run db:seed --workspace apps/api
+
+      - name: Apply tenant RLS policies and indexes as the verified migration role
         run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+
+      - name: Verify migration/runtime database role boundary
+        run: node scripts/verify/database-role-boundary.mjs
 
       - name: Verify admission-table RLS denies cross-campus access
         run: node scripts/verify/admissions-rls.mjs
@@ -183,9 +257,9 @@ jobs:
 
       - name: Start API using the non-owner RLS-enforced database role
         env:
+          MIGRATION_DATABASE_URL: ""
           NODE_ENV: production
           PORT: "4000"
-          DATABASE_URL: postgresql://aass_app:aass_app_pw@127.0.0.1:5432/ilearn_test?schema=public
           JWT_SECRET: ci-only-ilearn-jwt-secret-never-used-in-deployments-2026
           MEDIA_SIGNING_SECRET: ci-only-ilearn-media-signing-secret-never-used-in-deployments
           ADMISSIONS_IP_SECRET: ci-only-ilearn-admissions-secret-never-used-in-deployments
@@ -194,6 +268,7 @@ jobs:
           STORAGE_DRIVER: disk
           UPLOAD_DIR: /tmp/ilearn-ci-uploads
         run: |
+          export DATABASE_URL="postgresql://${APP_DB_USER}:${APP_DB_PASSWORD}@127.0.0.1:5432/ilearn_test?schema=public"
           mkdir -p "$UPLOAD_DIR"
           npm run start --workspace apps/api > /tmp/ilearn-api.log 2>&1 &
           echo $! > /tmp/ilearn-api.pid
@@ -228,8 +303,8 @@ jobs:
         id: chrome
         uses: browser-actions/setup-chrome@v2
         with:
-          chrome-version: stable
-          install-dependencies: true
+          chrome-version: 159.0.8154.59
+          install-dependencies: false
 
       - name: Ensure browser route coverage list is complete
         run: node scripts/verify/browser-pass/coverage.mjs
@@ -323,17 +398,49 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
           NODE_ENV: test
 
-      - name: Upload browser screenshots and server logs
+      - name: Preserve browser integration evidence in the job summary
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ilearn-browser-integration
-          path: |
-            .browser-pass/*.png
-            .browser-pass/results.json
-            .browser-pass/browser.log
-            /tmp/ilearn-api.log
-            /tmp/ilearn-web.log
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 3
+        shell: bash
+        run: |
+          {
+            echo "## Browser integration evidence"
+            if [ -s .browser-pass/results.json ]; then
+              echo
+              echo "### Browser results"
+              echo '```json'
+              cat .browser-pass/results.json
+              echo
+              echo '```'
+            else
+              echo
+              echo "No browser results file was produced."
+            fi
+            if [ -s .browser-pass/browser.log ]; then
+              echo
+              echo "### Browser log (last 160 lines)"
+              echo '```text'
+              tail -n 160 .browser-pass/browser.log
+              echo
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Print API and web server diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          for file in /tmp/ilearn-api.log /tmp/ilearn-web.log; do
+            if [ -s "$file" ]; then
+              echo "::group::[object Object] (last 120 lines)"
+              tail -n 120 "$file"
+              echo "::endgroup::"
+            fi
+          done
+
+      - name: Stop disposable PostgreSQL
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${PGDATA:-}" ] && command -v pg_ctl >/dev/null 2>&1; then
+            pg_ctl --pgdata="$PGDATA" --mode=fast --wait stop || true
+          fi
