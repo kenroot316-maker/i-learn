@@ -11,7 +11,7 @@ This runbook supports the migration/runtime role separation in code. It does not
 - The API receives only the pooled runtime DATABASE_URL.
 - The migration connection must authenticate directly as its migration login (`session_user = current_user`); a session that has used `SET ROLE` is refused.
 - Local Docker and disposable CI use a dedicated non-superuser, non-CREATEDB, non-CREATEROLE, non-REPLICATION, NOBYPASSRLS migration login named aass_migrator.
-- The runtime login (aass_app locally or the existing i_learn_app in production) is non-owner and NOINHERIT, has required DML/sequence privileges only, has no public-schema CREATE or extra table privileges (TRUNCATE, REFERENCES, TRIGGER or MAINTAIN), and has no inbound or outbound role membership with any other role.
+- The runtime login (aass_app locally or the existing i_learn_app in production) is non-owner and NOINHERIT, has required DML/sequence privileges only, has no database-level CREATE (which can create additional schemas), no public-schema CREATE, and no extra table privileges (TRUNCATE, REFERENCES, TRIGGER or MAINTAIN), and has no inbound or outbound role membership with any other role.
 - Migration operations use a direct MIGRATION_DATABASE_URL and pass the read-only identity guard before schema push, seed, or RLS/index DDL.
 - Do not put MIGRATION_DATABASE_URL or a migration credential in Vercel runtime environment variables.
 
@@ -38,7 +38,7 @@ A future migration proposal must:
 1. Preserve the existing i_learn_app runtime login and verify its current table/sequence DML needs.
 2. Provision a new dedicated migration login only on the disposable clone. It must be non-superuser, non-CREATEDB, non-CREATEROLE, non-REPLICATION, NOBYPASSRLS and NOINHERIT.
 3. Transfer ownership only for an enumerated set of application schema objects. Do not use broad ownership reassignment until tables, sequences, views, routines, enum/domain types and schemas have been inventoried.
-4. Ensure runtime is NOINHERIT, has USAGE but no CREATE on public, required DML and sequence access only, no TRUNCATE/REFERENCES/TRIGGER/MAINTAIN or object ownership, and no inbound or outbound membership with any role. The migration login must have no inbound or outbound role membership either.
+4. Ensure runtime is NOINHERIT, has no CREATE privilege on the current database (so it cannot create alternate schemas), has USAGE but no CREATE on public, has required DML and sequence access only, no TRUNCATE/REFERENCES/TRIGGER/MAINTAIN or object ownership, and no inbound or outbound membership with any role. The migration login must have no inbound or outbound role membership either.
 5. Set default privileges for objects created by the migration identity so the runtime role receives only required DML/sequence privileges.
 6. Run the identity guard, RLS policy application, role-boundary verifier and complete existing feature/tenant suite against the clone.
 7. Test API connectivity using only i_learn_app and migration commands using only the new migration login. Verify application startup, read/write paths, RLS and rollback.
@@ -53,7 +53,7 @@ The workflow reuses the already-registered Linux/WSL self-hosted runner labelled
 Disposable CI creates separate ephemeral aass_migrator and aass_app roles and runs:
 - schema push and seed through the dedicated migration connection;
 - RLS/index application through the same verified identity;
-- a role-boundary verifier proving both logins have zero inbound/outbound memberships, the migration session authenticated directly, and the runtime account cannot SET ROLE into a third-party owner role or alter objects, policies, RLS, triggers or data;
+- a role-boundary verifier proving both logins have zero inbound/outbound memberships, the migration session authenticated directly, and the runtime account cannot SET ROLE into a third-party owner role, create another schema in the database, or alter objects, policies, RLS, triggers or data;
 - the ordinary API/build and tenant feature suite against the runtime account.
 
 The verifier is for disposable PostgreSQL only. It is not a production migration tool.
@@ -63,7 +63,7 @@ The verifier is for disposable PostgreSQL only. It is not a production migration
 Stop and request review if:
 - the migration connection has `session_user` different from `current_user`, or the migration/runtime identity has any inbound/outbound role membership;
 - public schema or application objects are owned by a different unapproved identity;
-- runtime can CREATE in public, owns objects, has TRUNCATE/REFERENCES/TRIGGER/MAINTAIN, inherits privileges, has any role membership, or lacks required DML/sequence privileges;
+- runtime can CREATE at database level or in public, owns objects, has TRUNCATE/REFERENCES/TRIGGER/MAINTAIN, inherits privileges, has any role membership, or lacks required DML/sequence privileges;
 - RLS enabled/forced/policy counts differ from the agreed baseline;
 - any command would touch production instead of the disposable clone;
 - secrets would be written to logs, artifacts, source control or a client-visible runtime environment.
