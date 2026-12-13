@@ -79,14 +79,35 @@ jobs:
           }
           NODE
 
-      - name: Preserve the full dependency audit report
+      - name: Publish dependency audit summary
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: npm-audit-report
-          path: npm-audit-report.json
-          if-no-files-found: ignore
-          retention-days: 14
+        shell: bash
+        run: |
+          node <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require('node:fs');
+          console.log('## Dependency audit report');
+          try {
+            const report = JSON.parse(fs.readFileSync('npm-audit-report.json', 'utf8'));
+            const counts = report.metadata?.vulnerabilities ?? {};
+            console.log('| Severity | Count |');
+            console.log('|---|---:|');
+            for (const severity of ['critical', 'high', 'moderate', 'low', 'info']) {
+              console.log(`| ${severity} | ${counts[severity] ?? 0} |`);
+            }
+            const rows = Object.entries(report.vulnerabilities ?? {})
+              .filter(([, item]) => ['critical', 'high'].includes(item.severity))
+              .sort((a, b) => a[1].severity.localeCompare(b[1].severity));
+            if (rows.length) {
+              console.log('');
+              console.log('### High / critical advisories');
+              for (const [name, item] of rows) {
+                console.log(`- **${item.severity.toUpperCase()} ${name}** — direct=${item.isDirect}; range=${item.range}; fix=${JSON.stringify(item.fixAvailable)}`);
+              }
+            }
+          } catch {
+            console.log('Audit JSON was unavailable or invalid; see the preceding audit step log.');
+          }
+          NODE
 
       - name: Block high and critical production dependency advisories
         run: npm audit --omit=dev --audit-level=high
@@ -376,17 +397,29 @@ jobs:
             pg_ctl --pgdata="$PGDATA" --mode=fast --wait stop || true
           fi
 
-      - name: Upload browser screenshots and server logs
+      - name: Publish browser integration summary
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ilearn-browser-integration
-          path: |
-            .browser-pass/*.png
-            .browser-pass/results.json
-            .browser-pass/browser.log
-            /tmp/ilearn-api.log
-            /tmp/ilearn-web.log
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 3
+        shell: bash
+        run: |
+          node <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require('node:fs');
+          const path = '.browser-pass/results.json';
+          console.log('## Browser integration results');
+          if (!fs.existsSync(path)) {
+            console.log('No browser result JSON was produced. Inspect the browser/server diagnostics in the job log.');
+            process.exit(0);
+          }
+          try {
+            const results = JSON.parse(fs.readFileSync(path, 'utf8'));
+            console.log('```json');
+            console.log(JSON.stringify(results, null, 2).slice(0, 40000));
+            console.log('```');
+            const files = fs.existsSync('.browser-pass')
+              ? fs.readdirSync('.browser-pass').filter((name) => name.endsWith('.png'))
+              : [];
+            console.log('');
+            console.log(`Screenshots generated on runner: ${files.length} (kept in the job workspace; not uploaded).`);
+          } catch (error) {
+            console.log(`Could not parse browser results: ${error.message}`);
+          }
+          NODE
