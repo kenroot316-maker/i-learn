@@ -30,6 +30,7 @@ const safeRuntime = {
   rolinherit: false,
   can_use_public: true,
   can_create_public: false,
+  can_create_database: false,
   public_objects_owned: 0,
   public_tables_missing_dml: 0,
   public_tables_with_extra_privileges: 0,
@@ -103,8 +104,9 @@ test('rejects a missing runtime identity', async () => {
   await assert.rejects(assertSafeMigrationIdentity(fakeClient({ runtimeRoles: [] })), /no recognized application runtime role/);
 });
 
-test('rejects runtime schema CREATE, object ownership, and extra table privileges', async () => {
+test('rejects runtime database/schema CREATE, object ownership, and extra table privileges', async () => {
   for (const patch of [
+    { can_create_database: true },
     { can_create_public: true },
     { public_objects_owned: 1 },
     { public_tables_with_extra_privileges: 1 },
