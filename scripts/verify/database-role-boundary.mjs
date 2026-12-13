@@ -132,7 +132,8 @@ try {
   }
 
   const appGrants = await admin.query(`
-    SELECT has_schema_privilege($1, 'public', 'USAGE') AS schema_usage,
+    SELECT has_database_privilege($1, current_database(), 'CREATE') AS database_create,
+           has_schema_privilege($1, 'public', 'USAGE') AS schema_usage,
            has_schema_privilege($1, 'public', 'CREATE') AS schema_create,
            has_table_privilege($1, 'public."Student"', 'SELECT') AS can_select,
            has_table_privilege($1, 'public."Student"', 'INSERT') AS can_insert,
@@ -145,7 +146,8 @@ try {
            pg_has_role($1, $2, 'MEMBER') AS migrator_membership
   `, [process.env.APP_DB_USER || 'aass_app', process.env.MIGRATION_DB_USER || 'aass_migrator']);
   const grants = appGrants.rows[0];
-  check('runtime has schema usage but no schema CREATE', grants.schema_usage && !grants.schema_create, JSON.stringify(grants));
+  check('runtime has schema usage but no database-level or public-schema CREATE',
+    grants.schema_usage && !grants.database_create && !grants.schema_create, JSON.stringify(grants));
   check('runtime has Student DML but no TRUNCATE, REFERENCES, TRIGGER or MAINTAIN',
     grants.can_select && grants.can_insert && grants.can_update && grants.can_delete &&
       !grants.can_truncate && !grants.can_references && !grants.can_trigger && !grants.can_maintain,
@@ -216,6 +218,8 @@ try {
   } finally {
     restoredGuard.release();
   }
+  await expectDenied('runtime cannot create another schema in the database', 'CREATE SCHEMA __runtime_schema_ddl_probe');
+  await admin.query('DROP SCHEMA IF EXISTS __runtime_schema_ddl_probe CASCADE').catch(() => undefined);
   await expectDenied('runtime cannot create public schema objects', 'CREATE TABLE public.__runtime_ddl_probe (id integer)');
   await expectDenied('runtime cannot alter Student columns', 'ALTER TABLE public."Student" ADD COLUMN "__runtime_ddl_probe" boolean');
   await expectDenied('runtime cannot disable Student RLS', 'ALTER TABLE public."Student" DISABLE ROW LEVEL SECURITY');
