@@ -59,6 +59,7 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p');
 
 SELECT 'runtime_grants' AS section, r.rolname AS item,
        jsonb_build_object(
+         'database_create', has_database_privilege(r.oid, current_database(), 'CREATE'),
          'schema_usage', has_schema_privilege(r.oid, 'public', 'USAGE'),
          'schema_create', has_schema_privilege(r.oid, 'public', 'CREATE'),
          'public_tables', (
