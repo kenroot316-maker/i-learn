@@ -170,15 +170,6 @@ export interface StudentFaithLog {
   reviewedByName: string | null;
 }
 
-export interface StudentFaithSacrament {
-  id: string;
-  type: string;
-  churchName: string | null;
-  date: string | null;
-  officiant: string | null;
-  notes: string | null;
-}
-
 export interface StudentFaithEvent {
   id: string;
   title: string;
@@ -194,7 +185,6 @@ export interface StudentFaithEvent {
 export interface StudentFaithPayload {
   serviceHours: { approved: number; pending: number };
   logs: StudentFaithLog[];
-  sacraments: StudentFaithSacrament[];
   events: StudentFaithEvent[];
 }
 

@@ -10,7 +10,7 @@
 |---|---|---|
 | M11.1 Campus-level enable toggle | Campus has `faithFormationEnabled`; FaithController calls `assertFaithEnabled` on every /faith endpoint and the student portal faith view also checks the gate. This is a working server-side foundation. | Partially complete |
 | M11.2 Religion/CLE grades | Religion/CLE subjects can use the normal M7 gradebook, but a formation-context grade view/dashboard was not found. | Partially complete |
-| M11.3 Sacramental records | SacramentRecord CRUD exists for type, church, date, officiant and notes. The model has no certificate attachment and no field-level encryption; generic audit events are used instead of a separate enhanced immutable audit. The student portal returns the student's sacrament details in plain fields. | Partially complete |
+| M11.3 Sacramental records | SacramentRecord CRUD exists for type, church, date, officiant and notes. Interim containment removes sacramental details from the student self-service API/UI pending an approved disclosure policy. The authorized Faith Formation administration flow still reads/writes plaintext fields; field-level encryption, restricted certificate storage and enhanced immutable audit remain incomplete. | Partially complete |
 | M11.4 Retreats & recollections | FormationEvent and RetreatAttendance support event creation and attendance. Consent forms, facilitator assignment and post-event reflections are absent. | Partially complete |
 | M11.5 Christian service hours | ServiceHourLog supports hours, description, FFC review and audit. The reviewed endpoints are FFC-only; student self-submission and per-year hour targets are not implemented. | Partially complete |
 | M11.6 Mass/liturgical attendance | Generic FormationEvent and RetreatAttendance can represent liturgical events. Dedicated Mass schedules and QR/bulk capture are not present. | Partially complete |
@@ -27,12 +27,13 @@
 - `apps/api/prisma/schema.prisma`: Campus.faithFormationEnabled, SacramentRecord, FormationEvent, RetreatAttendance and ServiceHourLog.
 - `apps/api/src/modules/faith/faith-gate.ts`: explicit campus toggle gate.
 - `apps/api/src/modules/faith/faith.controller.ts`: FFC CRUD for sacraments, events, event attendance, service logs and reports.
-- `apps/api/src/modules/portal/portal-data.ts`: student faith payload includes service logs, sacrament fields and events; parent child detail does not include faith payload.
-- `scripts/verify/faith.mjs`: campus feature gate, sacrament CRUD, event attendance, cross-campus student rejection and service-hour review.
+- `apps/api/src/modules/portal/portal-data.ts`: student faith payload includes service logs and events; sacrament records are deliberately excluded from student self-service pending disclosure-policy approval.
+- `apps/api/src/modules/faith/faith.controller.ts`: authorized FFC/SUPER_ADMIN/CAMPUS_ADMIN sacrament administration endpoints still operate on the current plaintext schema.
+- `apps/api/src/modules/portal/portal-data.spec.ts` and `scripts/verify/faith.mjs`: regression coverage verifies the student payload neither queries nor returns sacramental rows while authorized FFC access remains available.
 
 ### M11 sensitive-data warning
 
-Sacramental information is explicitly classified as highly sensitive in the original specification. Current database fields are ordinary plaintext columns, and the student portal returns sacrament details without a family-level visibility control. Before production use, decide whether students should see their own sacramental record and implement the approved disclosure policy, field-level encryption, restricted certificate storage and enhanced audit. Do not solve this with frontend hiding alone.
+Sacramental information is explicitly classified as highly sensitive in the original specification. The student self-service API/UI now omits sacramental records as an interim fail-closed containment while student/guardian disclosure policy remains unapproved. This is not full remediation: the current database fields are ordinary plaintext columns and the authorized Faith Formation administration API still returns plaintext. Before production use, implement owner-approved disclosure rules, field-level authenticated encryption with a managed key and tested rotation/recovery, restricted certificate storage, enhanced immutable audit and retention controls. Do not treat frontend hiding or this interim API omission as encryption at rest.
 
 ## 2. M12 — Communication & Portals
 
