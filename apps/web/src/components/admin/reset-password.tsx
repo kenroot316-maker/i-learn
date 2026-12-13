@@ -117,8 +117,8 @@ export function ResetPasswordModal({
           <div>
             <p className="text-[14px] font-medium text-ink">{target?.name} can sign in</p>
             <p className="mt-0.5 text-[13px] text-ink-2">
-              The next sign-in will use the new password. Their current session stays valid
-              until its token expires.
+              Their existing sessions are invalidated immediately. They must sign in again
+              using the new password.
             </p>
           </div>
         </div>
