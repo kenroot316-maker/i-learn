@@ -118,6 +118,8 @@ Required security QA must cover all 11 canonical roles, multiple organizations a
 
 ## 5. Decisions intentionally left open
 
+The companion [MFA/SSO owner decision register](./MFA-SSO-OWNER-DECISION-REGISTER-2026-12-13.md) maps all 11 current Prisma roles, identifies conflicts between the feature catalog and detailed security policy, and lists the explicit approvals required before implementation. Every decision remains pending.
+
 No OTP vendor, SMS gateway, email provider, hosted Keycloak plan, paid service, or production MFA enforcement is selected by this review. Before implementation, the owner must approve:
 1. Where Keycloak will run and who operates backups, upgrades, monitoring and incident response.
 2. The final role-by-role MFA policy and whether TOTP is an allowed fallback for privileged roles.
