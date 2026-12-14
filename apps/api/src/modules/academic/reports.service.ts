@@ -3,12 +3,13 @@ import {
   AcademicLevelType,
   AttendanceStatus,
   EnrollmentStatus,
+  GradeComponent,
   Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { withTenant } from '../../common/with-tenant';
 import { isoDay } from './academic.util';
-import { PASSING_MARK } from '../grading/grading.transmutation';
+import { PASSING_MARK, percentOf } from '../grading/grading.transmutation';
 import { buildSf9Remarks } from './reports.remarks';
 import {
   GradeLikeRow,
@@ -19,6 +20,15 @@ import {
   remarkFor,
   repetitionRate,
 } from './reports.promotion';
+import {
+  computeDo15Honors,
+  computeHonors,
+  honorsAwardLabel,
+  honorsSchemeForYear,
+  roundForReport,
+  type GradingSchemeId,
+  type HonorsAward,
+} from './reports.honors';
 
 type Tx = Prisma.TransactionClient;
 
@@ -184,6 +194,68 @@ export interface Sf6Report {
     retained: number;
     incomplete: number;
     repetitionRate: number | null;
+  };
+}
+
+/* --------------------------------- honors ---------------------------------- */
+
+/** A collapsed learning-area column of the honors sheet (MAPEH once). */
+export interface HonorsSubject {
+  subjectId: string;
+  code: string;
+  name: string;
+}
+
+/** One learner of the honors sheet — whole-number finals and the DO 36 award. */
+export interface HonorsRow {
+  studentId: string;
+  enrollmentId: string;
+  lrn: string | null;
+  /** Roster form — 'LastName, FirstName MiddleName'. */
+  name: string;
+  /** One final per entry of `subjects`, same order — null while ungraded. */
+  finalBySubject: Array<{ subjectId: string; final: number | null }>;
+  /** General Average as a whole number — null when nothing is graded. */
+  gwa: number | null;
+  /** Award under the section's ACTIVE grading scheme (DO 36 bands or the DO 15 single award). */
+  award: HonorsAward | 'ACADEMIC_EXCELLENCE';
+  /** Print label of `award` — 'With Honors' / 'Academic Excellence Award' / '—'. */
+  awardLabel: string;
+  /** DO 36 s. 2016 band — computed for every Basic Ed row (the comparison column). */
+  do36Award: HonorsAward;
+  /** DO 15 s. 2026 single award (GA ≥ 90, no FG < 80) — computed for every Basic Ed row. */
+  do15Award: 'ACADEMIC_EXCELLENCE' | null;
+  /** True only when the GWA qualifies AND every learning area is graded and passed. */
+  eligible: boolean;
+  /** Why the learner does not qualify — empty exactly when eligible. */
+  reasons: string[];
+}
+
+export interface HonorsReport {
+  school: { name: string; code: string };
+  section: {
+    id: string;
+    name: string;
+    gradeLevel: string;
+    levelType: AcademicLevelType;
+    program: string | null;
+    adviserName: string | null;
+  };
+  academicYear: { id: string; code: string };
+  /** The grading scheme the section's school year runs on ('DO8' default). */
+  scheme: GradingSchemeId;
+  /** Collapsed learning-area columns (MAPEH once), name-sorted. */
+  subjects: HonorsSubject[];
+  /** Sorted GWA descending, ties alphabetical; ungraded learners last. */
+  rows: HonorsRow[];
+  summary: {
+    learners: number;
+    eligible: number;
+    highestHonors: number;
+    highHonors: number;
+    withHonors: number;
+    /** DO 15 single-award qualifiers (always computed for Basic Ed). */
+    do15Eligible: number;
   };
 }
 
@@ -798,6 +870,241 @@ export class ReportsService {
         gradeLevel,
         sections: rows,
         totals: { ...totals, repetitionRate: repetitionRate(totals.retained, totals.enrolled) },
+      };
+    });
+  }
+
+  /* -------------------------------- honors ---------------------------------- */
+
+  /**
+   * Honors (DO 36 s. 2016 Academic Excellence Award, with the DO 15 s. 2026
+   * single award riding along) — one section, one academic year. For every
+   * ENROLLED learner: the FINAL grades of ALL the AY's terms, collapsed per
+   * subject and per MAPEH family (the parent's FINAL rollup is the learning-
+   * area grade — the same folding the SF9's subject-groups view applies, so
+   * MAPEH counts ONCE in the GWA); each subject final is the mean of its term
+   * finals rounded to the whole number the form reports; the GWA and award
+   * come from reports.honors.computeHonors / computeDo15Honors.
+   *
+   * Section scale is the documented SF6 precedent — a handful of indexed
+   * reads inside the same tenant transaction, no per-learner loops.
+   */
+  async honors(campusId: string, sectionId: string, academicYearId: string): Promise<HonorsReport> {
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const year = await tx.academicYear.findUnique({
+        where: { id: academicYearId },
+        select: { id: true, code: true, startsAt: true },
+      });
+      if (!year) throw new NotFoundException('Academic year not found');
+      // No gradingScheme column in this build — the year's code decides
+      // (SY 2026-27 onwards runs DO 15; see reports.honors.honorsSchemeForYear).
+      const scheme = honorsSchemeForYear(year.code, year.startsAt);
+
+      const campus = await tx.campus.findUnique({
+        where: { id: campusId },
+        select: { name: true, slug: true },
+      });
+      if (!campus) throw new NotFoundException('Campus not found');
+
+      const section = await tx.section.findUnique({
+        where: { id: sectionId },
+        select: {
+          id: true,
+          name: true,
+          gradeLevel: true,
+          levelType: true,
+          program: true,
+          adviser: { select: { name: true } },
+        },
+      });
+      if (!section) throw new NotFoundException('Section not found');
+
+      const terms = await tx.term.findMany({
+        where: { academicYearId },
+        select: { id: true },
+      });
+      const termIds = terms.map((term) => term.id);
+
+      const enrollments = await tx.enrollment.findMany({
+        where: { sectionId, status: EnrollmentStatus.ENROLLED, academicYearId },
+        select: {
+          id: true,
+          studentId: true,
+          student: {
+            select: {
+              id: true,
+              lrn: true,
+              person: { select: { firstName: true, lastName: true, middleName: true } },
+            },
+          },
+        },
+      });
+      enrollments.sort((a, b) =>
+        `${a.student.person.lastName} ${a.student.person.firstName}`.localeCompare(
+          `${b.student.person.lastName} ${b.student.person.firstName}`,
+        ),
+      );
+      const enrollmentIds = enrollments.map((enrollment) => enrollment.id);
+
+      // Columns: the section's loads across ALL AY terms, deduplicated by
+      // subject. A component (Music/Arts/PE/Health) whose parent MAPEH subject
+      // is also loaded collapses under it — the parent carries the rollup
+      // FINAL — so MAPEH is one learning-area column, like the SF9 prints.
+      const loads = termIds.length
+        ? await tx.sectionSubject.findMany({
+            where: { sectionId, termId: { in: termIds } },
+            select: {
+              subject: { select: { id: true, code: true, name: true, parentSubjectId: true } },
+            },
+          })
+        : [];
+      const subjectById = new Map<string, ReportSubject & { parentSubjectId: string | null }>();
+      for (const load of loads) {
+        if (!subjectById.has(load.subject.id)) {
+          subjectById.set(load.subject.id, {
+            subjectId: load.subject.id,
+            code: load.subject.code,
+            name: load.subject.name,
+            parentSubjectId: load.subject.parentSubjectId,
+          });
+        }
+      }
+      const subjects: HonorsSubject[] = [...subjectById.values()]
+        .filter(
+          (subject) =>
+            !(subject.parentSubjectId && subjectById.has(subject.parentSubjectId)),
+        )
+        .map(({ subjectId, code, name }) => ({ subjectId, code, name }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      const grades =
+        termIds.length && enrollmentIds.length
+          ? await tx.grade.findMany({
+              where: {
+                enrollmentId: { in: enrollmentIds },
+                termId: { in: termIds },
+                component: GradeComponent.FINAL,
+              },
+              select: {
+                enrollmentId: true,
+                subjectId: true,
+                transmuted: true,
+                rawScore: true,
+                baseScore: true,
+              },
+            })
+          : [];
+      const finalsByKey = new Map<string, number[]>();
+      for (const grade of grades) {
+        // Stored transmuted FINAL wins; the sanctioned percentage fallback
+        // covers a FINAL row typed before the transmutation ran.
+        const fg = grade.transmuted ?? percentOf(grade.rawScore, grade.baseScore);
+        if (fg === null) continue;
+        const key = `${grade.enrollmentId}:${grade.subjectId}`;
+        const bucket = finalsByKey.get(key) ?? [];
+        bucket.push(fg);
+        finalsByKey.set(key, bucket);
+      }
+
+      const rows: HonorsRow[] = enrollments.map((enrollment) => {
+        const finalBySubject = subjects.map((subject) => ({
+          subjectId: subject.subjectId,
+          // Mean of the term finals, as the whole number the form reports.
+          final: roundForReport(
+            gwaOf(finalsByKey.get(`${enrollment.id}:${subject.subjectId}`) ?? []),
+            section.levelType,
+          ),
+        }));
+        const graded = finalBySubject
+          .map((cell) => cell.final)
+          .filter((value): value is number => value !== null);
+        // Both DepEd rules are computed for every Basic Ed row: the DO 36
+        // three-band ladder (in force through SY 2025-26) and the DO 15
+        // single Academic Excellence Award (GA ≥ 90 AND no FG < 80, from SY
+        // 2026-27). The ACTIVE scheme decides which one `award` carries.
+        const outcome = computeHonors(graded);
+        const do15 = computeDo15Honors(graded);
+        const completeRecord = subjects.length > 0 && graded.length === subjects.length;
+
+        if (section.levelType === AcademicLevelType.COLLEGE) {
+          // DO 36/DO 15 are Basic Education orders — College rows stay
+          // honest, not banded: no award, and the reason says why.
+          return {
+            studentId: enrollment.student.id,
+            enrollmentId: enrollment.id,
+            lrn: enrollment.student.lrn,
+            name: rosterName(enrollment.student.person),
+            finalBySubject,
+            gwa: graded.length ? outcome.gwa : null,
+            award: null,
+            awardLabel: '—',
+            do36Award: null,
+            do15Award: null,
+            eligible: false,
+            reasons: ['Honors applies to Basic Education sections only (DO 36 s. 2016)'],
+          };
+        }
+
+        const activeAward =
+          scheme === 'DO15'
+            ? do15.eligible && completeRecord
+              ? do15.award
+              : null
+            : outcome.eligible && completeRecord
+              ? outcome.award
+              : null;
+        const reasons = [...(scheme === 'DO15' ? do15.reasons : outcome.reasons)];
+        if (graded.length && !completeRecord) {
+          reasons.push('Ungraded learning areas on record');
+        }
+        return {
+          studentId: enrollment.student.id,
+          enrollmentId: enrollment.id,
+          lrn: enrollment.student.lrn,
+          name: rosterName(enrollment.student.person),
+          finalBySubject,
+          gwa: graded.length ? outcome.gwa : null,
+          // The award under the year's active scheme (DO 36 needs a final
+          // grade in ALL learning areas; DO 15 the same completeness gate).
+          award: activeAward,
+          awardLabel: honorsAwardLabel(activeAward),
+          do36Award: outcome.eligible && completeRecord ? outcome.award : null,
+          do15Award: do15.eligible && completeRecord ? do15.award : null,
+          eligible: activeAward !== null,
+          reasons,
+        };
+      });
+
+      rows.sort((a, b) => {
+        if (a.gwa === null && b.gwa === null) return a.name.localeCompare(b.name);
+        if (a.gwa === null) return 1;
+        if (b.gwa === null) return -1;
+        if (b.gwa !== a.gwa) return b.gwa - a.gwa;
+        return a.name.localeCompare(b.name);
+      });
+
+      return {
+        school: { name: campus.name, code: campus.slug },
+        section: {
+          id: section.id,
+          name: section.name,
+          gradeLevel: section.gradeLevel,
+          levelType: section.levelType,
+          program: section.program,
+          adviserName: section.adviser?.name ?? null,
+        },
+        academicYear: { id: year.id, code: year.code },
+        scheme,
+        subjects,
+        rows,
+        summary: {
+          learners: rows.length,
+          eligible: rows.filter((row) => row.eligible).length,
+          highestHonors: rows.filter((row) => row.do36Award === 'HIGHEST_HONORS').length,
+          highHonors: rows.filter((row) => row.do36Award === 'HIGH_HONORS').length,
+          withHonors: rows.filter((row) => row.do36Award === 'WITH_HONORS').length,
+          do15Eligible: rows.filter((row) => row.do15Award === 'ACADEMIC_EXCELLENCE').length,
+        },
       };
     });
   }
