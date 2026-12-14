@@ -159,6 +159,64 @@ export interface Sf6Payload {
   };
 }
 
+/* --------------------------------- honors --------------------------------- */
+
+/** The DO 36 s. 2016 Academic Excellence Award band of a learner. */
+export type HonorsAward = 'HIGHEST_HONORS' | 'HIGH_HONORS' | 'WITH_HONORS' | null;
+
+/** One learner row of the honors sheet — whole-number finals, GWA and award. */
+export interface HonorsRow {
+  studentId: string;
+  enrollmentId: string;
+  lrn: string | null;
+  /** Roster form — 'LastName, FirstName MiddleName'. */
+  name: string;
+  /** One final per entry of `subjects`, same order — null while ungraded. */
+  finalBySubject: Array<{ subjectId: string; final: number | null }>;
+  /** General Average as a whole number — null when nothing is graded. */
+  gwa: number | null;
+  /** Award under the section's ACTIVE grading scheme (DO 36 bands or DO 15 single award). */
+  award: HonorsAward | 'ACADEMIC_EXCELLENCE';
+  /** Print label of `award`. */
+  awardLabel: string;
+  /** DO 36 s. 2016 band — computed for every Basic Ed row (the comparison column). */
+  do36Award: HonorsAward;
+  /** DO 15 s. 2026 single award (GA ≥ 90, no FG < 80) — computed for every Basic Ed row. */
+  do15Award: 'ACADEMIC_EXCELLENCE' | null;
+  eligible: boolean;
+  /** Why the learner does not qualify — empty exactly when eligible. */
+  reasons: string[];
+}
+
+/** GET /academic/reports/honors — the Academic Excellence Award sheet. */
+export interface HonorsPayload {
+  school: { name: string; code: string };
+  section: {
+    id: string;
+    name: string;
+    gradeLevel: string;
+    levelType: string;
+    program: string | null;
+    adviserName: string | null;
+  };
+  academicYear: { id: string; code: string };
+  /** The grading scheme the section's school year runs on. */
+  scheme: 'DO8' | 'DO15';
+  /** Collapsed learning-area columns (MAPEH once), name-sorted. */
+  subjects: Array<{ subjectId: string; code: string; name: string }>;
+  /** Sorted GWA descending, ties alphabetical; ungraded learners last. */
+  rows: HonorsRow[];
+  summary: {
+    learners: number;
+    eligible: number;
+    highestHonors: number;
+    highHonors: number;
+    withHonors: number;
+    /** DO 15 single-award qualifiers (always computed for Basic Ed). */
+    do15Eligible: number;
+  };
+}
+
 /** 'Santos, Maria' → 'Santos-Maria' — matches the API's CSV filename sanitizer. */
 export function fileSafe(text: string): string {
   return text.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'learner';

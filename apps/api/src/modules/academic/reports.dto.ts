@@ -97,3 +97,14 @@ export class Sf6QueryDto {
   @IsNotEmpty()
   termId!: string;
 }
+
+/** Honors sheet (DO 36 s. 2016) — one section, one academic year. */
+export class HonorsQueryDto {
+  @IsString()
+  @IsNotEmpty()
+  sectionId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  academicYearId!: string;
+}
