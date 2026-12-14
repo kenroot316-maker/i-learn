@@ -97,3 +97,14 @@ export class Sf6QueryDto {
   @IsNotEmpty()
   termId!: string;
 }
+
+/** Honors (Academic Excellence Award) sheet — one section, one school year. */
+export class HonorsQueryDto {
+  @IsString()
+  @IsNotEmpty()
+  sectionId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  academicYearId!: string;
+}
