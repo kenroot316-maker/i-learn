@@ -15,6 +15,7 @@ import {
   Sf10CsvQueryDto,
   Sf10QueryDto,
   RemarksSuggestionQueryDto,
+  HonorsQueryDto,
 } from './reports.dto';
 import {
   ReportsService,
@@ -22,6 +23,7 @@ import {
   Sf5Report,
   Sf6Report,
   Sf9Report,
+  HonorsReport,
 } from './reports.service';
 
 /**
@@ -197,6 +199,18 @@ export class ReportsController {
       query.termId,
       query.levelType,
     );
+  }
+
+  /**
+   * Honors (DO 36 s. 2016, with the DO 15 s. 2026 single award riding along)
+   * — one section's Academic Excellence Award sheet: whole-number finals,
+   * GWA and the award per learner. JSON only — the sheet is a working
+   * document the awards committee edits before printing, not a fixed form.
+   */
+  @Get('honors')
+  @Roles(...REPORTS_ROLES)
+  honors(@Query() query: HonorsQueryDto): Promise<HonorsReport> {
+    return this.reports.honors(requireTenantCampusId(), query.sectionId, query.academicYearId);
   }
 
   /* ------------------------------- CSV bodies ------------------------------- */
