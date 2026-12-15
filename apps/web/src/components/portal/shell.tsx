@@ -21,6 +21,24 @@ export function AppShell({ portal, children }: { portal: PortalKey; children: Re
     useSession();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  // While the mobile drawer is open: freeze the page behind it (iOS Safari
+  // otherwise lets touch scrolls chain straight through to the body — measured
+  // 2026-12-14 on the registrar dashboard: the page scrolled 300px under an open
+  // drawer) and let Escape close it. Cleanup restores the previous value.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [drawerOpen]);
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center text-ink-3">
@@ -44,9 +62,12 @@ export function AppShell({ portal, children }: { portal: PortalKey; children: Re
     .filter((section) => section.items.length > 0);
 
   return (
-    <div className="flex min-h-screen bg-[#f6f7fb] text-ink">
+    // `min-h-dvh`, not `min-h-screen`: 100vh overshoots the visible viewport on
+    // mobile Safari once the URL bar is in play; dvh tracks it.
+    <div className="flex min-h-dvh bg-[#f6f7fb] text-ink">
       {/* Sidebar (desktop) */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-hairline bg-white md:flex">
+      {/* `h-dvh`, not `h-screen` — same iOS/iPadOS 100vh reasoning as the root. */}
+      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-hairline bg-white md:flex">
         <SidebarContent portal={portal} sections={sections} />
       </aside>
 
@@ -58,11 +79,19 @@ export function AppShell({ portal, children }: { portal: PortalKey; children: Re
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
-          <aside className="absolute inset-y-0 left-0 w-[280px] animate-fade-rise border-r border-hairline bg-white shadow-apple-lg">
+          {/* `flex flex-col` is load-bearing: without it the nav's `flex-1` and
+              `overflow-y-auto` are inert, so on Safari-height phones (≈550px of
+              visible viewport) the last nav items and the footer fall past the
+              bottom edge with NO way to scroll to them — measured 2026-12-14 at
+              375×553: "Elections" bottom at 583px, footer at 637px, nav could
+              not scroll. `pb-[env(safe-area-inset-bottom)]` keeps the footer
+              clear of the home indicator on notched iPhones. */}
+          <aside className="absolute inset-y-0 left-0 flex w-[280px] flex-col animate-fade-rise border-r border-hairline bg-white pb-[env(safe-area-inset-bottom)] shadow-apple-lg">
             <SidebarContent
               portal={portal}
               sections={sections}
               onNavigate={() => setDrawerOpen(false)}
+              onClose={() => setDrawerOpen(false)}
             />
           </aside>
         </div>
@@ -119,18 +148,32 @@ function SidebarContent({
   portal,
   sections,
   onNavigate,
+  onClose,
 }: {
   portal: PortalKey;
   sections: { heading?: string; items: { label: string; href: string; icon: Parameters<typeof Icon>[0]['name'] }[] }[];
   onNavigate?: () => void;
+  onClose?: () => void;
 }) {
   return (
     <>
       <div className="flex h-14 shrink-0 items-center px-5">
         <span className="text-[15px] font-semibold tracking-tight">I-LEARN</span>
         <span className="ml-2 truncate text-[11px] text-ink-3">{PORTAL_NAME[portal]}</span>
+        {/* Close affordance for the mobile drawer — backdrop-tap alone is
+            undiscoverable on a phone; the desktop sidebar renders without it. */}
+        {onClose && (
+          <IconButton
+            icon="x"
+            label="Close menu"
+            className="-mr-1.5 ml-auto"
+            onClick={onClose}
+          />
+        )}
       </div>
-      <nav className="flex-1 space-y-6 overflow-y-auto px-4 pt-3 pb-6">
+      {/* `overscroll-contain`: a fling at the end of the list must not scroll
+          the page underneath the drawer (iOS scroll chaining). */}
+      <nav className="flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-3 pb-6">
         {sections.map((section, si) => (
           <div key={si}>
             {section.heading && (
