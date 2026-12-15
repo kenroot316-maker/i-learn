@@ -64,14 +64,14 @@ The current live dataset is a small, partially configured tenant. Counts below w
 |---|---:|
 | Organization | 1 |
 | Campus | 1 |
-| Active user | 1 (SUPER_ADMIN) |
-| Students / people | 0 / 0 |
-| Academic years / terms | 0 / 0 |
-| Sections / subjects / enrollments | 0 / 0 |
-| Elections / payments | 0 / 0 |
+| Users | 4 (all roles/statuses; not a claim that all are active) |
+| Students | 4 |
+| Academic years / terms | 1 / 4 |
+| Sections / subjects / teaching loads / enrollments | 1 / 7 / 7 / 4 |
 
-The campus is **Main Campus** under **I-LEARN Network**. Its `levelTypes` are `{JHS,SHS,COLLEGE}`. The stored `featureFlags` currently enable Standard Elections only; there is no `tasks` entry. The feature-flag contract fails closed, so Academic Tasks, Online Quizzes, Task Analytics, and Attendance ID Scanning are disabled unless explicitly enabled. This production observation supersedes the older empty-level and zero-record snapshot above.
-
+The campus is **Main Campus** under **I-LEARN Network**. Its `levelTypes` are `{JHS,SHS,COLLEGE}`. The stored `featureFlags` currently enable Standard Elections only; there is no `tasks` entry. The feature-flag contract fails closed, so Academic Tasks,
+| Online Quizzes,
+| Task Analytics, and Attendance ID Scanning are disabled unless explicitly enabled. This production observation supersedes the older empty-level and zero-record snapshot above.
 ## 4. Feature map and activation status
 
 The application source includes working modules and portals for:
@@ -95,7 +95,9 @@ A source module being present does not mean its campus data, entitlement, extern
 | Admissions public code/windows | No admission code configured |
 | Standard Elections | Feature enabled; no election or voters |
 | Advanced Elections | Not enabled |
-| Academic Tasks | Not enabled (`tasks.enabled` absent); faculty/student/parent UI and API modules exist in source |\n| Online Quizzes | Not enabled (`tasks.onlineQuizzes` absent/off) |\n| Task Analytics | Not enabled (`tasks.analytics` absent/off) |
+| Academic Tasks | Not enabled (`tasks.enabled` absent); faculty/student/parent UI and API modules exist in source |\n|
+| Online Quizzes | Not enabled (`tasks.onlineQuizzes` absent/off) |\n|
+| Task Analytics | Not enabled (`tasks.analytics` absent/off) |
 | Attendance ID scanning | Not enabled |
 | Faith Formation | Off |
 | Live payment gateway | Not connected |
