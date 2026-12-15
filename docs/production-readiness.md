@@ -88,10 +88,10 @@ A source module being present does not mean its campus data, entitlement, extern
 
 | Feature | Current production status |
 |---|---|
-| Main Campus | Exists; no academic levels selected |
-| Academic year and active term | Not configured |
-| Sections, subjects, faculty loads | No records |
-| Student registration and enrollment | No records |
+| Main Campus | Exists; JHS, SHS, and COLLEGE selected |
+| Academic year / terms | 1 academic year and 4 terms exist; active-state selection still requires operational verification |
+| Sections / subjects / teaching loads | 1 / 7 / 7 exist |
+| Students / enrollments | 4 / 4 exist |
 | Admissions public code/windows | No admission code configured |
 | Standard Elections | Feature enabled; no election or voters |
 | Advanced Elections | Not enabled |
