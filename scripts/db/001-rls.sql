@@ -99,6 +99,12 @@ BEGIN
     -- is the only tenant boundary they need.
     'PaymentPlan',
     'AssessmentInstallment',
+    -- Track B §3 (G3 slice): the campus discount menu and the per-assessment
+    -- discount snapshots. Both carry campusId and take the standard pattern;
+    -- the snapshot rows are the money record of what a discount ACTUALLY took,
+    -- so RLS is the only tenant boundary they need.
+    'Discount',
+    'AssessmentDiscount',
     'Notification'
   ]LOOP
     EXECUTE format('ALTER TABLE "%s" ENABLE ROW LEVEL SECURITY', t);
