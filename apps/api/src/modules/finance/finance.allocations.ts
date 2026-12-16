@@ -268,11 +268,13 @@ export interface StatementInstallment extends Omit<InstallmentStatusView, 'dueDa
 }
 
 /**
- * Track B §3 — the per-assessment statement block: charges, the chosen plan,
- * the installment schedule with derived status, and the assessment-scoped
- * totals. Assessments with no schedule (pre-wave rows, or anything created
- * before plans existed) simply carry an empty installments array. The
- * discount snapshots join the blocks in the G3 slice (workplan item #6).
+ * Track B §3 — the per-assessment statement block: charges, discount
+ * snapshots, the chosen plan, the installment schedule with derived status,
+ * and the assessment-scoped totals. Assessments with no schedule (pre-wave
+ * rows, or anything created before plans existed) simply carry an empty
+ * installments array; charges are NET (post-discount) because the composer
+ * applies discounts before freezing the lines — the snapshots below say what
+ * was taken off, without ever re-inflating the family's owed total.
  */
 export interface AssessmentStatement {
   assessmentId: string;
@@ -280,10 +282,13 @@ export interface AssessmentStatement {
   academicYearCode: string;
   plan: { id: string; code: string; name: string } | null;
   charges: Array<{ id: string; name: string; amount: number }>;
+  discounts: Array<{ id: string; discountId: string | null; name: string; amount: number }>;
   installments: StatementInstallment[];
   totals: {
-    /** The assessed total (the sum of the charge lines). */
+    /** Post-discount assessed total (the sum of the charge lines). */
     charges: number;
+    /** Sum of the discount snapshots — informational (charges are net). */
+    discounts: number;
     /** CONFIRMED payments linked to THIS assessment. */
     paid: number;
     balance: number;
@@ -320,6 +325,7 @@ export async function buildStudentStatement(
         items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
         installments: { orderBy: { seq: 'asc' } },
         paymentPlan: { select: { id: true, code: true, name: true } },
+        discounts: { orderBy: { createdAt: 'asc' } },
       },
     }),
     tx.payment.findMany({
@@ -421,10 +427,11 @@ export async function buildStudentStatement(
   );
   const totalOutstanding = round2(items.reduce((s, i) => s + i.outstanding, 0));
 
-  // Per-assessment schedule blocks (Track B §3): charges, plan, installments
-  // with derived waterfall status. Tolerates assessments with no installments
-  // (empty array) — pre-wave rows keep working. The discount snapshots join
-  // the blocks in the G3 slice (workplan item #6).
+  // Per-assessment schedule blocks (Track B §3): charges, discount snapshots,
+  // plan, installments with derived waterfall status. Tolerates assessments
+  // with no installments (empty array) — pre-wave rows keep working; charges
+  // are NET (the composer freezes post-discount lines), so the discount sum
+  // is informational, never added back.
   const today = manilaDayOf(new Date());
   const assessmentBlocks: AssessmentStatement[] = assessments.map((a) => {
     const assessmentPayments = payments.filter(
@@ -432,6 +439,7 @@ export async function buildStudentStatement(
     );
     const paid = confirmedPaidTotal(assessmentPayments);
     const installmentViews = computeInstallmentStatuses(a.installments, paid, today);
+    const chargesTotal = round2(a.items.reduce((s, i) => s + i.amount, 0));
     return {
       assessmentId: a.id,
       academicYearId: a.academicYearId,
@@ -440,6 +448,12 @@ export async function buildStudentStatement(
         ? { id: a.paymentPlan.id, code: a.paymentPlan.code, name: a.paymentPlan.name }
         : null,
       charges: a.items.map((i) => ({ id: i.id, name: i.name, amount: i.amount })),
+      discounts: a.discounts.map((d) => ({
+        id: d.id,
+        discountId: d.discountId,
+        name: d.name,
+        amount: d.amount,
+      })),
       installments: installmentViews.map((view) => ({
         ...(view.id !== undefined ? { id: view.id } : {}),
         seq: view.seq,
@@ -453,9 +467,10 @@ export async function buildStudentStatement(
         status: view.status,
       })),
       totals: {
-        charges: round2(a.items.reduce((s, i) => s + i.amount, 0)),
+        charges: chargesTotal,
+        discounts: round2(a.discounts.reduce((s, d) => s + d.amount, 0)),
         paid,
-        balance: Math.max(0, round2(round2(a.items.reduce((s, i) => s + i.amount, 0)) - paid)),
+        balance: Math.max(0, round2(chargesTotal - paid)),
       },
     };
   });
