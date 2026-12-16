@@ -24,6 +24,6 @@
 - `apps/api/src/modules/ai/oauth-crypto.ts`: built-in Node crypto helpers for high-entropy URL-safe opaque secrets, SHA-256 token digests, RFC 7636 verifier syntax, and constant-time S256 PKCE challenge comparison. Rejects weak secret lengths and the insecure `plain` PKCE method.
 - `apps/api/src/modules/ai/oauth-crypto.spec.ts`: tests for entropy shape/uniqueness, weak-length rejection, digest behavior, verifier validation, valid S256, and invalid/mismatched proofs.
 - Commits for this continuation: `a66ba178d81c873497218e7ecc3472c637b1d480` and `551f32d55ed14d9c1e7ae7e2a60b72d122220769`.
-- **Verification pending:** GitHub file commits were created, but no local runner/CI execution has been performed yet. Do not describe these tests as passing.
+- **Verification pending:** GitHub Actions run `49842372254` (`I-LEARN CI`, push event, head `88ce866f0577236c5870153918b105ca6718f79d`) was created but remained `pending` with no jobs returned at the latest check. No test result is available yet; do not describe these tests as passing.
 - **Still not implemented:** OAuth HTTP endpoints and metadata, persisted clients/codes/grants/tokens, refresh rotation/reuse detection, MCP transport/tool handlers, announcement domain-service integration, website assistant, central module registration, plugin hosting/connection.
 - **Blocking ownership item:** do not edit Prisma schema, RLS, seed, AppModule, or portal registries until the ORCHESTRATOR responds to the ownership request. Do not run `db:push`, seed, DDL, production migrations, or deployments.
