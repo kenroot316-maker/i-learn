@@ -4,37 +4,17 @@ import { PageHeader } from '@/components/portal/shell';
 import { Card, EmptyState, ErrorNote, Skeleton } from '@/components/ui';
 import { useApi } from '@/components/student/use-api';
 import { RetryButton } from '@/components/portal/retry';
-import { FeeStatement } from '@/components/finance/FeeStatement';
+import { ChildFinanceSection } from '@/components/parent/ChildFinance';
 import type { ChildrenPayload } from '@/components/student/portal-types';
-import type { StudentStatement } from '@/components/finance/types';
 
 /**
- * One child's per-fee statement (v2.1) — the same read-only view the student
- * portal shows, scoped to a linked child. GET /finance/students/:id/statement
- * enforces the guardian link server-side, so a tampered id cannot leak
- * another family's balances.
+ * Payment activity across the family (workplan item #4, G5) — the legacy
+ * /parent/payments view: per child, the assessment breakdown with balances,
+ * the payment history (OR number, method, status), and the demo settlement
+ * modal. The statement-of-account view with per-fee allocations lives on
+ * /parent/fees; both read the same ledger, so a balance can never disagree
+ * with itself across screens.
  */
-function ChildStatementSection({ childId, childName }: { childId: string; childName: string }) {
-  const statement = useApi<StudentStatement>(`/finance/students/${childId}/statement`);
-
-  return (
-    <section>
-      <h2 className="mb-3 text-[17px] font-semibold tracking-tight text-ink">{childName}</h2>
-      {statement.error ? (
-        <ErrorNote>{statement.error}</ErrorNote>
-      ) : statement.loading ? (
-        <Skeleton className="h-56 rounded-2xl" />
-      ) : statement.data ? (
-        <FeeStatement
-          statement={statement.data}
-          studentName={childName}
-          onPaid={statement.reload}
-        />
-      ) : null}
-    </section>
-  );
-}
-
 export default function ParentPaymentsPage() {
   const children = useApi<ChildrenPayload>('/portal/children');
 
@@ -42,7 +22,7 @@ export default function ParentPaymentsPage() {
     <div>
       <PageHeader
         title="Payments"
-        sub="Your children's fee statements and payment history"
+        sub="Payment activity across your children — receipts, balances, demo settlement"
         actions={
           <span className="inline-flex items-center gap-2 rounded-full bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-2">
             <span className="h-1.5 w-1.5 rounded-full bg-warning" />
@@ -68,7 +48,7 @@ export default function ParentPaymentsPage() {
       ) : children.data && children.data.children.length ? (
         <div className="space-y-10">
           {children.data.children.map((c) => (
-            <ChildStatementSection
+            <ChildFinanceSection
               key={c.id}
               childId={c.id}
               childName={`${c.firstName} ${c.lastName}`}
