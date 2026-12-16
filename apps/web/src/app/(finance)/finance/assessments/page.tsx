@@ -26,6 +26,7 @@ import { formatDate, formatPeso } from '@/lib/format';
 import { useApi } from '@/components/student/use-api';
 import { paymentTone, paymentLabel } from '@/components/student/status';
 import {
+  discountValueLabel,
   installmentLabel,
   installmentTone,
   methodLabel,
@@ -66,9 +67,10 @@ export default function FinanceAssessmentsPage() {
   const statement = useApi<StudentStatement>(
     viewing ? `/finance/students/${viewing.student.id}/statement` : null,
   );
-  // Track B §3 (G2): the full assessment — the plan and the installment
-  // schedule ride on GET /finance/assessments/:id. On a pre-plan backend the
-  // fetch fails and the list row below renders exactly as before.
+  // Track B §3 (G2/G3): the full assessment — plan, discount snapshots and
+  // the installment schedule ride on GET /finance/assessments/:id. On a
+  // pre-plan backend the fetch fails and the list row below renders exactly
+  // as before.
   const detail = useApi<AdminAssessment>(viewing ? `/finance/assessments/${viewing.id}` : null);
   const shown: AdminAssessment | null = detail.data ?? viewing;
 
@@ -295,14 +297,35 @@ export default function FinanceAssessmentsPage() {
               </TBody>
             </Table>
 
-            {/* Track B §3 (G2): the plan the schedule was generated from —
-                stated only when the detail endpoint answered. */}
-            {shown?.paymentPlan && (
-              <p className="text-[13px] text-ink-2">
-                Payment plan:{' '}
-                <span className="font-medium text-ink">{shown.paymentPlan.name}</span>{' '}
-                <span className="text-ink-3">({planCodeLabel(shown.paymentPlan.code)})</span>
-              </p>
+            {/* Track B §3 (G2/G3): the plan, discount snapshots and generated
+                installment schedule. Renders only when the assessment has
+                schedule data — a pre-plan backend (or plan-less charge) keeps
+                the modal exactly as it was. */}
+            {shown && (shown.paymentPlan || (shown.discounts?.length ?? 0) > 0) && (
+              <div className="text-[13px] text-ink-2">
+                {shown.paymentPlan && (
+                  <p>
+                    Payment plan:{' '}
+                    <span className="font-medium text-ink">{shown.paymentPlan.name}</span>{' '}
+                    <span className="text-ink-3">({planCodeLabel(shown.paymentPlan.code)})</span>
+                  </p>
+                )}
+                {(shown.discounts?.length ?? 0) > 0 && (
+                  <p className={shown.paymentPlan ? 'mt-1' : ''}>
+                    Discounts:{' '}
+                    {shown.discounts?.map((d, i) => (
+                      <span key={d.id ?? d.name}>
+                        {i > 0 && ', '}
+                        <span className="font-medium text-ink">{d.name}</span>
+                        {d.amount != null && ` ${formatPeso(d.amount)}`}
+                        {d.kind && d.value != null && d.amount == null
+                          ? ` (${discountValueLabel(d.kind, d.value)})`
+                          : ''}
+                      </span>
+                    ))}
+                  </p>
+                )}
+              </div>
             )}
 
             {/* Inline confirmation for a regeneration — the refreshed schedule

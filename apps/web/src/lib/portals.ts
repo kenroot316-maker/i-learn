@@ -295,9 +295,11 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Fee charges', href: '/finance/assessments', icon: 'clipboard' },
         { label: 'Payments', href: '/finance/payments', icon: 'wallet' },
         { label: 'Fee structure', href: '/finance/fees', icon: 'list' },
-        // Track B §3 (G2): the scheme menu families pick at assessment time —
-        // installment schedules generate from it.
+        // Track B §3 (G2/G3): the scheme menu families pick at assessment
+        // time — installment schedules generate from it — and the discount
+        // definitions assessments snapshot at issue time.
         { label: 'Payment plans', href: '/finance/plans', icon: 'calendar' },
+        { label: 'Discounts', href: '/finance/discounts', icon: 'banknote' },
       ],
     },
     {
