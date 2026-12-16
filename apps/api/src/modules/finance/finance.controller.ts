@@ -369,6 +369,11 @@ export class BulkAssessmentDto {
   @ArrayNotEmpty()
   @IsString({ each: true })
   feeItemIds!: string[];
+
+  /** Track B §3 — one plan applied to every assessment the sweep creates. */
+  @IsOptional()
+  @IsString()
+  paymentPlanId?: string;
 }
 
 export class BulkPreviewQueryDto {
@@ -685,7 +690,9 @@ export class FinanceController {
    * level) for the given academic year. Students who already carry an
    * assessment for that year are skipped — never duplicated. The whole sweep
    * (resolutions, creates, audit) is ONE withTenant transaction: either every
-   * student gets charged or none does.
+   * student gets charged or none does. An optional paymentPlanId applies one
+   * plan to every assessment the sweep creates (Track B §3); without one, the
+   * full-payment schedule is frozen.
    */
   @Post('assessments/bulk')
   @Roles(...FINANCE_ROLES)
@@ -705,7 +712,9 @@ export class FinanceController {
           throw new NotFoundException('One or more fee items were not found');
         }
         for (const studentId of targets) {
-          await this.createAssessmentWithItems(tx, campusId, studentId, dto.academicYearId, items);
+          await this.createAssessmentWithItems(tx, campusId, studentId, dto.academicYearId, items, {
+            paymentPlanId: dto.paymentPlanId,
+          });
         }
       }
       const total = targets.length + skipped;
