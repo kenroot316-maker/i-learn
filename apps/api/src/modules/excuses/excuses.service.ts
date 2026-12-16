@@ -77,9 +77,9 @@ export const EXCUSE_REVIEWER_ROLES: Role[] = [
 ];
 
 /**
- * H4 excuse letters — a parent files for a day their child missed, the
- * adviser/registrar decides, and an approval moves that day's attendance
- * records to EXCUSED.
+ * H4 excuse letters — a parent files for a day their child missed (a student
+ * may file for themselves), the adviser/registrar decides, and an approval
+ * moves that day's attendance records to EXCUSED.
  *
  * Tenant model: ExcuseLetter is a plain-String table (no Prisma relations —
  * see WP-0); the campusId column plus RLS (scripts/db/001-rls.sql) is the
@@ -96,7 +96,8 @@ export class ExcusesService {
 
   /* --------------------------------- submit --------------------------------- */
 
-  /** POST /excuses — a PARENT files for one of their children (SUPER_ADMIN allowed for testing). */
+  /** POST /excuses — a PARENT files for one of their children; a STUDENT files for
+   *  themselves (SUPER_ADMIN allowed for testing). */
   async submit(campusId: string, dto: CreateExcuseDto, caller: AuthUser): Promise<ExcuseLetterView> {
     const date = this.parseDate(dto.date);
     // Backfill wave: a letter covers today or a past day, never a future one.
@@ -108,22 +109,37 @@ export class ExcusesService {
     if (!reason) throw new BadRequestException('Please tell the school why your child was absent.');
 
     return withTenant(this.prisma, campusId, async (tx) => {
+      // A STUDENT always files for themselves — the dto's studentId is their
+      // own record or nothing (the student excuse UI sends it, but the server
+      // is the source of truth). PARENT keeps the guardian-link check below.
+      let studentId = dto.studentId;
+      if (caller.role === Role.STUDENT) {
+        const own = await tx.student.findFirst({
+          where: { userId: caller.sub, campusId },
+          select: { id: true },
+        });
+        if (!own) {
+          throw new NotFoundException('No student record is linked to this account.');
+        }
+        studentId = own.id;
+      }
+
       // The student must exist on THIS campus — a foreign studentId (guessed or
       // replayed) is a 404, not a cross-tenant write.
       const student = await tx.student.findFirst({
-        where: { id: dto.studentId, campusId },
+        where: { id: studentId, campusId },
         select: { id: true, person: { select: { firstName: true, lastName: true } } },
       });
       if (!student) throw new NotFoundException('Student not found in this campus.');
 
       if (caller.role === Role.PARENT) {
-        await this.assertOwnChild(tx, caller.sub, dto.studentId);
+        await this.assertOwnChild(tx, caller.sub, studentId);
       }
       // SUPER_ADMIN submits without a Guardian row (testing path) — the campus
       // check above is still the gate.
 
       const duplicate = await tx.excuseLetter.findFirst({
-        where: { campusId, studentId: dto.studentId, date, status: ExcuseStatus.PENDING },
+        where: { campusId, studentId, date, status: ExcuseStatus.PENDING },
         select: { id: true },
       });
       if (duplicate) {
@@ -135,7 +151,7 @@ export class ExcusesService {
       const letter = await tx.excuseLetter.create({
         data: {
           campusId,
-          studentId: dto.studentId,
+          studentId,
           date,
           reason,
           submittedById: caller.sub,
@@ -164,7 +180,8 @@ export class ExcusesService {
   /**
    * GET /excuses — staff see the campus queue; a PARENT sees only their own
    * children's letters (the GuardianStudent link is the filter, not a filter
-   * the client can widen). Ordered PENDING first, then newest first.
+   * the client can widen); a STUDENT sees only their own letters. Ordered
+   * PENDING first, then newest first.
    */
   async list(campusId: string, query: ListExcusesQueryDto, caller: AuthUser): Promise<ExcuseListPayload> {
     const take = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
@@ -182,6 +199,17 @@ export class ExcusesService {
             ? query.studentId
             : { in: [] };
         }
+      } else if (caller.role === Role.STUDENT) {
+        // Student excuse UI: a STUDENT sees only their own letters — clamped to
+        // Student.userId, never widened by a query param.
+        const own = await tx.student.findFirst({
+          where: { userId: caller.sub, campusId },
+          select: { id: true },
+        });
+        where.studentId =
+          own && (!query.studentId || query.studentId === own.id)
+            ? own.id
+            : { in: [] };
       } else if (query.studentId) {
         where.studentId = query.studentId;
       }
