@@ -115,6 +115,21 @@ enum FeeCategory {
   OTHER
 }
 
+/// How a discount computes (Track B §3, G3). PERCENT is a share of each
+/// targeted item's remaining amount; FIXED is a peso amount subtracted from
+/// targeted items in order (the shape ESC grants and SHS vouchers take).
+enum DiscountKind {
+  PERCENT
+  FIXED
+}
+
+/// Which fee lines a discount may come off (Track B §3, G3). TUITION-only is
+/// the default — misc/lab fees are not discountable without saying so.
+enum DiscountAppliesTo {
+  TUITION
+  ALL
+}
+
 enum PaymentMethod {
   CASH
   GCASH
@@ -226,6 +241,7 @@ model Campus {
   taskAnswers           TaskAnswer[]           @relation("CampusTaskAnswers")
   taskOverrides         TaskStudentOverride[]  @relation("CampusTaskOverrides")
   learningMaterials     LearningMaterial[]     @relation("CampusLearningMaterials")
+  discounts             Discount[]             @relation("CampusDiscounts")
   attendanceSessions    AttendanceSession[]
   attendanceScans       AttendanceScan[]
   staffAttendance       StaffAttendance[]
@@ -332,7 +348,7 @@ model MediaAsset {
   mimeType             String
   byteSize             Int
   width                Int?
-  height               Int?
+  height                Int?
   /// sha256 of the bytes. Used to flag the same file uploaded twice.
   checksum             String
   /// Server-generated `<uuid>.<ext>`. Unique, opaque, path-safe.
@@ -761,6 +777,7 @@ model Assessment {
   items          AssessmentItem[]
   payments       Payment[]
   installments   AssessmentInstallment[]
+  discounts      AssessmentDiscount[]
 
   @@unique([studentId, academicYearId])
 }
@@ -886,6 +903,52 @@ model AssessmentInstallment {
 
   @@unique([assessmentId, seq])
   @@index([campusId, dueDate])
+}
+
+/// A campus discount definition (Track B §3, G3) — sibling/academic/employee
+/// concessions and DepEd subsidies (an ESC grant or SHS voucher enters as a
+/// FIXED peso amount). Assessments snapshot name + amount at issue time
+/// (AssessmentDiscount), so editing a definition never rewrites issued
+/// charges — the same definitions-vs-snapshots split as payment plans.
+/// PERCENT 0–100 is enforced by the API (assertDiscountValue); the applier
+/// caps at the targeted items anyway, so even bad data cannot flip a line
+/// negative. RLS-scoped by campusId like every tenant row.
+model Discount {
+  id        String             @id @default(cuid())
+  campusId  String
+  campus    Campus             @relation("CampusDiscounts", fields: [campusId], references: [id])
+  name      String
+  kind      DiscountKind
+  /// PERCENT: 0–100. FIXED: pesos.
+  value     Float
+  appliesTo DiscountAppliesTo  @default(TUITION)
+  active    Boolean            @default(true)
+
+  @@unique([campusId, name])
+}
+
+/// One discount's snapshot on one assessment (Track B §3, G3) — name + amount
+/// frozen at issue time, the same denormalized campusId pattern as
+/// PaymentAllocation/AssessmentInstallment. `discountId` is null for ad-hoc
+/// discounts recorded without a catalog row. `amount` is the pesos this
+/// discount ACTUALLY took (0 when earlier discounts already wiped the targeted
+/// lines — the record shows it was considered, not that it vanished).
+model AssessmentDiscount {
+  id           String     @id @default(cuid())
+  /// Tenant unit — RLS-scoped, same denormalized pattern as PaymentAllocation.
+  campusId     String
+  assessmentId String
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  /// The Discount definition applied — null for ad-hoc discounts recorded
+  /// without a catalog row.
+  discountId   String?
+  /// Snapshot of Discount.name at apply time.
+  name         String
+  /// Pesos actually taken off the assessed items by this discount (≥ 0).
+  amount       Float
+  createdAt    DateTime   @default(now())
+
+  @@index([campusId, assessmentId])
 }
 
 // Faith Formation (M11)
@@ -1757,7 +1820,7 @@ model Application {
   draftTokenHash String?
   status         AdmissionStatus @default(DRAFT)
 
-  // ── What is being applied for ────────────────────────────────────────────
+  // ── What is being applied for ────────────────────────────────────────
   applicantType    ApplicantType
   levelType        AcademicLevelType
   /// Free-form, exactly like `Section.gradeLevel`: "G7".."G10" for JHS,
@@ -1777,7 +1840,7 @@ model Application {
   /// College only: the SHS strand the applicant already finished.
   priorStrand      String?
 
-  // ── The learner (unverified; becomes a Person only on approval) ──────────
+  // ── The learner (unverified; becomes a Person only on approval) ──────
   firstName       String
   lastName        String
   middleName      String?
@@ -1796,18 +1859,18 @@ model Application {
   addressCity     String?
   addressProvince String?
 
-  // ── Family ───────────────────────────────────────────────────────────────
+  // ── Family ──────────────────────────────────────────────────────────
   guardianName     String?
   guardianRelation String?
   guardianPhone    String?
   guardianEmail    String?
 
-  // ── Prior school (transferee / returning) ────────────────────────────────
+  // ── Prior school (transferee / returning) ───────────────────────────
   previousSchool        String?
   previousSchoolAddress String?
   lastGradeCompleted    String?
 
-  // ── Consent (RA 10173) ───────────────────────────────────────────────────
+  // ── Consent (RA 10173) ───────────────────────────────────────────────
   /// What was actually agreed to, and when. Recorded on the application so a
   /// later bump of `AdmissionWindow.privacyNoticeVersion` cannot rewrite it.
   consentVersion String?
@@ -1817,7 +1880,7 @@ model Application {
   /// the NPC holds that a minor cannot give the consent the Act requires.
   consentName    String?
 
-  // ── Review ───────────────────────────────────────────────────────────────
+  // ── Review ──────────────────────────────────────────────────────────
   submittedAt    DateTime?
   reviewedAt     DateTime?
   reviewedById   String?
