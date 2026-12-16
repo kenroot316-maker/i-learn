@@ -15,3 +15,8 @@
 - Added `docs/ai/ILEARN-AI-ARCHITECTURE.md` as the security and integration contract.
 - Requested central ownership approval for OAuth persistence/schema/RLS and API module registration via message board.
 - Plugin hosting remains unresolved: installed Plugin Creator instructions require the Sites MCP skill/server reference, but no Sites skill is available in the installed skill catalog. Do not claim a hosted/published ChatGPT plugin until that prerequisite is available.
+
+- Added `apps/api/src/modules/ai/ai-tool-policy.ts`: fail-closed starter allowlist for `who_am_i` and `announcements_list` across the 11 current roles. This does not replace per-domain authorization.
+- Added `apps/api/src/modules/ai/ai-tool-policy.spec.ts`: role coverage and negative cases for unknown roles, export, grade writes, and payment creation.
+- Branch comparison: 5 commits ahead of `main`, 0 behind; 5 new files, 199 insertions, no deletions.
+- **Verification pending:** no local runner/CI execution has been performed yet. Do not describe these tests as passing. OAuth, MCP transport, website assistant, persistent token storage, module registration, and plugin hosting are not implemented yet.
