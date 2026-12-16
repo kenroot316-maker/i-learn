@@ -59,7 +59,7 @@ Legacy-only Prisma models (all 15, grep-verified): `AssessmentDiscount`, `Assess
 | C2 | Departments CRUD + link-sections + officers + department-students | `@Get/@Post/@Patch('departments…')`, `officers`, `department-students`; page `/faculty/department` | absent (grep) — `Department`/`Course` models exist in both schemas | P4 | Needed for department chairs + college programs |
 | C3 | College courses CRUD | `@Get/@Post/@Patch('courses')` | absent | P4 | COLLEGE campus requirement |
 | C4 | SF1 + SF2 print & CSV | enrollment/attendance controllers | parity (live-verified WAVE10; SF2 scoped to faculty sections in `882237e`) | P1 | |
-| C5 | SF9/SF10 report cards + SF5/SF6 | legacy academic: `sf9.csv`, `sf9/:enrollmentId`, `sf9-batch*`, `sf10*`, `sf5*`, `sf6*` | **present @ HEAD** (added after WAVE10): same endpoint set | P1 (API) / P3 (UI) | Dedicated pages `/registrar/reports/print`, `/registrar/reports/sf9-sf10` absent; check what `/registrar/reports` renders |
+| C5 | SF9/SF10 report cards + SF5/SF6 | legacy academic: `sf9.csv`, `sf9/:enrollmentId`, `sf9-batch*`, `sf10*`, `sf5*`, `sf6*` | **present @ HEAD** (added after WAVE10): same endpoint set | ~~P1 (API) / P3 (UI)~~ **done pending merge** | Whole-section batch print UI implemented on `feat/sfc-csr-parity-integration` (commit `ebfdaf8`, record in `ITEM-03-DEPED-REPORTS-PRINT.md`): `/registrar/reports/print` route + entry card mounted on `/registrar/reports`. The legacy dedicated `/registrar/reports/sf9-sf10` page is **superseded, not ported**: `/registrar/reports` on this branch already renders SF9/SF10 print-ready via the shared sheets and API-rendered CSVs, and the legacy page is an older generation (pre-rename `/reports/*` endpoints, duplicated inline renderers, client-built CSV) — see ITEM-03 for the coverage verdict |
 | C6 | Honors — DO 36 / DO 15 award sheet | `@Get('honors')` | `62925e7` (#66) | P1 | |
 | C7 | At-risk early warning + CSV | `@Get('at-risk')`, `@Get('at-risk.csv')` | absent | P4 | High value for advisers |
 | C8 | Remarks suggestion engine | `@Get('remarks-suggestion')` | present @ HEAD | P1 | |
@@ -150,7 +150,7 @@ Legacy-only Prisma models (all 15, grep-verified): `AssessmentDiscount`, `Assess
 | R1 | Student portal (schedule/grades/attendance/tasks/fees/faith/announcements) | 9 pages | 9 pages — **`/student/excuse` implemented** on `feat/sfc-csr-parity-integration` (`ff9071a` API roles+clamp, `a39b7ca` page+nav), awaiting merge — record in `ITEM-02-STUDENT-EXCUSE-PAGE.md` | ~~P3~~ **done pending merge** | |
 | R2 | Parent portal (children, per-child view, payments, announcements) | 5–6 pages | 4 pages — `/parent/fees` missing (G5) | P3 | |
 | R3 | Faculty portal (classes, attendance, gradebook, tasks, students, announcements) | 11 pages incl. `/faculty/classes/[loadId]`, `/faculty/department` | 9 pages | P3 | loadId detail may be folded into `/faculty/classes`; department page is C2 |
-| R4 | Registrar portal | 10 pages incl. reports/print + sf9-sf10 | 8 pages | P3 | C5 UI |
+| R4 | Registrar portal | 10 pages incl. reports/print + sf9-sf10 | 8 pages — **`/registrar/reports/print` implemented** on `feat/sfc-csr-parity-integration` (`ebfdaf8`, whole-section batch print; the legacy `sf9-sf10` page is superseded per `ITEM-03-DEPED-REPORTS-PRINT.md`), awaiting merge → 9 | P3 | C5 UI — done pending merge |
 | R5 | Scan kiosk | 1 page | 1 page | P1 | |
 | R6 | Vote portal | 6 pages | 5 pages (N2) | P1 | |
 | R7 | Account (profile, photo, LRN read-only, password self-service) | 1–2 pages | 1 page + password change + session revocation (PR #27) | P1 | |
@@ -194,7 +194,7 @@ Principles: **backend-enforced scoped authorization; never prompt-only.**
 |---|---|---|---|
 | 1 | ~~Learning materials API + faculty UI + student visibility~~ **DONE** — see `ITEM-01-LEARNING-MATERIALS.md`; commits `c09eeb7` (API+RLS), `6176cc1` (schema), `105ce2e` (web) | D2 | Additive schema + endpoints + pages |
 | 2 | ~~Student excuse page (API exists)~~ **DONE** — see `ITEM-02-STUDENT-EXCUSE-PAGE.md`; commits `ff9071a` (API: STUDENT role + server clamps — the "API exists" half-truth is corrected there), `a39b7ca` (page + nav) | R1 | Page only (+small API grant) |
-| 3 | SF9/SF10 print UI on existing endpoints + verify /registrar/reports coverage | C5 | Pages only |
+| 3 | ~~SF9/SF10 print UI on existing endpoints + verify /registrar/reports coverage~~ **DONE** — see `ITEM-03-DEPED-REPORTS-PRINT.md`; commit `ebfdaf8` (whole-section batch print route + entry card + mount). Coverage verdict recorded: `/registrar/reports` already renders all six forms on-screen (shared sheets, API-rendered CSV); legacy dedicated `sf9-sf10` route superseded, deliberately not ported | C5 | Pages only |
 | 4 | Parent fees page + parent-scoped statement path | G5, R2 | Small endpoint + page |
 | 5 | Payment plans + installments (schema + API + UI) | G2 | Additive schema |
 | 6 | Discounts / scholarships (schema + API + UI) | G3 | Additive schema |
