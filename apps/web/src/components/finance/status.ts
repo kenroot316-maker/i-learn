@@ -1,5 +1,6 @@
 import type { BadgeTone } from '@/components/ui';
 import { titleFrom } from '@/components/student/status';
+import { formatPeso } from '@/lib/format';
 import type { InstallmentStatus } from '@/components/finance/types';
 
 /** Payment-method and fee-category vocabulary (M9). */
@@ -78,4 +79,29 @@ const INSTALLMENT_TONES: Record<InstallmentStatus, BadgeTone> = {
 
 export function installmentTone(status: string | null | undefined): BadgeTone {
   return (status && INSTALLMENT_TONES[status as InstallmentStatus]) || 'gray';
+}
+
+/* ------------------------ discounts (Track B §3, G3) ------------------------ */
+
+/** ₱ or % — a discount's value rendered in its own kind's unit. */
+export function discountValueLabel(kind: string, value: number): string {
+  return kind === 'PERCENT' ? `${value}%` : formatPeso(value);
+}
+
+const DISCOUNT_KIND_LABELS: Record<string, string> = {
+  PERCENT: 'Percent',
+  FIXED: 'Fixed amount',
+};
+
+export function discountKindLabel(kind: string): string {
+  return DISCOUNT_KIND_LABELS[kind] ?? titleFrom(kind);
+}
+
+const APPLIES_TO_LABELS: Record<string, string> = {
+  TUITION: 'Tuition only',
+  ALL: 'All fee lines',
+};
+
+export function discountAppliesToLabel(appliesTo: string): string {
+  return APPLIES_TO_LABELS[appliesTo] ?? titleFrom(appliesTo);
 }
