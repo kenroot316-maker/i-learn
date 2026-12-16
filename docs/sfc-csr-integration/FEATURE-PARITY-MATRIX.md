@@ -1,0 +1,212 @@
+# SFC-CSR (AASS) → I-LEARN Feature-Parity Matrix
+
+**Baseline compared:** legacy SFC-CSR/AASS monorepo (sandbox working tree `/home/z/my-project/apps/`) vs `kenroot316-maker/i-learn` @ `83dcd51` (2026-12-15).
+**Scope:** 11 roles × 3 campuses (JHS / SHS / COLLEGE), all modules.
+**Method:** evidence-based enumeration, not doc trust — every row cites file paths or decorator-level greps on both codebases. Where a claim comes from the repo's own `docs/WAVE10-ANALYSIS.md` (dated 2026-10-15), it was re-verified against HEAD because ~50 commits landed since.
+
+## 0. Verified inventories
+
+| Dimension | Legacy SFC-CSR/AASS | I-LEARN @ 83dcd51 | Delta |
+|---|---|---|---|
+| Web pages (`page.tsx`) | 94 | 71 | −23 |
+| Web route groups | 13 | 11 | (enroll), extra admin pages |
+| API modules | 31 | 22 + 4 portal bundles | −9 module dirs |
+| Controller endpoints | 351 | 229 | −122 |
+| Prisma models | 67 | 52 | −15 |
+| RLS posture | 43 tables forced (WAVE10) | 48 tables forced in prod + 4 shared tables guarded by tenant-scoped resolution (`docs/production-readiness.md` §3) | prod verified 2026-11-18 |
+| Unit tests | 152 suites-era | 26 suites / 411 tests | grown |
+
+Legacy-only Prisma models (all 15, grep-verified): `AssessmentDiscount`, `AssessmentInstallment`, `CrashReport`, `DeviceReport`, `Discount`, `EnrollmentEvent`, `EnrollmentPeriod`, `IdCard`, `LearningMaterial`, `NotificationTemplate`, `OutboundBatch`, `OutboundMessage`, `PaymentPlan`, `PushSubscription`, `SmsGatewayState`.
+
+## 1. Classification legend
+
+- **P1 — Already implemented**: present in i-learn with comparable or stronger code; evidence cited.
+- **P2 — Implemented but hidden**: code exists in i-learn but is not reachable from navigation or is flag-gated; distinguish carefully from P4.
+- **P3 — Incomplete**: partial backend or UI; needs completion.
+- **P4 — Missing**: no i-learn code at all (grep-verified).
+- **P5 — Should be improved**: present on both sides, but the legacy or real-school use case demands better.
+- **P6 — Should NOT carry forward**: legacy-only artifact intentionally dropped; reason stated.
+
+## 2. Domain-by-domain matrix
+
+### 2.1 Tenancy, organizations & network administration
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority / note |
+|---|---|---|---|---|---|
+| A1 | Organization create/list | `tenancy` `@Post('organizations')`, `@Get('organizations')` | same, `apps/api/src/modules/tenancy` | P1 | Multi-org verified in PR #28 |
+| A2 | Organization edit (PATCH) | `@Patch('organizations/:id')` | absent (grep) | P3 | Backend-only gap; rename/archive org impossible |
+| A3 | Campus CRUD + detail + feature flags | `tenancy.controller.ts` | parity incl. `featureFlags` patch | P1 | Flags editable per campus; prod flags must never be overwritten |
+| A4 | Feature-flag copy between campuses | `@Post('campuses/:id/flags/copy')` | absent | P4 | Small convenience; useful for 3-campus rollout |
+| A5 | Network dashboard `/admin/network` | page + endpoints | 374-line page; verified PR #28 | P1 | |
+| A6 | Network operations overview `/admin/network-overview` (active learners per campus, campus-pulse) | `admin/network-overview/page.tsx`; API `@Get('campus-pulse')`, `@Get('campus-pulse.csv')` in legacy academic | absent (page + endpoints grep) | P4 | High value for multi-campus ops |
+| A7 | Cross-network learner movement console `/admin/learners` ("where is this learner enrolled network-wide" + move) | `admin/learners/page.tsx` | absent | P4 | High value; supports reassignment flows (`464ee2c` keeps reassignment in-grade) |
+| A8 | Server desk `/admin/server` (maintenance mode, OTA, SMS-gateway state) | `admin/server/page.tsx`; modules `maintenance` (7), `ota` (2), `meta` (1) | absent | P4* | *Bundle with §2.8 mobile infra decision |
+| A9 | Devices console `/admin/devices` + push-delivery health | `admin/devices/page.tsx`; module `devices` (4) + `DeviceReport` | absent | P4* | *Same bundle |
+| A10 | Organizations management UI `/admin/organizations` | page exists | absent (endpoints A1 partially exist; page has no `organization` references) | P3 | UI for A1/A2 |
+
+### 2.2 Public enrollment funnel
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| B1 | Public application pages `/apply`, `/new`, `/submitted`, `/status` | `(apply)` 4 pages | 4 pages; admissions at parity + guardian provisioning ahead | P1 | |
+| B2 | Public self-enrollment funnel `/enroll` + `/enroll/[campusSlug]` | `(enroll)` 2 pages ("public network landing … walks into campusSlug") | absent (route group missing) | P4 | High value for 3-campus rollout; must respect campus codes/admission windows |
+
+### 2.3 Academic & registrar
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| C1 | Years / terms / grading schemes / sections / subjects / loads setup | academic module | years/terms/sections/subjects/loads present; `grading-scheme` PATCH absent (string exists in grading code) | P3 | Scheme config via API gap |
+| C2 | Departments CRUD + link-sections + officers + department-students | `@Get/@Post/@Patch('departments…')`, `officers`, `department-students`; page `/faculty/department` | absent (grep) — `Department`/`Course` models exist in both schemas | P4 | Needed for department chairs + college programs |
+| C3 | College courses CRUD | `@Get/@Post/@Patch('courses')` | absent | P4 | COLLEGE campus requirement |
+| C4 | SF1 + SF2 print & CSV | enrollment/attendance controllers | parity (live-verified WAVE10; SF2 scoped to faculty sections in `882237e`) | P1 | |
+| C5 | SF9/SF10 report cards + SF5/SF6 | legacy academic: `sf9.csv`, `sf9/:enrollmentId`, `sf9-batch*`, `sf10*`, `sf5*`, `sf6*` | **present @ HEAD** (added after WAVE10): same endpoint set | P1 (API) / P3 (UI) | Dedicated pages `/registrar/reports/print`, `/registrar/reports/sf9-sf10` absent; check what `/registrar/reports` renders |
+| C6 | Honors — DO 36 / DO 15 award sheet | `@Get('honors')` | `62925e7` (#66) | P1 | |
+| C7 | At-risk early warning + CSV | `@Get('at-risk')`, `@Get('at-risk.csv')` | absent | P4 | High value for advisers |
+| C8 | Remarks suggestion engine | `@Get('remarks-suggestion')` | present @ HEAD | P1 | |
+| C9 | Enrollment periods (opening/closing windows) | `EnrollmentPeriod` model + enrollment endpoints (21 total) | absent model + endpoints (9) | P4 | Blocks controlled enrollment windows |
+| C10 | Enrollment event history (audit trail) | `EnrollmentEvent` model | absent | P4 | Pairs with C9 |
+| C11 | Student directory, 360 profile, batch enroll, status moves (DROPPED/TRANSFERRED_OUT/GRADUATED) | enrollment module | parity (`EnrollmentConsole`, `69dfa18`/`464ee2c` serialization fixes) | P1 | |
+| C12 | Transferee credit evaluation | WAVE10 noted absent | still absent | P4 | |
+| C13 | Bulk student import | WAVE10 noted absent | still absent | P4 | High-value for onboarding |
+| C14 | Credential issuance / ID cards | `IdCard` model | absent | P5 | Later; registrar credential issuance |
+
+### 2.4 Tasks & learning (handoff priority domain)
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| D1 | Task board: publish/archive/duplicate/push-to-gradebook/questions/analytics | tasks module 39 endpoints | 33 endpoints; decorator diff shows the **only** delta is the 5 material endpoints below | P1 | Full parity otherwise |
+| D2 | **Learning materials** per load (list/create/edit/archive/unarchive) | `@Get/@Post('loads/:loadId/materials')`, `@Patch('materials/:id')`, `@Post('materials/:id/archive'\|'unarchive')`; `LearningMaterial` model; `materials.spec.ts` | absent (grep: no `LearningMaterial` in `apps/api/src`) | **P4 — highest** | Handoff: Tasks/Learning first. Additive schema; faculty + student surfaces |
+| D3 | Online quizzes | `tasks.onlineQuizzes` flag, quiz endpoints | parity incl. learner projection stripping `isCorrect`, deterministic shuffle | P1 | |
+| D4 | Task analytics | `tasks.analytics` flag | parity | P1 | |
+| D5 | Paper submission mode | `submissionMode PAPER` | parity | P1 | |
+
+### 2.5 Grading
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| E1 | Gradebook + DO 8 s.2015 transmutation + sheet + locks | grading module 12 | 11; MAPEH advisory + rollup serialization hardened (`fa20518`…`fa2f16e`) | P1 | Invariants preserved (unique grade row, push-to-gradebook respects `lockedAt`) |
+| E2 | Grading-scheme editor per year | `@Patch('years/:id/grading-scheme')` | absent endpoint | P3 | |
+
+### 2.6 Attendance
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| F1 | Homeroom + subject take, live roster, scan kiosk, oversight, My-attendance, SF2, append-only ledger + dedup | attendance module | parity; authz tightened (`6bb492e` scan logs oversight-only) | P1 | idScan flag untouched |
+| F2 | Offline scan queue (kiosk) | documented open item (SESSION-STATE) | absent | P5 | Belongs with sfc-connect-android integration |
+
+### 2.7 Finance
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| G1 | Fee items, assessments (incl. bulk-preview/bulk), payments (OR-number uniqueness, confirm/refund/void, idempotency `e0904a1`, `f48e4ba`), statement, collections/aging reports | finance 33 | 19 endpoints, core parity | P1 | |
+| G2 | **Payment plans + installments** | `PaymentPlan`, `AssessmentInstallment`; `@Get/@Post('payment-plans')`, `@Patch('payment-plans/:id')`, `@Post('assessments/:id/regenerate-plan')`; page `/finance/plans` | absent | **P4 — high** | Real-school need; additive schema |
+| G3 | **Discounts / scholarships** | `Discount`, `AssessmentDiscount`; `@Get/@Post('discounts')`, `@Patch('discounts/:id')`; page `/finance/discounts` | absent | **P4 — high** | Additive schema |
+| G4 | Overdue collections + SMS reminders | `@Get('overdue')`, `@Post('reminders/send')`; page `/finance/overdue` | absent | P4 | Depends on SMS decision (§2.9) |
+| G5 | Parent fee breakdown page `/parent/fees` | page exists (statement under `assessment`) | absent (parent has payments page only) | P4 | Parent-scoped statement endpoint exists for students; add parent path |
+| G6 | Mock GCash/Maya gateway | legacy portal payment flow | present but **fail-closed disabled in prod** (`assertMockGatewayEnabled`; NEXT-STEPS Step 8) | P1 + P6 (honesty rule: never report mock money as received) | |
+| G7 | Live payment provider | none in legacy (docs honest) | none; documented debt | P6 until verified provider + webhooks + sandbox reconciliation | Never claim live processing |
+
+### 2.8 Notifications & messaging
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| H1 | In-app notifications | notifications module (24 endpoints legacy) | 5 endpoints; `/notifications` page parity | P1 (core) | |
+| H2 | Notification templates | `NotificationTemplate` model + endpoints | absent | P4 | |
+| H3 | Push delivery (web push) | `PushSubscription`, `OutboundBatch/Message`, devices health UI | absent | P4 | |
+| H4 | SMS gateway + outbound queue | `SmsGatewayState`, outreach page, reminders | absent | P4* | *Decide provider before building |
+| H5 | Account preferences page `/account/settings` (appearance, security, notifications) | page exists | absent (i-learn has `/account` incl. self-service password `ade47ab`) | P3 | |
+
+### 2.9 Mobile & device infrastructure (legacy `devices`, `crashes`, `ota`, `meta`, push)
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Reason |
+|---|---|---|---|---|---|
+| M1 | Device registration + health, crash reports, OTA updates, meta | modules `devices` (4), `crashes` (2), `ota` (2), `meta` (1); models `DeviceReport`, `CrashReport`, `PushSubscription` | absent | P6 → re-classified later | i-learn is web-first; the Android companion is `sfc-connect-android` (separate repo, owns encrypted offline mode + role dashboards). Carry these endpoints into i-learn API **only** when the Android client is pointed at `i-learn-api.vercel.app`. Track in the Android-integration issue. |
+
+### 2.10 Elections
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| N1 | Full integrity chain (roll flip, hash chain, receipts, verify, results) + admin console + vote portal | elections 32 | 27; identical integrity design (`elections.integrity.ts` + spec) | P1 | **PRODUCTION SAFETY: 4 real elections are untouchable; ADVANCED tier flag never overwritten** |
+| N2 | `/vote/admin` wayfinding page | page ("a wayfinding page, not a destination") | absent | P6 | Cosmetic; admin console lives in `/admin/elections` on both |
+| N3 | vote-5000 gamified vote + `/api/vote5000` | `vote-5000/page.tsx` (custom CSS engine), `api/vote5000` | absent | P6 | Novelty artifact, not school operations; risks confusion with real elections |
+
+### 2.11 Faith formation
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| O1 | Sacraments, retreats, service hours, reports, coordinator workflows | faith 14 / 5 pages | faith 14 / 5 pages | P1 | Flag-gated per campus (M11), fail-closed |
+
+### 2.12 Admissions
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| Q1 | Application pipeline, review queue, campus codes, RA 10173 consent, document retention | admissions 22 | 22; **ahead of legacy**: guardian provisioning + status reporting (`84f98ec`, `0eea201`, `7c765e0`), inactive-guardian rejection (`b8ca71b`), registrar-owned placement (`0723111`) | P1 | i-learn is the reference implementation now |
+| Q2 | Entrance-exam scheduling, application-fee payment, OCR | WAVE10 gap | absent | P5 | Enhancement both sides lacked |
+
+### 2.13 Portals (student / parent / faculty / account) & cross-cutting
+
+| # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
+|---|---|---|---|---|---|
+| R1 | Student portal (schedule/grades/attendance/tasks/fees/faith/announcements) | 9 pages | 8 pages — **`/student/excuse` missing** while `excuses` API (summary/mine/decide) is at parity | **P3 — quick win**: page-only build | |
+| R2 | Parent portal (children, per-child view, payments, announcements) | 5–6 pages | 4 pages — `/parent/fees` missing (G5) | P3 | |
+| R3 | Faculty portal (classes, attendance, gradebook, tasks, students, announcements) | 11 pages incl. `/faculty/classes/[loadId]`, `/faculty/department` | 9 pages | P3 | loadId detail may be folded into `/faculty/classes`; department page is C2 |
+| R4 | Registrar portal | 10 pages incl. reports/print + sf9-sf10 | 8 pages | P3 | C5 UI |
+| R5 | Scan kiosk | 1 page | 1 page | P1 | |
+| R6 | Vote portal | 6 pages | 5 pages (N2) | P1 | |
+| R7 | Account (profile, photo, LRN read-only, password self-service) | 1–2 pages | 1 page + password change + session revocation (PR #27) | P1 | |
+| R8 | `/access` gate page | page (task 20 "curtain phase") | absent | P5 | Evaluate UX intent before porting |
+| R9 | `/offline` PWA page | page | absent | P5 | Only if PWA/service worker ships |
+| R10 | Separate `/landing` marketing page | page | `/` serves landing | P1 (equivalent) | |
+| R11 | Announcement composer with role-audience targeting (network-wide + campus) | admin/faculty/registrar composers | parity (`Announcement.audience`, campusId null = network-wide) | P1 | |
+
+## 3. Security review (evidence so far; deep review continues per-domain during implementation)
+
+Verified at HEAD `83dcd51`:
+
+1. **RLS posture** — prod: 48 campus-scoped tables ENABLE+FORCE, app role `i_learn_app` without superuser/BYPASSRLS; 4 shared tables (`Campus`, `Organization`, `Person`, `GuardianStudent`) deliberately unguarded but reached only via tenant-scoped Student/Guardian resolution — matches the handoff requirement. Any new tables (D2/G2/G3/C9/C10) **must** be added to the RLS script after `db push` (`scripts/db/apply-rls.mjs`), with tenant-scoped resolution if they touch Person.
+2. **Authz hardening since Oct** — scan logs restricted to oversight roles (`6bb492e`), faculty SF2 scoped to assigned sections (`882237e`), parent-link rechecked before payment confirm (`281ae86`), duplicate/cross-student reissue prevention (`7767649`), superadmin expansion (#29) — the last one **needs a least-privilege re-audit** during Phase 4 (it is exactly the kind of change that can silently widen reach).
+3. **Elections** — hash chain intact, `ElectionBallot` has no voter column, receipts SHA-256 only; integrity spec present. Do not modify while real elections exist.
+4. **Payments honesty** — mock gateway fail-closed in prod; no claim of live processing anywhere in docs (`NEXT-STEPS.md` Step 8, `production-readiness.md`).
+5. **Known hardening debt to preserve** — nullable-unique Postgres traps, transaction-poisoning rule (`P2002` out of `withTenant`), partial unique indexes re-applied after every `db push`.
+
+## 4. UI/UX consistency plan (handoff §8–10)
+
+- No placeholder pages: every new page (R1 excuse, R2 parent fees, C5 report prints, A6/A7 admin consoles, B2 enroll funnel) ships with real data paths from the API, loading/error/empty states, and role-gated navigation consistent with `lib/session.tsx` flag filtering.
+- No blurred-text backgrounds; follow `docs/agents/DESIGN-SYSTEM.md` (Lucerne) primitives; action groups must wrap (the `flex-wrap` lesson in `SESSION-STATE.md`); tables sit in positioned `TableWrap` to avoid the `sr-only` overflow bug.
+- Consistent nav + mobile drawer behavior across all 11 roles (PR #67 baseline); sticky-foot layout rules per system conventions.
+- Verification: extend `scripts/verify/browser-pass/shots.mjs` route list for every new route (49→N), run `overflow.mjs` + `modals.mjs` on new modals.
+
+## 5. AI-integration architecture (handoff §11–12) — plan, no code yet
+
+Principles: **backend-enforced scoped authorization; never prompt-only.**
+
+- New `apps/api/src/modules/ai` module: every AI endpoint resolves the caller's role/tenant through the same `JwtAuthGuard` + `withTenant` path as all other modules, then calls a per-role retrieval layer:
+  - student → own enrollment/grades/attendance/tasks/materials only;
+  - parent → linked children only (recheck `GuardianStudent` link per request, same as `281ae86`);
+  - faculty → assigned loads/sections only (same scoping as `882237e`);
+  - finance/registrar/admin → module-scoped aggregates already authorized by their roles.
+- The LLM never receives raw SQL or cross-campus data; retrieval is composed of existing authorized service calls; answers cite the returned records; every AI call writes an `AuditLog` row.
+- Campus feature flag `ai.enabled` (additive to `packages/shared` feature-flag catalog) so rollout stays per-campus and fail-closed.
+
+## 6. Consolidated workplan (ordered)
+
+| Order | Item | Refs | Effort class |
+|---|---|---|---|
+| 1 | Learning materials API + faculty UI + student visibility | D2 | Additive schema + endpoints + pages |
+| 2 | Student excuse page (API exists) | R1 | Page only |
+| 3 | SF9/SF10 print UI on existing endpoints + verify /registrar/reports coverage | C5 | Pages only |
+| 4 | Parent fees page + parent-scoped statement path | G5, R2 | Small endpoint + page |
+| 5 | Payment plans + installments (schema + API + UI) | G2 | Additive schema |
+| 6 | Discounts / scholarships (schema + API + UI) | G3 | Additive schema |
+| 7 | Enrollment periods + events (schema + API + console integration) | C9, C10 | Additive schema |
+| 8 | Departments/officers/courses + faculty department page | C2, C3 | Additive endpoints + pages |
+| 9 | Network overview (campus-pulse) + learners console | A6, A7 | Read endpoints + pages |
+| 10 | Org PATCH + flags copy + organizations UI | A2, A4, A10 | Small |
+| 11 | Notification templates + push/SMS decision point | H2–H4 | Needs provider decision |
+| 12 | Account settings page | H5 | Page only |
+| 13 | At-risk early warning | C7 | Read endpoint + CSV + page |
+| 14 | Bulk student import, transferee evaluation, credential/ID | C12–C14 | Larger follow-ups |
+| 15 | Enroll public funnel | B2 | Public pages, campus-code gated |
+| 16 | Android/OTA/device bundle decision with sfc-connect-android | M1, A8, A9, F2 | Cross-repo issue |
+
+**Hard production rules carried through every step:** no destructive SQL, no schema push to production without documented authorization, preserve `featureFlags` in prod (`tasks.enabled/analytics/onlineQuizzes`, `elections.ADVANCED`, `attendance.idScan`), never touch the 4 real elections, no force-push, no merge/deploy without explicit approval.
