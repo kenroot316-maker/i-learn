@@ -4,13 +4,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, ErrorNote, Field, Input, Modal, Select, Tabs } from '@/components/ui';
 import { api } from '@/lib/api';
 import { formatPeso } from '@/lib/format';
-import { feeCategoryLabel } from '@/components/finance/status';
+import { feeCategoryLabel, planCodeLabel } from '@/components/finance/status';
 import type {
   BulkAssessmentResult,
   BulkPreview,
   FeeItem,
   FinanceAcademicYear,
   FinanceSection,
+  PaymentPlan,
   StudentLite,
 } from '@/components/finance/types';
 
@@ -39,6 +40,12 @@ export function AssessmentModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Track B §3 (G2): the optional payment plan rides on the create call —
+  // single AND bulk. The load fails soft: the pre-plan backend has no such
+  // route and the picker simply stays hidden rather than blocking the dialog.
+  const [plans, setPlans] = useState<PaymentPlan[]>([]);
+  const [planId, setPlanId] = useState('');
+
   // Bulk state (H6)
   const [scope, setScope] = useState<BulkScope>('SECTION');
   const [years, setYears] = useState<FinanceAcademicYear[]>([]);
@@ -64,6 +71,8 @@ export function AssessmentModal({
     setPreview(null);
     setActiveYearId('');
     setSections([]);
+    setPlanId('');
+    setPlans([]);
     Promise.all([
       api<StudentLite[]>('/students'),
       api<FeeItem[]>('/finance/fee-items?active=true'),
@@ -76,6 +85,11 @@ export function AssessmentModal({
         setActiveYearId(y.activeYearId ?? y.years[0]?.id ?? '');
       })
       .catch((e) => setError((e as Error).message));
+    // Best-effort plan load — no query filter: the active-only cut happens
+    // client-side, so the picker never depends on the route accepting ?active=.
+    api<PaymentPlan[]>('/finance/payment-plans')
+      .then((rows) => setPlans(Array.isArray(rows) ? rows : []))
+      .catch(() => setPlans([]));
   }, [open]);
 
   // Sections for the chosen academic year (the bulk scope picker).
@@ -107,9 +121,7 @@ export function AssessmentModal({
   const total = useMemo(
     () =>
       Math.round(
-        feeItems
-          .filter((f) => selected.includes(f.id))
-          .reduce((s, f) => s + f.amount, 0) * 100,
+        feeItems.filter((f) => selected.includes(f.id)).reduce((s, f) => s + f.amount, 0) * 100,
       ) / 100,
     [feeItems, selected],
   );
@@ -119,6 +131,9 @@ export function AssessmentModal({
     () => [...new Set(sections.map((s) => s.gradeLevel))].sort(),
     [sections],
   );
+
+  // Only active plans belong on a new assessment (fee-items parity).
+  const activePlans = useMemo(() => plans.filter((p) => p.active), [plans]);
 
   const selectedSection = sections.find((s) => s.id === sectionId) ?? null;
   const bulkReady =
@@ -172,7 +187,11 @@ export function AssessmentModal({
       try {
         await api('/finance/assessments', {
           method: 'POST',
-          body: JSON.stringify({ studentId, feeItemIds: selected }),
+          body: JSON.stringify({
+            studentId,
+            feeItemIds: selected,
+            ...(planId ? { paymentPlanId: planId } : {}),
+          }),
         });
         onSaved();
         onClose();
@@ -211,6 +230,7 @@ export function AssessmentModal({
           ...(scope === 'SECTION' ? { sectionId } : { gradeLevel }),
           academicYearId: activeYearId,
           feeItemIds: selected,
+          ...(planId ? { paymentPlanId: planId } : {}),
         }),
       });
       setResult(res);
@@ -461,6 +481,26 @@ export function AssessmentModal({
                 {mode === 'bulk' && preview && preview.targets > 0 ? ' per student' : ''}
               </span>
             </div>
+
+            {/* Track B §3 (G2): the family's scheme choice, optional. Hidden
+                entirely when the campus has no plans yet, so the dialog renders
+                unchanged until the office defines one. */}
+            {activePlans.length > 0 && (
+              <Field
+                label="Payment plan"
+                hint="Optional — generates the installment schedule on this charge. Changing a plan later only affects NEW assessments."
+              >
+                <Select value={planId} onChange={(e) => setPlanId(e.target.value)}>
+                  <option value="">No plan — single charge, no schedule</option>
+                  {activePlans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {planCodeLabel(p.code)} · {p.installmentCount} installment
+                      {p.installmentCount === 1 ? '' : 's'}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
           </>
         )}
 
