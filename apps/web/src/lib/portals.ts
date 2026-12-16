@@ -247,6 +247,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Schedule', href: '/student/schedule', icon: 'calendar' },
         { label: 'Grades', href: '/student/grades', icon: 'chartBar' },
         { label: 'Attendance', href: '/student/attendance', icon: 'checkCircle' },
+        { label: 'Excuse letters', href: '/student/excuse', icon: 'mail' },
         { label: 'Tasks', href: '/student/tasks', icon: 'clipboardCheck', feature: 'tasks' },
       ],
     },
