@@ -147,7 +147,7 @@ Legacy-only Prisma models (all 15, grep-verified): `AssessmentDiscount`, `Assess
 
 | # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
 |---|---|---|---|---|---|
-| R1 | Student portal (schedule/grades/attendance/tasks/fees/faith/announcements) | 9 pages | 8 pages — **`/student/excuse` missing** while `excuses` API (summary/mine/decide) is at parity | **P3 — quick win**: page-only build | |
+| R1 | Student portal (schedule/grades/attendance/tasks/fees/faith/announcements) | 9 pages | 9 pages — **`/student/excuse` implemented** on `feat/sfc-csr-parity-integration` (`ff9071a` API roles+clamp, `a39b7ca` page+nav), awaiting merge — record in `ITEM-02-STUDENT-EXCUSE-PAGE.md` | ~~P3~~ **done pending merge** | |
 | R2 | Parent portal (children, per-child view, payments, announcements) | 5–6 pages | 4 pages — `/parent/fees` missing (G5) | P3 | |
 | R3 | Faculty portal (classes, attendance, gradebook, tasks, students, announcements) | 11 pages incl. `/faculty/classes/[loadId]`, `/faculty/department` | 9 pages | P3 | loadId detail may be folded into `/faculty/classes`; department page is C2 |
 | R4 | Registrar portal | 10 pages incl. reports/print + sf9-sf10 | 8 pages | P3 | C5 UI |
@@ -193,7 +193,7 @@ Principles: **backend-enforced scoped authorization; never prompt-only.**
 | Order | Item | Refs | Effort class |
 |---|---|---|---|
 | 1 | ~~Learning materials API + faculty UI + student visibility~~ **DONE** — see `ITEM-01-LEARNING-MATERIALS.md`; commits `c09eeb7` (API+RLS), `6176cc1` (schema), `105ce2e` (web) | D2 | Additive schema + endpoints + pages |
-| 2 | Student excuse page (API exists) | R1 | Page only |
+| 2 | ~~Student excuse page (API exists)~~ **DONE** — see `ITEM-02-STUDENT-EXCUSE-PAGE.md`; commits `ff9071a` (API: STUDENT role + server clamps — the "API exists" half-truth is corrected there), `a39b7ca` (page + nav) | R1 | Page only (+small API grant) |
 | 3 | SF9/SF10 print UI on existing endpoints + verify /registrar/reports coverage | C5 | Pages only |
 | 4 | Parent fees page + parent-scoped statement path | G5, R2 | Small endpoint + page |
 | 5 | Payment plans + installments (schema + API + UI) | G2 | Additive schema |
