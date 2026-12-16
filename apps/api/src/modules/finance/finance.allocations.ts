@@ -1,6 +1,12 @@
 import { NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PaymentStatus, Prisma, Role } from '@prisma/client';
+import { isoDay, manilaDayOf } from '../academic/academic.util';
 import { round2 } from './finance.rules';
+import {
+  computeInstallmentStatuses,
+  confirmedPaidTotal,
+  type InstallmentStatusView,
+} from './finance.installments';
 
 /**
  * Payment auto-allocation (Rebuild v2.1) — every CONFIRMED payment is split
@@ -244,12 +250,43 @@ export interface StudentStatement {
   student: { id: string; lrn: string | null; firstName: string; lastName: string };
   items: StatementItem[];
   payments: StatementPayment[];
+  /** Track B §3 — per-assessment schedule blocks (one per assessment, oldest first). */
+  assessments: AssessmentStatement[];
   totals: {
     totalAssessed: number;
     totalPaidConfirmed: number;
     totalOutstanding: number;
     /** Confirmed money not applied to any fee line yet — the overpay remainder. */
     creditAdvance: number;
+  };
+}
+
+/** One installment of an assessment's schedule, as the statement prints it. */
+export interface StatementInstallment extends Omit<InstallmentStatusView, 'dueDate'> {
+  /** Date-only ISO string ('YYYY-MM-DD'). */
+  dueDate: string;
+}
+
+/**
+ * Track B §3 — the per-assessment statement block: charges, the chosen plan,
+ * the installment schedule with derived status, and the assessment-scoped
+ * totals. Assessments with no schedule (pre-wave rows, or anything created
+ * before plans existed) simply carry an empty installments array. The
+ * discount snapshots join the blocks in the G3 slice (workplan item #6).
+ */
+export interface AssessmentStatement {
+  assessmentId: string;
+  academicYearId: string;
+  academicYearCode: string;
+  plan: { id: string; code: string; name: string } | null;
+  charges: Array<{ id: string; name: string; amount: number }>;
+  installments: StatementInstallment[];
+  totals: {
+    /** The assessed total (the sum of the charge lines). */
+    charges: number;
+    /** CONFIRMED payments linked to THIS assessment. */
+    paid: number;
+    balance: number;
   };
 }
 
@@ -281,6 +318,8 @@ export async function buildStudentStatement(
         id: true,
         academicYearId: true,
         items: { orderBy: { id: 'asc' }, select: { id: true, name: true, amount: true } },
+        installments: { orderBy: { seq: 'asc' } },
+        paymentPlan: { select: { id: true, code: true, name: true } },
       },
     }),
     tx.payment.findMany({
@@ -299,6 +338,7 @@ export async function buildStudentStatement(
         reference: true,
         note: true,
         paidAt: true,
+        assessmentId: true,
         allocations: {
           orderBy: { createdAt: 'asc' },
           select: {
@@ -381,6 +421,45 @@ export async function buildStudentStatement(
   );
   const totalOutstanding = round2(items.reduce((s, i) => s + i.outstanding, 0));
 
+  // Per-assessment schedule blocks (Track B §3): charges, plan, installments
+  // with derived waterfall status. Tolerates assessments with no installments
+  // (empty array) — pre-wave rows keep working. The discount snapshots join
+  // the blocks in the G3 slice (workplan item #6).
+  const today = manilaDayOf(new Date());
+  const assessmentBlocks: AssessmentStatement[] = assessments.map((a) => {
+    const assessmentPayments = payments.filter(
+      (p) => p.assessmentId === a.id && p.status === PaymentStatus.CONFIRMED,
+    );
+    const paid = confirmedPaidTotal(assessmentPayments);
+    const installmentViews = computeInstallmentStatuses(a.installments, paid, today);
+    return {
+      assessmentId: a.id,
+      academicYearId: a.academicYearId,
+      academicYearCode: ayCode.get(a.academicYearId) ?? '—',
+      plan: a.paymentPlan
+        ? { id: a.paymentPlan.id, code: a.paymentPlan.code, name: a.paymentPlan.name }
+        : null,
+      charges: a.items.map((i) => ({ id: i.id, name: i.name, amount: i.amount })),
+      installments: installmentViews.map((view) => ({
+        ...(view.id !== undefined ? { id: view.id } : {}),
+        seq: view.seq,
+        label: view.label,
+        amount: view.amount,
+        dueDate: isoDay(view.dueDate),
+        amountPaid: view.amountPaid,
+        outstanding: view.outstanding,
+        cumulativeDue: view.cumulativeDue,
+        cumulativePaid: view.cumulativePaid,
+        status: view.status,
+      })),
+      totals: {
+        charges: round2(a.items.reduce((s, i) => s + i.amount, 0)),
+        paid,
+        balance: Math.max(0, round2(round2(a.items.reduce((s, i) => s + i.amount, 0)) - paid)),
+      },
+    };
+  });
+
   return {
     student: {
       id: student.id,
@@ -390,6 +469,7 @@ export async function buildStudentStatement(
     },
     items,
     payments: statementPayments,
+    assessments: assessmentBlocks,
     totals: {
       totalAssessed,
       totalPaidConfirmed,
