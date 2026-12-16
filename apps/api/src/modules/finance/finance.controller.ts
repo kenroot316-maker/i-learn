@@ -27,6 +27,7 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -74,6 +75,12 @@ import {
   assertStatementAccess,
   buildStudentStatement,
 } from './finance.allocations';
+import {
+  computeInstallmentStatuses,
+  confirmedPaidTotal,
+  fullPaymentInstallment,
+  generatePlanInstallments,
+} from './finance.installments';
 
 const FINANCE_ROLES = [Role.ACCOUNTING, Role.SUPER_ADMIN, Role.CAMPUS_ADMIN] as const;
 const CATEGORIES = Object.values(FeeCategory);
@@ -159,6 +166,101 @@ export class CreateAssessmentDto {
   @ArrayNotEmpty()
   @IsString({ each: true })
   feeItemIds!: string[];
+
+  /** Optional — the installment scheme the family picked. Absent = full payment. */
+  @IsOptional()
+  @IsString()
+  paymentPlanId?: string;
+}
+
+/* --------------- Track B §3 — payment plans (G2 slice) --------------- */
+
+export class CreatePaymentPlanDto {
+  /** Stable machine key — ANNUAL / SEMESTRAL / QUARTERLY / MONTHLY by convention. */
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^[A-Za-z0-9_-]{2,40}$/, {
+    message: 'Code must be 2–40 letters, digits, dashes or underscores.',
+  })
+  code!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  name!: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(24)
+  installmentCount!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(12)
+  gapMonths!: number;
+
+  /** Capped at 28 so no month can overflow the due day (February). */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(28)
+  dueDay!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  description?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
+export class UpdatePaymentPlanDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  name?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(24)
+  installmentCount?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(12)
+  gapMonths?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(28)
+  dueDay?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  description?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
+/** POST /finance/assessments/:id/regenerate-plan — re-cut the schedule under a (new) plan. */
+export class RegeneratePlanDto {
+  @IsString()
+  @IsNotEmpty()
+  paymentPlanId!: string;
 }
 
 /** 'YYYY-NNNN' — the campus OR series shape minted by nextOrNumber(). */
@@ -548,6 +650,7 @@ export class FinanceController {
         dto.studentId,
         year.id,
         items,
+        { paymentPlanId: dto.paymentPlanId },
       );
       await audit(tx, campusId, req.user, 'assessment.created', 'Assessment', assessment.id, {
         studentId: dto.studentId,
@@ -616,6 +719,214 @@ export class FinanceController {
         total,
       });
       return { created: targets.length, skipped };
+    });
+  }
+
+  /* --------------------- payment plans (Track B §3, G2) --------------------- */
+
+  /**
+   * The campus's installment scheme menu — what the assessment composer's
+   * plan picker lists and what regenerate-plan re-cuts a schedule from.
+   * Same guard pattern as fee-items: any finance role reads, any finance role
+   * writes, RLS scopes the campus.
+   */
+  @Get('payment-plans')
+  @Roles(...FINANCE_ROLES)
+  listPaymentPlans(@Query() query: ListFeeItemsDto) {
+    const campusId = requireTenantCampusId();
+    const where: Prisma.PaymentPlanWhereInput = {};
+    if (typeof query.active === 'boolean') where.active = query.active;
+    return withTenant(this.prisma, campusId, (tx) =>
+      tx.paymentPlan.findMany({
+        where,
+        orderBy: [{ installmentCount: 'asc' }, { code: 'asc' }],
+      }),
+    );
+  }
+
+  @Post('payment-plans')
+  @Roles(...FINANCE_ROLES)
+  async createPaymentPlan(@Body() dto: CreatePaymentPlanDto, @Req() req: { user: AuthUser }) {
+    const campusId = requireTenantCampusId();
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const plan = await tx.paymentPlan
+        .create({
+          data: {
+            campusId,
+            code: dto.code.toUpperCase(),
+            name: dto.name,
+            installmentCount: dto.installmentCount,
+            gapMonths: dto.gapMonths,
+            dueDay: dto.dueDay,
+            description: dto.description ?? null,
+            active: dto.active ?? true,
+          },
+        })
+        .catch(this.mapUniqueViolation('A payment plan with this code already exists.'));
+      await audit(tx, campusId, req.user, 'paymentPlan.created', 'PaymentPlan', plan.id, {
+        code: plan.code,
+        installmentCount: plan.installmentCount,
+        gapMonths: plan.gapMonths,
+        dueDay: plan.dueDay,
+      });
+      return plan;
+    });
+  }
+
+  @Patch('payment-plans/:id')
+  @Roles(...FINANCE_ROLES)
+  async updatePaymentPlan(
+    @Param('id') id: string,
+    @Body() dto: UpdatePaymentPlanDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    const campusId = requireTenantCampusId();
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const existing = await tx.paymentPlan.findFirst({ where: { id } });
+      if (!existing) throw new NotFoundException('Payment plan not found');
+      const plan = await tx.paymentPlan.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.installmentCount !== undefined ? { installmentCount: dto.installmentCount } : {}),
+          ...(dto.gapMonths !== undefined ? { gapMonths: dto.gapMonths } : {}),
+          ...(dto.dueDay !== undefined ? { dueDay: dto.dueDay } : {}),
+          ...(dto.description !== undefined ? { description: dto.description } : {}),
+          ...(dto.active !== undefined ? { active: dto.active } : {}),
+        },
+      });
+      // Editing a plan NEVER rewrites existing schedules — assessments carry
+      // their own installment snapshot; only new assessments (or an explicit
+      // regenerate-plan) pick the change up.
+      await audit(tx, campusId, req.user, 'paymentPlan.updated', 'PaymentPlan', id, {
+        code: plan.code,
+        changed: Object.keys(dto),
+      });
+      return plan;
+    });
+  }
+
+  /* ---------------- assessment detail + schedule (Track B §3) ---------------- */
+
+  /**
+   * One assessment with everything the finance desk's view needs: the fee
+   * lines, the plan the family picked, the payment receipts and the installment
+   * schedule with its waterfall-derived status (computed, never stored — see
+   * finance.installments.ts). Tolerates an assessment with NO installments
+   * (pre-wave rows): the schedule is [] and the balance still comes from the
+   * CONFIRMED payment totals.
+   */
+  @Get('assessments/:id')
+  @Roles(...FINANCE_ROLES)
+  async assessmentDetail(@Param('id') id: string) {
+    const campusId = requireTenantCampusId();
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const assessment = await tx.assessment.findFirst({
+        where: { id },
+        include: {
+          items: { orderBy: { name: 'asc' } },
+          installments: { orderBy: { seq: 'asc' } },
+          paymentPlan: true,
+          payments: {
+            select: { id: true, orNumber: true, amount: true, method: true, status: true, paidAt: true },
+            orderBy: { paidAt: 'asc' },
+          },
+          student: {
+            select: { id: true, lrn: true, person: { select: { firstName: true, lastName: true } } },
+          },
+        },
+      });
+      if (!assessment) throw new NotFoundException('Assessment not found');
+
+      const ay = await tx.academicYear.findFirst({
+        where: { id: assessment.academicYearId },
+        select: { code: true },
+      });
+      const paid = settledTotal(assessment.payments);
+      const today = manilaDayOf(new Date());
+      return {
+        ...assessment,
+        academicYearCode: ay?.code ?? null,
+        // Waterfall status per installment: money fills the schedule in seq
+        // order; OVERDUE = past due and not fully covered by it.
+        installments: computeInstallmentStatuses(
+          assessment.installments,
+          confirmedPaidTotal(assessment.payments),
+          today,
+        ),
+        totals: {
+          assessed: assessment.total,
+          paid,
+          balance: Math.max(0, round2(assessment.total - paid)),
+        },
+      };
+    });
+  }
+
+  /**
+   * Re-cut an assessment's installment schedule under a (new) plan — the
+   * family changed their minds at the desk, or a plan was never chosen.
+   *
+   * Safety contract (Track B §3): the PAID history is never touched. The
+   * waterfall status is derived per read from the CONFIRMED payment totals,
+   * so re-cutting rows cannot lose or reduce a peso already settled — the new
+   * schedule simply recomputes against the same money. The assessment total
+   * is unchanged (only the SCHEDULE splits it differently).
+   */
+  @Post('assessments/:id/regenerate-plan')
+  @Roles(...FINANCE_ROLES)
+  async regeneratePlan(
+    @Param('id') id: string,
+    @Body() dto: RegeneratePlanDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    const campusId = requireTenantCampusId();
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const assessment = await tx.assessment.findFirst({ where: { id } });
+      if (!assessment) throw new NotFoundException('Assessment not found');
+      const plan = await this.requirePlan(tx, dto.paymentPlanId);
+
+      // Installment 1 of the re-cut schedule keeps the original assessment
+      // date as its anchor (regenerating must not push a due date around).
+      const firstDue = manilaDayOf(assessment.createdAt);
+      const schedule = generatePlanInstallments(plan, assessment.total, firstDue);
+
+      await tx.assessmentInstallment.deleteMany({ where: { assessmentId: id } });
+      await tx.assessmentInstallment.createMany({
+        data: schedule.map((row) => ({
+          campusId,
+          assessmentId: id,
+          seq: row.seq,
+          label: row.label,
+          amount: row.amount,
+          dueDate: row.dueDate,
+        })),
+      });
+      const updated = await tx.assessment.update({
+        where: { id },
+        data: { paymentPlanId: plan.id },
+      });
+
+      const paid = settledTotal(
+        await tx.payment.findMany({ where: { assessmentId: id }, select: { amount: true, status: true } }),
+      );
+      const today = manilaDayOf(new Date());
+      await audit(tx, campusId, req.user, 'finance.assessment_plan_regenerated', 'Assessment', id, {
+        paymentPlanId: plan.id,
+        planCode: plan.code,
+        installments: schedule.length,
+        paidUnchanged: paid,
+      });
+      return {
+        assessment: updated,
+        plan: { id: plan.id, code: plan.code, name: plan.name },
+        installments: computeInstallmentStatuses(schedule, paid, today),
+        totals: {
+          assessed: assessment.total,
+          paid,
+          balance: Math.max(0, round2(assessment.total - paid)),
+        },
+      };
     });
   }
 
@@ -1255,6 +1566,12 @@ export class FinanceController {
    * single code path behind both the per-student endpoint and the bulk sweep,
    * so amounts are snapshotted identically whatever way the charge arrives.
    * Assumes the caller checked the (studentId, academicYearId) pair is free.
+   *
+   * Track B §3 (G2): when a paymentPlanId rides along, the assessment freezes
+   * that plan's installment schedule (first due at the assessment's Manila
+   * day); without one it freezes the trivial full-payment row. The schedule is
+   * generated ONCE here and stored — editing the plan later never rewrites it;
+   * only regenerate-plan does, explicitly.
    */
   private async createAssessmentWithItems(
     tx: Prisma.TransactionClient,
@@ -1262,20 +1579,62 @@ export class FinanceController {
     studentId: string,
     academicYearId: string,
     items: Array<{ id: string; name: string; amount: number }>,
+    options: { paymentPlanId?: string | null } = {},
   ) {
+    const plan = options.paymentPlanId
+      ? await this.requirePlan(tx, options.paymentPlanId)
+      : null;
     const total = Math.round(items.reduce((s, i) => s + i.amount, 0) * 100) / 100;
+
+    // Installment 1 falls due at the assessment date — the Manila calendar
+    // day the assessment is issued (never the UTC host clock).
+    const firstDue = manilaDayOf(new Date());
+    const schedule = plan
+      ? generatePlanInstallments(plan, total, firstDue)
+      : fullPaymentInstallment(total, firstDue);
+
     return tx.assessment.create({
       data: {
         campusId,
         studentId,
         academicYearId,
         total,
+        ...(plan ? { paymentPlanId: plan.id } : {}),
         items: {
           create: items.map((i) => ({ feeItemId: i.id, name: i.name, amount: i.amount })),
         },
+        installments: {
+          create: schedule.map((row) => ({
+            campusId,
+            seq: row.seq,
+            label: row.label,
+            amount: row.amount,
+            dueDate: row.dueDate,
+          })),
+        },
       },
-      include: { items: true },
+      include: { items: true, installments: { orderBy: { seq: 'asc' } }, paymentPlan: true },
     });
+  }
+
+  /** RLS-scoped plan lookup for assessment generation — 404 unknown, 400 inactive. */
+  private async requirePlan(tx: Prisma.TransactionClient, paymentPlanId: string) {
+    const plan = await tx.paymentPlan.findFirst({ where: { id: paymentPlanId } });
+    if (!plan) throw new NotFoundException('Payment plan not found');
+    if (!plan.active) {
+      throw new BadRequestException(`Payment plan ${plan.code} is deactivated.`);
+    }
+    return plan;
+  }
+
+  /** P2002 → 409 with a human message; everything else rethrows untouched. */
+  private mapUniqueViolation(message: string) {
+    return (error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException(message);
+      }
+      throw error;
+    };
   }
 
   /**
