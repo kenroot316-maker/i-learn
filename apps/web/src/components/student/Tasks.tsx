@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
+import { ClassMaterials } from '@/components/student/ClassMaterials';
 import {
   Badge,
   Button,
@@ -155,6 +156,9 @@ export function StudentTasks() {
           )}
         </div>
       </Card>
+
+      {/* S22 — the learner's course pages: what each teacher has published. */}
+      <ClassMaterials />
     </>
   );
 }
