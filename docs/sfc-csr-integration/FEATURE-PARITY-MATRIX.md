@@ -75,7 +75,7 @@ Legacy-only Prisma models (all 15, grep-verified): `AssessmentDiscount`, `Assess
 | # | Feature | Legacy evidence | I-LEARN evidence | Class | Priority |
 |---|---|---|---|---|---|
 | D1 | Task board: publish/archive/duplicate/push-to-gradebook/questions/analytics | tasks module 39 endpoints | 33 endpoints; decorator diff shows the **only** delta is the 5 material endpoints below | P1 | Full parity otherwise |
-| D2 | **Learning materials** per load (list/create/edit/archive/unarchive) | `@Get/@Post('loads/:loadId/materials')`, `@Patch('materials/:id')`, `@Post('materials/:id/archive'\|'unarchive')`; `LearningMaterial` model; `materials.spec.ts` | absent (grep: no `LearningMaterial` in `apps/api/src`) | **P4 — highest** | Handoff: Tasks/Learning first. Additive schema; faculty + student surfaces |
+| D2 | **Learning materials** per load (list/create/edit/archive/unarchive) | `@Get/@Post('loads/:loadId/materials')`, `@Patch('materials/:id')`, `@Post('materials/:id/archive'\|'unarchive')`; `LearningMaterial` model; `materials.spec.ts` | **implemented** on `feat/sfc-csr-parity-integration` (commits `c09eeb7`/`6176cc1`/`105ce2e`), awaiting merge — record in `ITEM-01-LEARNING-MATERIALS.md` | ~~P4~~ **done pending merge** | Handoff: Tasks/Learning first. Additive schema; faculty + student surfaces |
 | D3 | Online quizzes | `tasks.onlineQuizzes` flag, quiz endpoints | parity incl. learner projection stripping `isCorrect`, deterministic shuffle | P1 | |
 | D4 | Task analytics | `tasks.analytics` flag | parity | P1 | |
 | D5 | Paper submission mode | `submissionMode PAPER` | parity | P1 | |
@@ -192,7 +192,7 @@ Principles: **backend-enforced scoped authorization; never prompt-only.**
 
 | Order | Item | Refs | Effort class |
 |---|---|---|---|
-| 1 | Learning materials API + faculty UI + student visibility | D2 | Additive schema + endpoints + pages |
+| 1 | ~~Learning materials API + faculty UI + student visibility~~ **DONE** — see `ITEM-01-LEARNING-MATERIALS.md`; commits `c09eeb7` (API+RLS), `6176cc1` (schema), `105ce2e` (web) | D2 | Additive schema + endpoints + pages |
 | 2 | Student excuse page (API exists) | R1 | Page only |
 | 3 | SF9/SF10 print UI on existing endpoints + verify /registrar/reports coverage | C5 | Pages only |
 | 4 | Parent fees page + parent-scoped statement path | G5, R2 | Small endpoint + page |
