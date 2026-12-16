@@ -224,6 +224,7 @@ model Campus {
   taskSubmissions       TaskSubmission[]       @relation("CampusTaskSubmissions")
   taskAnswers           TaskAnswer[]           @relation("CampusTaskAnswers")
   taskOverrides         TaskStudentOverride[]  @relation("CampusTaskOverrides")
+  learningMaterials     LearningMaterial[]     @relation("CampusLearningMaterials")
   attendanceSessions    AttendanceSession[]
   attendanceScans       AttendanceScan[]
   staffAttendance       StaffAttendance[]
@@ -393,6 +394,7 @@ model User {
   voterEntries         ElectionVoter[]     @relation("ElectionVoterUser")
   electionReactions    ElectionReaction[]  @relation("ElectionReactionUser")
   createdTasks         Task[]              @relation("TaskCreator")
+  learningMaterials    LearningMaterial[]  @relation("MaterialAuthor")
   gradedSubmissions    TaskSubmission[]    @relation("TaskGrader")
   /// Staff ID — what an attendance scanner reads for a staff member. Unique so a
   /// scan resolves to exactly one person; nullable so nobody is forced to have one.
@@ -534,6 +536,7 @@ model SectionSubject {
   attendanceRecords  AttendanceRecord[]
   grades             Grade[]
   tasks              Task[]              @relation("LoadTasks")
+  materials          LearningMaterial[]  @relation("LoadMaterials")
   attendanceSessions AttendanceSession[]
 
   @@unique([sectionId, subjectId, termId])
@@ -1467,6 +1470,39 @@ model TaskStudentOverride {
 
   @@unique([taskId, studentId])
   @@index([campusId, taskId])
+}
+
+/// S22 course-page materials (M8-lite) — resources a teacher pins to a class.
+/// Carries campusId and takes the standard RLS pattern (001-rls.sql). The
+/// visibility rules live in the API: archived rows vanish for learners and
+/// `availableFrom` is a schedule, not a suggestion.
+model LearningMaterial {
+  id               String         @id @default(cuid())
+  campusId         String
+  campus           Campus         @relation("CampusLearningMaterials", fields: [campusId], references: [id])
+  sectionSubjectId String
+  /// Named `load` like Task's — the same SectionSubject row, the same word
+  /// everywhere this module talks about a class.
+  load             SectionSubject @relation("LoadMaterials", fields: [sectionSubjectId], references: [id], onDelete: Cascade)
+  createdById      String
+  createdBy        User           @relation("MaterialAuthor", fields: [createdById], references: [id])
+  title            String
+  /// Free-form text (a note, instructions, a reading list). Null = link-only.
+  body             String?
+  /// An href — an uploaded file's URL (media module) or an external link.
+  /// External-only by design: media-module URLs are short-lived signed links,
+  /// so storing one here would rot. File attachments belong to a follow-up
+  /// slice with a real `mediaAssetId` FK that mints a fresh signed URL per read.
+  linkUrl          String?
+  /// When learners may see it. Null = visible immediately.
+  availableFrom    DateTime?
+  /// Soft delete — mirrors Task.archive: history stays, learners stop seeing.
+  archivedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([sectionSubjectId, archivedAt])
+  @@index([campusId, sectionSubjectId])
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
