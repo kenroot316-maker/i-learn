@@ -53,6 +53,9 @@ BEGIN
     'TaskSubmission',
     'TaskAnswer',
     'TaskStudentOverride',
+    -- S22 course-page materials. Carries campusId; the author gate is
+    -- resolveLoad in tasks.service.ts, RLS is the tenant wall behind it.
+    'LearningMaterial',
     -- Attendance 2.0 (Phase 2). All three carry campusId and take the standard
     -- pattern. AttendanceScan is an append-only ledger but is scoped like
     -- everything else — the operator of one campus must not read another's scans.
