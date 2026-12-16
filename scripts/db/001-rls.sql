@@ -93,6 +93,12 @@ BEGIN
     -- campusId (AssessmentItem has none) so it takes the standard pattern;
     -- Notification is campus-scoped and per-user.
     'PaymentAllocation',
+    -- Track B §3 (G2 slice): the campus plan menu and the per-assessment
+    -- installment schedule. Both carry campusId and take the standard
+    -- pattern; installment status is derived per read (never stored), so RLS
+    -- is the only tenant boundary they need.
+    'PaymentPlan',
+    'AssessmentInstallment',
     'Notification'
   ]LOOP
     EXECUTE format('ALTER TABLE "%s" ENABLE ROW LEVEL SECURITY', t);
