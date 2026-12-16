@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@/components/icons';
 import { PageHeader } from '@/components/portal/shell';
+import { MaterialsCard } from '@/components/faculty/Materials';
 import {
   Badge,
   Button,
@@ -451,6 +452,10 @@ export function Tasks() {
           </p>
         </div>
       )}
+
+      {/* S22 — the selected class's course page. One class at a time: materials
+          belong to a load, so "All my classes" has no course page to show. */}
+      <MaterialsCard loadId={loadId} />
 
       {/* ------------------------------ create modal ----------------------------- */}
 
