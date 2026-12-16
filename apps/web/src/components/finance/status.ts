@@ -1,5 +1,6 @@
 import type { BadgeTone } from '@/components/ui';
 import { titleFrom } from '@/components/student/status';
+import type { InstallmentStatus } from '@/components/finance/types';
 
 /** Payment-method and fee-category vocabulary (M9). */
 
@@ -39,4 +40,42 @@ export function feeCategoryLabel(category: string): string {
 /** OR numbers are the campus 'YYYY-NNNN' receipt series. */
 export function orLabel(orNumber: string | null | undefined): string {
   return orNumber ? `OR ${orNumber}` : 'OR —';
+}
+
+/* ------------------- payment plans + installments (Track B §3) -------------------- */
+
+const PLAN_CODE_LABELS: Record<string, string> = {
+  ANNUAL: 'Annual (full payment)',
+  SEMESTRAL: 'Semestral',
+  QUARTERLY: 'Quarterly',
+  MONTHLY: 'Monthly',
+};
+
+export function planCodeLabel(code: string | null | undefined): string {
+  return (code && PLAN_CODE_LABELS[code]) || titleFrom(code) || '—';
+}
+
+/* -------------------- installment status (Track B §3) --------------------- */
+
+const INSTALLMENT_LABELS: Record<InstallmentStatus, string> = {
+  PAID: 'Paid',
+  PARTIAL: 'Partial',
+  DUE: 'Due',
+  OVERDUE: 'Overdue',
+};
+
+export function installmentLabel(status: string | null | undefined): string {
+  return (status && INSTALLMENT_LABELS[status as InstallmentStatus]) || '—';
+}
+
+/** Color is data (§9.3): PAID green, PARTIAL amber, DUE slate, OVERDUE red. */
+const INSTALLMENT_TONES: Record<InstallmentStatus, BadgeTone> = {
+  PAID: 'green',
+  PARTIAL: 'amber',
+  DUE: 'gray',
+  OVERDUE: 'red',
+};
+
+export function installmentTone(status: string | null | undefined): BadgeTone {
+  return (status && INSTALLMENT_TONES[status as InstallmentStatus]) || 'gray';
 }

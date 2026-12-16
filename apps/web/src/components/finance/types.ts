@@ -46,6 +46,12 @@ export interface AdminAssessment {
   items: AdminAssessmentItem[];
   student: StudentLite;
   payments: Array<{ id: string; amount: number; status: string; orNumber: string }>;
+  /* Track B §3 (G2) — installment schedule fields, additive on the API:
+     absent entirely on the pre-plan backend, so every read is optional. */
+  /** The plan the schedule was generated from, when the assessment has one. */
+  paymentPlan?: { id: string; code: string; name: string } | null;
+  /** Generated installment schedule — cumulative-paid waterfall drives status. */
+  installments?: AssessmentInstallment[];
 }
 
 export interface AdminPayment {
@@ -134,16 +140,88 @@ export interface StatementPayment {
   unallocated: number;
 }
 
+/** One row of a statement block's installment schedule (Track B §3). */
+export interface StatementInstallment {
+  id?: string;
+  seq: number;
+  label: string;
+  amount: number;
+  dueDate: string | null;
+  amountPaid?: number;
+  outstanding?: number;
+  cumulativeDue?: number;
+  cumulativePaid?: number;
+  status?: InstallmentStatus;
+}
+
+/**
+ * One per-assessment schedule block of GET /finance/students/:id/statement
+ * (Track B §3 — additive on the API; absent on pre-plan backends, so every
+ * read is optional). Carries the plan the schedule was generated from plus
+ * the derived waterfall statuses the family view renders. The discount
+ * snapshots join the blocks in the G3 slice (workplan item #6).
+ */
+export interface StatementAssessmentBlock {
+  assessmentId: string;
+  academicYearId: string;
+  academicYearCode: string;
+  plan: { id: string; code: string; name: string } | null;
+  charges: Array<{ id: string; name: string; amount: number }>;
+  installments: StatementInstallment[];
+  totals: { charges: number; paid: number; balance: number };
+}
+
 export interface StudentStatement {
   student: { id: string; lrn: string | null; firstName: string; lastName: string };
   items: StatementItem[];
   payments: StatementPayment[];
+  /** Per-assessment schedule blocks — one per assessment, oldest first. */
+  assessments?: StatementAssessmentBlock[];
   totals: {
     totalAssessed: number;
     totalPaidConfirmed: number;
     totalOutstanding: number;
     creditAdvance: number;
   };
+}
+
+/* ------------------- payment plans + installments (Track B §3, G2) ------------------- */
+
+/** The payment-plan vocabulary: ANNUAL (full payment) through MONTHLY. */
+export const PAYMENT_PLAN_CODES = ['ANNUAL', 'SEMESTRAL', 'QUARTERLY', 'MONTHLY'] as const;
+export type PaymentPlanCode = (typeof PAYMENT_PLAN_CODES)[number];
+
+/** One row of GET/POST/PATCH /finance/payment-plans (same shapes as fee-items). */
+export interface PaymentPlan {
+  id: string;
+  code: PaymentPlanCode | string;
+  name: string;
+  installmentCount: number;
+  gapMonths: number;
+  /** Day of month (1–28) each installment falls due. */
+  dueDay: number;
+  description?: string | null;
+  active: boolean;
+}
+
+/** Waterfall status of one installment: cumulative CONFIRMED payments vs due. */
+export type InstallmentStatus = 'PAID' | 'PARTIAL' | 'DUE' | 'OVERDUE';
+
+export interface AssessmentInstallment {
+  id: string;
+  seq: number;
+  label: string;
+  amount: number;
+  dueDate: string | null;
+  status?: InstallmentStatus;
+}
+
+/** POST /finance/assessments/:id/regenerate-plan result. */
+export interface RegeneratePlanResult {
+  assessment: AdminAssessment;
+  plan: { id: string; code: string; name: string };
+  installments: AssessmentInstallment[];
+  totals: { assessed: number; paid: number; balance: number };
 }
 
 /* ------------------------- bulk assessment (H6) ------------------------- */
