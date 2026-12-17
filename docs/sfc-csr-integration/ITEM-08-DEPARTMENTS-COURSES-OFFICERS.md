@@ -1,6 +1,6 @@
 # Item #8 — College structure: departments, courses, class officers (P39): implementation record
 
-**Status:** implemented on `feat/sfc-csr-parity-integration` — the schema commit is the one remaining piece, prepared and `prisma validate`-clean, landing immediately after this record. Awaiting owner review and merge.
+**Status:** implemented on `feat/sfc-csr-parity-integration` — schema landed (`c68cae7`, transcription-drift correction `9da8211`). Awaiting owner review and merge.
 **Legacy reference:** SFC-CSR/AASS `apps/api/src/modules/academic/academic.college.{controller,service,dto}.ts`, `packages/shared/src/officers.ts`, `scripts/db/012-college-structure.sql`, `apps/web/src/components/faculty/MyDepartment.tsx`, `apps/web/src/app/(faculty)/faculty/department/page.tsx`.
 **Tracked by:** parity matrix rows C2/C3 (workplan item #8), parent issue #71.
 
@@ -12,7 +12,7 @@
 | `3bf3d0d` | API: `academic.college.dto.ts` (7 DTOs), `academic.college.controller.ts` (`GET/POST /academic/departments`, `PATCH /academic/departments/:id`, `POST /academic/departments/link-sections`, `GET/POST /academic/courses`, `PATCH /academic/courses/:id`, `GET/POST /academic/officers`, `DELETE /academic/officers/:id`, `GET /academic/department-students` — same role sets as legacy: COLLEGE_READ/WRITE + OFFICER_WRITE incl. FACULTY), `academic.college.service.ts`, `academic.module.ts` registration |
 | `44e8dc6` | Fix: `activeYearId` — the first cut ported the legacy helper querying `AcademicYear.isActive`, a column this repo does not have; replaced with this repo's convention (the year containing today, else the most recent by `startsAt desc` — the same pick `academic.service.ts` makes for the overview year). Verified no other legacy-only column assumptions exist: `AcademicLevelType.COLLEGE`, the Role values used by the gates, `Person.sex/photoAssetId`, `Section.{facultyId,levelType,program}` all present in the i-learn schema |
 | `88639ef` | RLS: `Department`/`Course`/`ClassOfficer` join the standard tenant-isolation array in `scripts/db/001-rls.sql`; Web: `/faculty/department` route + `components/faculty/MyDepartment.tsx` |
-| (next) | Schema: `OfficerScope` enum + `Department` + `Course` + `ClassOfficer` models + `Section.courseId` + `Subject.departmentId` wires + back-relations on Campus/AcademicYear/User/Student — the exact file is prepared and `prisma validate` clean |
+| `c68cae7` + `9da8211` | Schema: `OfficerScope` enum + `Department` + `Course` + `ClassOfficer` models + `Section.courseId` + `Subject.departmentId` wires + back-relations on Campus/AcademicYear/User/Student. `9da8211` supersedes `c68cae7`'s file: four transcription drifts corrected (the dropped `CandidateStatus.DISQUALIFIED` line fell in the seam between two read chunks, two shortened section-separator comments, missing trailing newline; 2316 of 2321 lines verified byte-identical against the prepared file on the first pass). `prisma validate` clean |
 
 ## Design decisions (ported from legacy, not reinvented)
 
@@ -35,7 +35,7 @@
 ## Not verified here (honest limits)
 
 - No runtime/API behavior test in the sandbox (no PostgreSQL/Neon access): live 403s for foreign-department writes, the officer replace-filter, the enrolled-in roster gate and the department-students master list must be exercised by the repo's verify matrices once the schema reaches a non-production database. Per the integration ground rules no test code was added in this pass.
-- The schema commit had not landed when this record was written — it is the prepared file described in the ledger and lands immediately after `88639ef`. The parity matrix C2/C3 rows will be updated to cite the complete SHA set once it lands.
+- ~~The schema commit had not landed when this record was written~~ — resolved: `c68cae7` + `9da8211` carry the prepared file; the parity matrix C2/C3 rows cite the complete SHA set as of the same-day matrix update commit.
 
 ## Rollback
 
