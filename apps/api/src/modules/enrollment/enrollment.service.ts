@@ -212,6 +212,18 @@ export class EnrollmentService {
         data: { campusId, studentId: dto.studentId, sectionId: section.id, academicYearId },
         include: { student: { include: { person: true } }, section: true, academicYear: true },
       });
+      // The movement ledger (Wave 6): every new enrollment opens with ENROLLED.
+      await tx.enrollmentEvent.create({
+        data: {
+          campusId,
+          enrollmentId: row.id,
+          studentId: dto.studentId,
+          kind: 'ENROLLED',
+          actorId: caller.sub,
+          actorName: caller.name ?? caller.email,
+          meta: { sectionId: section.id, academicYearId, source: 'REGISTRAR' },
+        },
+      });
       return this.toEnrollmentDto(row);
     });
 
@@ -278,6 +290,18 @@ export class EnrollmentService {
         const row = await tx.enrollment.create({
           data: { campusId, studentId, sectionId: section.id, academicYearId },
           select: { id: true },
+        });
+        // The movement ledger (Wave 6): one ENROLLED row per created seat.
+        await tx.enrollmentEvent.create({
+          data: {
+            campusId,
+            enrollmentId: row.id,
+            studentId,
+            kind: 'ENROLLED',
+            actorId: caller.sub,
+            actorName: caller.name ?? caller.email,
+            meta: { sectionId: section.id, academicYearId, batch: true, source: 'REGISTRAR' },
+          },
         });
         enrolled += 1;
         created.push({ studentId, enrollmentId: row.id });
@@ -358,6 +382,45 @@ export class EnrollmentService {
         data,
         include: { student: { include: { person: true } }, section: true, academicYear: true },
       });
+      // The movement ledger (Wave 6): re-assignment and status movement are
+      // separate kinds so the learner's history reads like the registrar's
+      // desk, not like a diff.
+      if (movedTo) {
+        await tx.enrollmentEvent.create({
+          data: {
+            campusId,
+            enrollmentId: id,
+            studentId: enrollment.studentId,
+            kind: 'SECTION_ASSIGNED',
+            actorId: caller.sub,
+            actorName: caller.name ?? caller.email,
+            note: dto.note ?? null,
+            meta: {
+              fromSectionId: enrollment.sectionId,
+              toSectionId: movedTo.id,
+              fromSectionName: enrollment.section.name,
+              toSectionName: movedTo.name,
+            },
+          },
+        });
+      }
+      if (dto.status && dto.status !== enrollment.status) {
+        await tx.enrollmentEvent.create({
+          data: {
+            campusId,
+            enrollmentId: id,
+            studentId: enrollment.studentId,
+            kind: 'STATUS_CHANGED',
+            actorId: caller.sub,
+            actorName: caller.name ?? caller.email,
+            note: dto.note ?? null,
+            meta: {
+              fromStatus: enrollment.status,
+              toStatus: dto.status,
+            },
+          },
+        });
+      }
       return { before: enrollment, movedTo, updated: this.toEnrollmentDto(updated) };
     });
 
