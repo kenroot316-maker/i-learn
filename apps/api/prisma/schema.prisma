@@ -906,7 +906,7 @@ model Payment {
   paidAt       DateTime      @default(now())
   note         String?
 
-  // ── Void / reissue (Rebuild v2, H5) ────────────────────────────────────────
+  // ── Void / reissue (Rebuild v2, H5) ────────────────────────────────────
   /// Who voided this payment and why. Denormalized name, same rationale as the
   /// actor names on the new governance tables: the receipt must stay readable
   /// even if the actor later leaves the system.
@@ -1584,7 +1584,7 @@ model TaskQuestion {
 
 model TaskOption {
   id         String       @id @default(cuid())
-  campusId   String       @id @default(cuid())
+  campusId   String
   campus     Campus       @relation("CampusTaskOptions", fields: [campusId], references: [id])
   questionId String
   question   TaskQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
@@ -1721,7 +1721,7 @@ model LearningMaterial {
   @@index([campusId, sectionSubjectId])
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+// ───────────────────────────────────────────────────────────────────────────────
 // Admissions (M4) — the public intake portal for NEW students.
 //
 // The only surface in this product reachable without an account. Three rules
@@ -1742,7 +1742,7 @@ model LearningMaterial {
 //
 // Requirement content follows DepEd DO 017, s. 2025 (which repealed DO 3,
 // s. 2018) and DO 54, s. 2016; see the seed for the per-level checklists.
-// ─────────────────────────────────────────────────────────────────────────────
+// ───────────────────────────────────────────────────────────────────────────────
 
 enum AdmissionWindowStatus {
   DRAFT
@@ -1913,7 +1913,7 @@ model Application {
   draftTokenHash String?
   status         AdmissionStatus @default(DRAFT)
 
-  // ── What is being applied for ────────────────────────────────────────
+  // ── What is being applied for ────────────────────────────────────
   applicantType    ApplicantType
   levelType        AcademicLevelType
   /// Free-form, exactly like `Section.gradeLevel`: "G7".."G10" for JHS,
@@ -1933,7 +1933,7 @@ model Application {
   /// College only: the SHS strand the applicant already finished.
   priorStrand      String?
 
-  // ── The learner (unverified; becomes a Person only on approval) ──────
+  // ── The learner (unverified; becomes a Person only on approval) ──
   firstName       String
   lastName        String
   middleName      String?
@@ -1952,18 +1952,18 @@ model Application {
   addressCity     String?
   addressProvince String?
 
-  // ── Family ──────────────────────────────────────────────────────────
+  // ── Family ──────────────────────────────────────────────────────
   guardianName     String?
   guardianRelation String?
   guardianPhone    String?
   guardianEmail    String?
 
-  // ── Prior school (transferee / returning) ───────────────────────────
+  // ── Prior school (transferee / returning) ──────────────────────
   previousSchool        String?
   previousSchoolAddress String?
   lastGradeCompleted    String?
 
-  // ── Consent (RA 10173) ──────────────────────────────────────────────
+  // ── Consent (RA 10173) ──────────────────────────────────────────
   /// What was actually agreed to, and when. Recorded on the application so a
   /// later bump of `AdmissionWindow.privacyNoticeVersion` cannot rewrite it.
   consentVersion String?
@@ -1973,7 +1973,7 @@ model Application {
   /// the NPC holds that a minor cannot give the consent the Act requires.
   consentName    String?
 
-  // ── Review ──────────────────────────────────────────────────────────
+  // ── Review ──────────────────────────────────────────────────────
   submittedAt    DateTime?
   reviewedAt     DateTime?
   reviewedById   String?
@@ -1985,7 +1985,7 @@ model Application {
   /// Wave 6 (C9) — the enrollment season this intake rode in on, when one was
   /// OPEN for the window's school year at provisioning time. Informational
   /// (the funnel join); the service stamps it, never the client.
-  enrollmentPeriodId String?            
+  enrollmentPeriodId String?
   enrollmentPeriod   EnrollmentPeriod? @relation("EnrollmentPeriodApplications", fields: [enrollmentPeriodId], references: [id])
 
   /// sha256 of (campus | level | normalised name | birthdate). NOT a constraint
@@ -2111,7 +2111,7 @@ model ClassRecordReview {
   finalizedAt      DateTime?
   finalizedByName  String?
   reviewedById     String?
-  reviewedAt      DateTime?
+  reviewedAt       DateTime?
   reviewedByName   String?
   createdAt        DateTime                @default(now())
   updatedAt        DateTime                @updatedAt
