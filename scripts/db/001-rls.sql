@@ -112,6 +112,14 @@ BEGIN
     -- only tenant boundary they need.
     'EnrollmentPeriod',
     'EnrollmentEvent',
+    -- P39 college structure (item #8): departments, degree programs and class
+    -- officers. All three carry campusId and take the standard pattern; RLS is
+    -- the only tenant boundary they need — the service-level ownership facts
+    -- (registrar-grade roles run the structure, teachers record only their own
+    -- class's slate) sit behind it, never instead of it.
+    'Department',
+    'Course',
+    'ClassOfficer',
     'Notification'
   ]LOOP
     EXECUTE format('ALTER TABLE "%s" ENABLE ROW LEVEL SECURITY', t);
