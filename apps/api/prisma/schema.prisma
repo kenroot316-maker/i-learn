@@ -48,6 +48,15 @@ enum EnrollmentStatus {
   GRADUATED
 }
 
+/// Lifecycle of a registrar-controlled enrollment season (Wave 6, C9). DRAFT is
+/// a season being prepared; OPEN is the state the public enroll page and the
+/// console badges read; CLOSED ends intake but keeps the season's history.
+enum EnrollmentPeriodStatus {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
 enum AttendanceStatus {
   PRESENT
   ABSENT
@@ -250,6 +259,8 @@ model Campus {
   applications          Application[]          @relation("CampusApplications")
   applicationDocuments  ApplicationDocument[]  @relation("CampusApplicationDocuments")
   admissionEvents       AdmissionEvent[]       @relation("CampusAdmissionEvents")
+  enrollmentPeriods     EnrollmentPeriod[]     @relation("CampusEnrollmentPeriods")
+  enrollmentEvents      EnrollmentEvent[]      @relation("CampusEnrollmentEvents")
 }
 
 model AcademicYear {
@@ -263,6 +274,7 @@ model AcademicYear {
   sections         Section[]
   enrollments      Enrollment[]
   admissionWindows AdmissionWindow[] @relation("AYAdmissionWindows")
+  enrollmentPeriods EnrollmentPeriod[] @relation("AYEnrollmentPeriods")
 
   @@unique([campusId, code])
 }
@@ -426,6 +438,7 @@ model User {
   scansAsStaff         AttendanceScan[]    @relation("StaffScanned")
   operatedScans        AttendanceScan[]    @relation("ScanOperator")
   reviewedApplications Application[]       @relation("ApplicationReviewer")
+  createdEnrollmentPeriods EnrollmentPeriod[] @relation("EnrollmentPeriodCreator")
 }
 
 // SIS (M3)
@@ -570,12 +583,92 @@ model Enrollment {
   academicYearId    String
   academicYear      AcademicYear       @relation(fields: [academicYearId], references: [id])
   status            EnrollmentStatus   @default(ENROLLED)
+  /// How this row came to be: REGISTRAR (hand enrollment) | ADMISSION (approved
+  /// application) | IMPORT (CSV bulk) | PROMOTION (returning-student promote).
+  /// A default keeps every pre-existing row honest without a backfill.
+  source            String             @default("REGISTRAR")
+  /// The prior year's enrollment this one continues — set by the promote flow
+  /// so a learner's chain of enrollments is walkable. Nullable: new students
+  /// have no prior year here.
+  previousEnrollmentId String?
+  previousEnrollment Enrollment?        @relation("EnrollmentChain", fields: [previousEnrollmentId], references: [id])
+  nextEnrollments   Enrollment[]       @relation("EnrollmentChain")
+  /// The append-only movement ledger for this enrollment (Wave 6).
+  events            EnrollmentEvent[]
   createdAt         DateTime           @default(now())
   attendanceRecords AttendanceRecord[]
   grades            Grade[]
   taskSubmissions   TaskSubmission[]   @relation("EnrollmentTaskSubmissions")
 
   @@unique([studentId, academicYearId])
+}
+
+/// Registrar-controlled enrollment season per campus per school year (Wave 6,
+/// C9). The console's season banner, stats and the (future) public enroll
+/// funnel all read this table; promotion and the desk flows respect its flags.
+model EnrollmentPeriod {
+  id                 String                 @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId           String
+  campus             Campus                 @relation("CampusEnrollmentPeriods", fields: [campusId], references: [id])
+  academicYearId     String
+  academicYear       AcademicYear           @relation("AYEnrollmentPeriods", fields: [academicYearId], references: [id])
+  /// "SY 2027-2028 Enrollment" — the human label on the public page + console.
+  name               String
+  status             EnrollmentPeriodStatus @default(DRAFT)
+  opensAt            DateTime
+  closesAt           DateTime
+  /// Empty = all campus levels.
+  levelTypes         AcademicLevelType[]
+  /// Empty = all grades within levelTypes.
+  gradeLevels        String[]               @default([])
+  /// Intake of NEW students stays with admissions (M4); these flags are what
+  /// the public page advertises and what the promote/console flows respect.
+  acceptingNew       Boolean                @default(true)
+  acceptingReturning Boolean                @default(true)
+  /// Optional per-grade seat caps override (JSON: { "G7": 120 }); null =
+  /// sections decide. Read but never trusted for capacity math (sections own
+  /// capacity) — this is a planning surface.
+  gradeCaps          Json?
+  createdById        String?
+  createdBy          User?                  @relation("EnrollmentPeriodCreator", fields: [createdById], references: [id])
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  /// Applications filed during this season (the intake-funnel join).
+  applications       Application[]          @relation("EnrollmentPeriodApplications")
+
+  /// One season per campus per school year — the console's duplicate guard.
+  @@unique([campusId, academicYearId])
+  @@index([campusId, status])
+}
+
+/// Append-only enrollment ledger (audit + history, Wave 6 C10). NOT AuditLog:
+/// movements can be recorded before/without any user account (seed, imports),
+/// so the actor is a nullable id plus a denormalized name — the record stays
+/// readable after the actor's account is gone, exactly like AdmissionEvent.
+model EnrollmentEvent {
+  id           String      @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId     String
+  campus       Campus      @relation("CampusEnrollmentEvents", fields: [campusId], references: [id])
+  /// The enrollment this movement concerns — nullable so pre-enrollment
+  /// movements (e.g. a promotion attempt that skipped) can still be logged.
+  enrollmentId String?
+  enrollment   Enrollment? @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  studentId    String
+  /// ENROLLED | SECTION_ASSIGNED | STATUS_CHANGED | PROMOTED | IMPORTED |
+  /// WITHDRAWN | ... A String, not an enum: adding a kind is never a migration.
+  kind         String
+  actorId      String?
+  actorName    String?
+  note         String?
+  /// Small, non-personal detail (ids, from/to pairs). Never learner PII beyond
+  /// what the row already links to.
+  meta         Json?
+  createdAt    DateTime    @default(now())
+
+  @@index([campusId, createdAt])
+  @@index([studentId, createdAt])
 }
 
 model AttendanceRecord {
@@ -813,7 +906,7 @@ model Payment {
   paidAt       DateTime      @default(now())
   note         String?
 
-  // ── Void / reissue (Rebuild v2, H5) ──────────────────────────────────────
+  // ── Void / reissue (Rebuild v2, H5) ────────────────────────────────────────
   /// Who voided this payment and why. Denormalized name, same rationale as the
   /// actor names on the new governance tables: the receipt must stay readable
   /// even if the actor later leaves the system.
@@ -1491,7 +1584,7 @@ model TaskQuestion {
 
 model TaskOption {
   id         String       @id @default(cuid())
-  campusId   String
+  campusId   String       @id @default(cuid())
   campus     Campus       @relation("CampusTaskOptions", fields: [campusId], references: [id])
   questionId String
   question   TaskQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
@@ -1870,7 +1963,7 @@ model Application {
   previousSchoolAddress String?
   lastGradeCompleted    String?
 
-  // ── Consent (RA 10173) ───────────────────────────────────────────────
+  // ── Consent (RA 10173) ──────────────────────────────────────────────
   /// What was actually agreed to, and when. Recorded on the application so a
   /// later bump of `AdmissionWindow.privacyNoticeVersion` cannot rewrite it.
   consentVersion String?
@@ -1889,6 +1982,11 @@ model Application {
   /// registrar's UI says so at the point of typing.
   decisionNote   String?
   decisionReason String?
+  /// Wave 6 (C9) — the enrollment season this intake rode in on, when one was
+  /// OPEN for the window's school year at provisioning time. Informational
+  /// (the funnel join); the service stamps it, never the client.
+  enrollmentPeriodId String?            
+  enrollmentPeriod   EnrollmentPeriod? @relation("EnrollmentPeriodApplications", fields: [enrollmentPeriodId], references: [id])
 
   /// sha256 of (campus | level | normalised name | birthdate). NOT a constraint
   /// — twins and repeated names are real — just a flag that turns "have we seen
@@ -2013,7 +2111,7 @@ model ClassRecordReview {
   finalizedAt      DateTime?
   finalizedByName  String?
   reviewedById     String?
-  reviewedAt       DateTime?
+  reviewedAt      DateTime?
   reviewedByName   String?
   createdAt        DateTime                @default(now())
   updatedAt        DateTime                @updatedAt
