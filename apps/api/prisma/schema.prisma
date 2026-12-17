@@ -261,6 +261,9 @@ model Campus {
   admissionEvents       AdmissionEvent[]       @relation("CampusAdmissionEvents")
   enrollmentPeriods     EnrollmentPeriod[]     @relation("CampusEnrollmentPeriods")
   enrollmentEvents      EnrollmentEvent[]      @relation("CampusEnrollmentEvents")
+  departments           Department[]           @relation("CampusDepartments")
+  courses               Course[]               @relation("CampusCourses")
+  classOfficers         ClassOfficer[]         @relation("CampusClassOfficers")
 }
 
 model AcademicYear {
@@ -275,6 +278,7 @@ model AcademicYear {
   enrollments      Enrollment[]
   admissionWindows AdmissionWindow[] @relation("AYAdmissionWindows")
   enrollmentPeriods EnrollmentPeriod[] @relation("AYEnrollmentPeriods")
+  classOfficers     ClassOfficer[]    @relation("OfficerYear")
 
   @@unique([campusId, code])
 }
@@ -439,6 +443,8 @@ model User {
   operatedScans        AttendanceScan[]    @relation("ScanOperator")
   reviewedApplications Application[]       @relation("ApplicationReviewer")
   createdEnrollmentPeriods EnrollmentPeriod[] @relation("EnrollmentPeriodCreator")
+  headedDepartments    Department[]        @relation("DepartmentHead")
+  recordedOfficers     ClassOfficer[]      @relation("OfficerRecorder")
 }
 
 // SIS (M3)
@@ -468,6 +474,7 @@ model Student {
   taskSubmissions      TaskSubmission[]      @relation("StudentTaskSubmissions")
   taskOverrides        TaskStudentOverride[] @relation("StudentTaskOverrides")
   attendanceScans      AttendanceScan[]
+  officerPositions     ClassOfficer[]        @relation("OfficerStudent")
   /// The application that produced this student, when one did. Nullable
   /// unique — NULLs are distinct, so manually created students never collide.
   provisionedFrom      Application?          @relation("ApplicationProvisioned")
@@ -512,12 +519,19 @@ model Section {
   program            String?
   adviserId          String?
   adviser            User?               @relation("SectionAdviser", fields: [adviserId], references: [id])
+  /// College wire (P39): the course (degree program) a college set belongs to
+  /// (BSIT-1-A → Course('BSIT')). `program` stays as the denormalized display
+  /// code for legacy rows/CSVs. Basic Ed sections keep both NULL.
+  courseId            String?
+  course              Course?             @relation("SectionCourse", fields: [courseId], references: [id], onDelete: SetNull)
+  officerSlates       ClassOfficer[]      @relation("OfficerSection")
   capacity           Int                 @default(40)
   enrollments        Enrollment[]
   loads              SectionSubject[]
   attendanceSessions AttendanceSession[]
 
   @@unique([campusId, academicYearId, gradeLevel, name])
+  @@index([courseId])
 }
 
 model Subject {
@@ -541,11 +555,16 @@ model Subject {
   parentSubjectId   String?
   parentSubject     Subject?              @relation("MapehComponents", fields: [parentSubjectId], references: [id])
   components        Subject[]             @relation("MapehComponents")
+  /// College wire (P39): which department a college subject belongs to.
+  /// Basic Ed subjects stay NULL.
+  departmentId      String?
+  department        Department?           @relation("SubjectDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
   loads             SectionSubject[]
   grades            Grade[]
   attendanceRecords AttendanceRecord[]
 
   @@unique([campusId, code])
+  @@index([departmentId])
 }
 
 /// A subject offered to a section in a term, taught by a faculty member.
@@ -1179,7 +1198,6 @@ enum PositionScope {
 enum CandidateStatus {
   ACTIVE
   WITHDRAWN
-  DISQUALIFIED
 }
 
 enum OfficerRole {
@@ -1913,7 +1931,7 @@ model Application {
   draftTokenHash String?
   status         AdmissionStatus @default(DRAFT)
 
-  // ── What is being applied for ────────────────────────────────────
+  // ── What is being applied for ────────────────────────────────
   applicantType    ApplicantType
   levelType        AcademicLevelType
   /// Free-form, exactly like `Section.gradeLevel`: "G7".."G10" for JHS,
@@ -1952,7 +1970,7 @@ model Application {
   addressCity     String?
   addressProvince String?
 
-  // ── Family ──────────────────────────────────────────────────────
+  // ── Family ──────────────────────────────────────────────────
   guardianName     String?
   guardianRelation String?
   guardianPhone    String?
@@ -2205,4 +2223,98 @@ model Notification {
 
   @@index([userId, readAt])
   @@index([campusId, createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// College structure (P39, item #8) — departments, degree programs and class
+// officers for the college half of the school. Ported from legacy
+// scripts/db/012-college-structure.sql into the schema so `prisma db push`
+// creates the tables and the generated client types them (legacy shipped the
+// SQL out-of-band with an information_schema degrade probe; this repo's
+// db-push flow keeps schema and tables in lockstep, so the probe is dropped —
+// the degrade contract did not survive the port, everything else did).
+// RLS: all three carry campusId and join the standard tenant-isolation array
+// in scripts/db/001-rls.sql.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The unit a ClassOfficer slate belongs to.
+enum OfficerScope {
+  SECTION
+  PROGRAM_LEVEL
+  DEPARTMENT
+}
+
+/// "College of Computer Studies" (CCS) etc., with a department head (a
+/// teacher/dean user) who sees every student in it.
+model Department {
+  id          String    @id @default(cuid())
+  campusId    String
+  campus      Campus    @relation("CampusDepartments", fields: [campusId], references: [id], onDelete: Restrict)
+  /// Short code — 'CCS', 'COEd', 'CBA' (uppercased on save).
+  code        String
+  name        String
+  description String?
+  headUserId  String?
+  headUser    User?     @relation("DepartmentHead", fields: [headUserId], references: [id], onDelete: SetNull)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  courses     Course[]  @relation("DepartmentCourses")
+  subjects    Subject[] @relation("SubjectDepartment")
+  officers    ClassOfficer[] @relation("OfficerDepartment")
+
+  @@unique([campusId, code])
+  @@index([headUserId])
+}
+
+/// A degree program inside a department (BSIT, BSN, …), with its year-level
+/// count. `years` is how many year levels the program runs (college default 4).
+model Course {
+  id           String         @id @default(cuid())
+  campusId     String
+  campus       Campus         @relation("CampusCourses", fields: [campusId], references: [id], onDelete: Restrict)
+  departmentId String
+  department   Department     @relation("DepartmentCourses", fields: [departmentId], references: [id], onDelete: Restrict)
+  code         String
+  name         String
+  years        Int            @default(4)
+  isActive     Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  sections     Section[]      @relation("SectionCourse")
+  officers     ClassOfficer[] @relation("OfficerCourse")
+
+  @@unique([campusId, code])
+  @@index([departmentId])
+}
+
+/// One row per student-per-position-per officer unit. The unit is picked by
+/// `scope`: SECTION → sectionId; PROGRAM_LEVEL → courseId+gradeLevel;
+/// DEPARTMENT → departmentId. Scope-conditioned exactly like the save flow's
+/// replace filter — a DEPARTMENT slate carrying a stale sectionId must not
+/// store rows the next save's deleteMany can never match.
+model ClassOfficer {
+  id             String       @id @default(cuid())
+  campusId       String
+  campus         Campus       @relation("CampusClassOfficers", fields: [campusId], references: [id], onDelete: Restrict)
+  scope          OfficerScope
+  academicYearId String
+  academicYear   AcademicYear @relation("OfficerYear", fields: [academicYearId], references: [id], onDelete: Restrict)
+  sectionId      String?
+  section        Section?     @relation("OfficerSection", fields: [sectionId], references: [id], onDelete: SetNull)
+  courseId       String?
+  course         Course?      @relation("OfficerCourse", fields: [courseId], references: [id], onDelete: SetNull)
+  gradeLevel     String?
+  departmentId   String?
+  department     Department?  @relation("OfficerDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
+  position       String
+  studentId      String
+  student        Student      @relation("OfficerStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  recordedById   String?
+  recordedBy     User?        @relation("OfficerRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+  createdAt      DateTime     @default(now())
+
+  @@index([campusId, academicYearId, scope])
+  @@index([sectionId])
+  @@index([courseId, gradeLevel])
+  @@index([departmentId])
+  @@index([studentId])
 }
