@@ -1,17 +1,21 @@
 import { AcademicLevelType, EnrollmentStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
   IsArray,
   IsBoolean,
   IsIn,
   IsInt,
+  IsISO8601,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 /**
@@ -153,4 +157,146 @@ export class Sf1QueryDto {
   @IsString()
   @IsNotEmpty()
   sectionId!: string;
+}
+
+/* ────────────────────────── Wave 6: enrollment seasons ───────────────────── */
+
+export const PERIOD_STATUSES = ['DRAFT', 'OPEN', 'CLOSED'] as const;
+
+export class CreateEnrollmentPeriodDto {
+  /** The school year the season enrolls INTO. */
+  @IsString()
+  @IsNotEmpty()
+  academicYearId!: string;
+
+  /** "SY 2027-2028 Enrollment" — shown on the public page and the console. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  name!: string;
+
+  @IsISO8601()
+  opensAt!: string;
+
+  @IsISO8601()
+  closesAt!: string;
+
+  /** Empty/absent = all campus levels. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3)
+  @IsIn(LEVEL_TYPES, { each: true })
+  levelTypes?: AcademicLevelType[];
+
+  /** Empty/absent = all grades within levelTypes. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(24)
+  @IsString({ each: true })
+  gradeLevels?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  acceptingNew?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  acceptingReturning?: boolean;
+
+  /** Per-grade seat caps override ({ "G7": 120 }) — a planning surface only. */
+  @IsOptional()
+  @IsObject()
+  gradeCaps?: Record<string, number>;
+}
+
+export class UpdateEnrollmentPeriodDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  name?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  opensAt?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  closesAt?: string;
+
+  /** DRAFT | OPEN | CLOSED — transitions are free; the console is the gate. */
+  @IsOptional()
+  @IsIn(PERIOD_STATUSES)
+  status?: (typeof PERIOD_STATUSES)[number];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3)
+  @IsIn(LEVEL_TYPES, { each: true })
+  levelTypes?: AcademicLevelType[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(24)
+  @IsString({ each: true })
+  gradeLevels?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  acceptingNew?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  acceptingReturning?: boolean;
+
+  @IsOptional()
+  @IsObject()
+  gradeCaps?: Record<string, number>;
+}
+
+/** Filters for the school-wide SF1-style masterlist (JSON + CSV share them). */
+export class MasterlistQueryDto {
+  /** Defaults to the campus's active (or latest) academic year. */
+  @IsOptional()
+  @IsString()
+  academicYearId?: string;
+
+  @IsOptional()
+  @IsString()
+  gradeLevel?: string;
+
+  @IsOptional()
+  @IsIn(LEVEL_TYPES)
+  levelType?: AcademicLevelType;
+}
+
+/** Optional overrides for the promote flow. */
+export class PromoteRulesDto {
+  /** { "G7": "G8" } — explicit from→to overrides for the ordinal default. */
+  @IsOptional()
+  @IsObject()
+  gradeMap?: Record<string, string>;
+
+  /** { "<fromSectionId>": "<toSectionId>" } — pin a section's learners. */
+  @IsOptional()
+  @IsObject()
+  sectionIds?: Record<string, string>;
+}
+
+export class PromoteDto {
+  @IsString()
+  @IsNotEmpty()
+  fromAcademicYearId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  toAcademicYearId!: string;
+
+  @IsBoolean()
+  dryRun!: boolean;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PromoteRulesDto)
+  rules?: PromoteRulesDto;
 }

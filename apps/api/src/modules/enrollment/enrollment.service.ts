@@ -675,7 +675,9 @@ export class EnrollmentService {
   }
 }
 
-function ageOf(birthDate: Date | null): number | null {
+/** Age in whole years from a birth date, or null — shared with the periods
+ * service's masterlist (exported for the Wave 6/C9 slice, item #7). */
+export function ageOf(birthDate: Date | null): number | null {
   if (!birthDate) return null;
   const now = new Date();
   let age = now.getUTCFullYear() - birthDate.getUTCFullYear();
