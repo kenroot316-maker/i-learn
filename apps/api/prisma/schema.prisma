@@ -1198,6 +1198,7 @@ enum PositionScope {
 enum CandidateStatus {
   ACTIVE
   WITHDRAWN
+  DISQUALIFIED
 }
 
 enum OfficerRole {
@@ -1931,7 +1932,7 @@ model Application {
   draftTokenHash String?
   status         AdmissionStatus @default(DRAFT)
 
-  // ── What is being applied for ────────────────────────────────
+  // ── What is being applied for ────────────────────────────────────
   applicantType    ApplicantType
   levelType        AcademicLevelType
   /// Free-form, exactly like `Section.gradeLevel`: "G7".."G10" for JHS,
@@ -1970,7 +1971,7 @@ model Application {
   addressCity     String?
   addressProvince String?
 
-  // ── Family ──────────────────────────────────────────────────
+  // ── Family ──────────────────────────────────────────────────────
   guardianName     String?
   guardianRelation String?
   guardianPhone    String?
