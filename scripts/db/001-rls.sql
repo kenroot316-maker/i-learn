@@ -105,6 +105,13 @@ BEGIN
     -- so RLS is the only tenant boundary they need.
     'Discount',
     'AssessmentDiscount',
+    -- Wave 6 (C9/C10 slice, item #7): the registrar-controlled enrollment
+    -- season and the append-only enrollment movement ledger. Both carry
+    -- campusId and take the standard pattern; ledger rows are written inside
+    -- the same tenant transaction as the movement they record, so RLS is the
+    -- only tenant boundary they need.
+    'EnrollmentPeriod',
+    'EnrollmentEvent',
     'Notification'
   ]LOOP
     EXECUTE format('ALTER TABLE "%s" ENABLE ROW LEVEL SECURITY', t);
