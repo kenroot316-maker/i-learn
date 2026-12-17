@@ -102,10 +102,28 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Campuses & features', href: '/admin/campuses', icon: 'mapPin' },
         { label: 'Users', href: '/admin/users', icon: 'users' },
         {
+          label: 'Learners (all campuses)',
+          href: '/admin/learners',
+          icon: 'graduationCap',
+          // Item #9: the cross-campus learner directory + campus transfer is a
+          // network-owner view — the API 403s everyone else.
+          roles: ['SUPER_ADMIN'],
+        },
+        {
           label: 'Network',
           href: '/admin/network',
           icon: 'building',
           roles: ['SUPER_ADMIN', 'HR_OFFICER'], // network-scoped: campus admins get 403 here
+        },
+        {
+          // §5.5 (item #9): the cross-campus OPERATIONS comparison — running
+          // state (learners on roll, faculty, week attendance, outstanding vs
+          // collected, unread inbox) against /admin/network's seat-fill view.
+          // SUPER_ADMIN only: the API's RolesGuard 403s every other role.
+          label: 'Network ops',
+          href: '/admin/network-overview',
+          icon: 'chartBar',
+          roles: ['SUPER_ADMIN'],
         },
       ],
     },
