@@ -1,6 +1,7 @@
 'use client';
 
 import { ReportsPanel } from '@/components/registrar/ReportsPanel';
+import { AtRiskCard } from '@/components/registrar/AtRiskCard';
 import { SfPrintBatchCard } from '@/components/registrar/sf-print/SfPrintBatchCard';
 import { HonorsCard } from './honors-card';
 
@@ -16,6 +17,12 @@ export default function RegistrarReportsPage() {
       </div>
       <div className="mt-6">
         <HonorsCard />
+      </div>
+      {/* Track C C-b early-warning watchlist (item #13) — the registrar's
+          at-risk card with its CSV twin, beside the honors sheet it sits
+          beside in legacy. */}
+      <div className="mt-6">
+        <AtRiskCard />
       </div>
     </>
   );
