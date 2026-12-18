@@ -221,7 +221,14 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
     },
     {
       heading: 'Communication',
-      items: [{ label: 'Announcements', href: '/registrar/announcements', icon: 'megaphone' }],
+      items: [
+        { label: 'Announcements', href: '/registrar/announcements', icon: 'megaphone' },
+        // Track A (item #11 H2): the authored SMS/email/in-app parent
+        // outreach console — compose, delivery log, templates. The API's
+        // sender ring (SUPER_ADMIN/CAMPUS_ADMIN/REGISTRAR/ACCOUNTING) gates
+        // it; the sidebar shows it to the campus-office roles that land here.
+        { label: 'Outreach', href: '/registrar/outreach', icon: 'send', roles: ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'REGISTRAR', 'ACCOUNTING'] },
+      ],
     },
     {
       heading: 'Campus life',
