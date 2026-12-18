@@ -23,6 +23,7 @@ import {
   TableWrap,
 } from '@/components/ui';
 import { formatDate, formatPeso } from '@/lib/format';
+import { api } from '@/lib/api';
 import { useApi } from '@/components/student/use-api';
 import { paymentTone, paymentLabel } from '@/components/student/status';
 import {
