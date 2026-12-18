@@ -70,7 +70,7 @@ a sandbox reset, and the one input needed to finish the self-hosted runner setup
 | `apps/web/src/components/student/portal-types.ts` | `ScheduleRow` gains the additive `attendanceToday` projection the API already emits (Wave 11 C-b). |
 | `apps/web/src/components/schedule/reminders.tsx` | `asMarkStatus()` narrows the API's status string to the four grid-known marks (unknown -> null, never a wrong chip). |
 | `apps/web/package.json` + `package-lock.json` | `lucide-react` declared (vote5000 components import it; it was never a declared dependency). |
-| `scripts/verify/browser-pass/shots.mjs` | Chrome harness gains `--disable-dev-shm-usage` + `--no-sandbox` — 64M `/dev/shm` containers OOM the renderer after route 1 and every later `Runtime.evaluate` 30s-times-out. No-op on runner-sized machines. |
+| `scripts/verify/browser-pass/shots.mjs` + `routes.mjs` | Chrome harnesses gain `--disable-dev-shm-usage` + `--no-sandbox` — 64M `/dev/shm` containers OOM the renderer after route 1 and every later `Runtime.evaluate` 30s-times-out (routes.mjs died with an empty log). No-op on runner-sized machines. |
 | `apps/web/src/middleware.ts` | REMOVED (renamed `.bak` locally, not committed) — Next 16.4.3 hard-errors when both `middleware.ts` and `proxy.ts` exist; `proxy.ts` is the correct Next 16 form. |
 
 ## 4. Real-browser verification (project's own suite, production build)
@@ -80,6 +80,12 @@ elections, faculty tasks (4 sub-routes), faculty attendance, scan kiosk,
 student tasks, vote list / election / ballot / results (candidate images load
 from the seed's upload root), parent child detail, account. No console errors,
 no broken images, no horizontal overflow at 1440px.
+
+`node scripts/verify/browser-pass/routes.mjs 400` — **56/56 static routes with
+zero phone-width (400px) overflow** (registrar, finance, parent, student,
+faculty, vote, sign-in, landing). The harness needed the same container flags
+as shots.mjs (`--disable-dev-shm-usage` + `--no-sandbox`); without them the
+renderer OOMs on a 64M /dev/shm and the sweep dies silently before printing.
 
 API-side logins verified for all 11 roles; seeded fixtures confirmed through
 real pages: 3 elections (DRAFT/PUBLISHED/OPEN), 5 tasks, 2 children with
