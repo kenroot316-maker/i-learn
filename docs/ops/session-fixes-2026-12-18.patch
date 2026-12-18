@@ -1,0 +1,226 @@
+diff --git a/apps/api/tsconfig.build.json b/apps/api/tsconfig.build.json
+new file mode 100644
+index 0000000..9dfaeb9
+--- /dev/null
++++ b/apps/api/tsconfig.build.json
+@@ -0,0 +1,4 @@
++{
++  "extends": "./tsconfig.json",
++  "exclude": ["node_modules", "dist", "**/*.spec.ts", "**/*.e2e-spec.ts", "test"]
++}
+diff --git a/apps/web/next-env.d.ts b/apps/web/next-env.d.ts
+index 69d17a6..b691a5f 100644
+--- a/apps/web/next-env.d.ts
++++ b/apps/web/next-env.d.ts
+@@ -1,7 +1,7 @@
+ /// <reference types="next" />
+ /// <reference types="next/image-types/global" />
+-import "./.next/dev/types/routes.d.ts";
+-import "./.next/dev/types/root-params.d.ts";
++import "./.next/types/routes.d.ts";
++import "./.next/types/root-params.d.ts";
+ 
+ // NOTE: This file should not be edited
+ // see https://nextjs.org/docs/app/api-reference/config/typescript for more information.
+diff --git a/apps/web/package.json b/apps/web/package.json
+index a1d2cf2..e0f9212 100644
+--- a/apps/web/package.json
++++ b/apps/web/package.json
+@@ -20,6 +20,7 @@
+     "@types/three": "^0.180.0",
+     "framer-motion": "^12.23.24",
+     "idb-keyval": "^6.3.0",
++    "lucide-react": "^1.94.0",
+     "next": "16.4.3",
+     "next-themes": "^0.4.6",
+     "react": "19.3.1",
+diff --git a/apps/web/src/components/schedule/reminders.tsx b/apps/web/src/components/schedule/reminders.tsx
+index 2facd42..abba2de 100644
+--- a/apps/web/src/components/schedule/reminders.tsx
++++ b/apps/web/src/components/schedule/reminders.tsx
+@@ -5,7 +5,7 @@ import { useToast } from '@/components/ui';
+ import { api } from '@/lib/api';
+ import type { LoadsPayload } from '@/components/registrar/types';
+ import type { SchedulePayload } from '@/components/student/portal-types';
+-import type { GridEntry } from '@/components/schedule/WeekGrid';
++import type { AttendanceMarkStatus, GridEntry } from '@/components/schedule/WeekGrid';
+ import {
+   classStatus,
+   dayTokensOf,
+@@ -74,6 +74,14 @@ export function useNextClass(): NextClassInfo | null {
+ 
+ /* ------------------------------- converters -------------------------------- */
+ 
++/** Narrow the API's free-form AttendanceStatus string to the four marks the
++ * week grid knows how to render — an unknown value degrades to null (no chip)
++ * instead of rendering a wrong status. */
++const MARK_STATUSES: ReadonlySet<string> = new Set(['PRESENT', 'ABSENT', 'LATE', 'EXCUSED']);
++function asMarkStatus(value: string | null | undefined): AttendanceMarkStatus | null {
++  return value && MARK_STATUSES.has(value) ? (value as AttendanceMarkStatus) : null;
++}
++
+ /** Student/parent timetable payload → grid entries (attendance mark attached). */
+ export function gridEntriesFromSchedulePayload(payload: SchedulePayload | null): GridEntry[] {
+   if (!payload) return [];
+@@ -90,7 +98,7 @@ export function gridEntriesFromSchedulePayload(payload: SchedulePayload | null):
+           title: row.code,
+           subtitle: row.subject,
+           room: slot.room ?? null,
+-          attendanceToday: row.attendanceToday?.status ?? null,
++          attendanceToday: asMarkStatus(row.attendanceToday?.status),
+         });
+       }
+     }
+diff --git a/apps/web/src/components/student/portal-types.ts b/apps/web/src/components/student/portal-types.ts
+index 5267cfd..811b745 100644
+--- a/apps/web/src/components/student/portal-types.ts
++++ b/apps/web/src/components/student/portal-types.ts
+@@ -59,6 +59,9 @@ export interface ScheduleRow {
+   subject: string;
+   facultyName: string | null;
+   schedule: ScheduleSlot[];
++  /** Wave 11 C-b — additive projection from /portal/me/schedule; optional
++   * because only student-scoped rows carry today's homeroom status. */
++  attendanceToday?: { status: string; recordedAt: string } | null;
+ }
+ 
+ export interface SchedulePayload {
+diff --git a/package-lock.json b/package-lock.json
+index 1b08535..f443a60 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -134,6 +134,7 @@
+         "@types/three": "^0.180.0",
+         "framer-motion": "^12.23.24",
+         "idb-keyval": "^6.3.0",
++        "lucide-react": "^1.94.0",
+         "next": "16.4.3",
+         "next-themes": "^0.4.6",
+         "react": "19.3.1",
+@@ -4563,7 +4564,7 @@
+       "version": "19.3.0",
+       "resolved": "https://registry.npmjs.org/@types/react/-/react-19.3.0.tgz",
+       "integrity": "sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==",
+-      "dev": true,
++      "devOptional": true,
+       "license": "MIT",
+       "dependencies": {
+         "csstype": "^3.2.2"
+@@ -7204,7 +7205,7 @@
+       "version": "3.2.3",
+       "resolved": "https://registry.npmjs.org/csstype/-/csstype-3.2.3.tgz",
+       "integrity": "sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==",
+-      "dev": true,
++      "devOptional": true,
+       "license": "MIT"
+     },
+     "node_modules/damerau-levenshtein": {
+@@ -12116,6 +12117,21 @@
+         "node": "20 || >=22"
+       }
+     },
++    "node_modules/lucide-react": {
++      "version": "1.94.0",
++      "resolved": "https://registry.npmjs.org/lucide-react/-/lucide-react-1.94.0.tgz",
++      "integrity": "sha512-24k8ZpNKUwjFWDVjNwywaE6Do7tWZNidqAk2oRWxvRd8u6xVOnmrcqUHpnwAJey76Kv3HHGZb0F/doLvuunJSQ==",
++      "license": "ISC",
++      "peerDependencies": {
++        "@types/react": "*",
++        "react": "^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0"
++      },
++      "peerDependenciesMeta": {
++        "@types/react": {
++          "optional": true
++        }
++      }
++    },
+     "node_modules/magic-string": {
+       "version": "0.30.8",
+diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
+index ad0b12c..589919d 100644
+--- a/packages/shared/src/index.ts
++++ b/packages/shared/src/index.ts
+@@ -5,3 +5,5 @@ export * from './events';
+ export * from './feature-flags';
+ export * from './gradebook-paste';
+ export * from './gradebook-state';
++export * from './officers';
++export * from './schedule-status';
+diff --git a/scripts/ops/register-sandbox-runner.sh b/scripts/ops/register-sandbox-runner.sh
+new file mode 100644
+index 0000000..102c5dd
+--- /dev/null
++++ b/scripts/ops/register-sandbox-runner.sh
+@@ -0,0 +1,55 @@
++#!/usr/bin/env bash
++# Register this sandbox as a GitHub self-hosted runner for kenroot316-maker/i-learn.
++#
++# The sandbox VM wipes everything outside the project directory on reset, so:
++#   1. The runner binaries at /home/z/actions-runner must be re-downloaded —
++#      this script does it automatically when missing.
++#   2. The registration token is EPHEMERAL (valid ~1 hour). Get a fresh one at:
++#      https://github.com/kenroot316-maker/i-learn/settings/actions/runners
++#      -> "New self-hosted runner" -> copy the token from the configure command.
++#
++# Usage:  AASS_RUNNER_TOKEN=XXXXXXXX ./scripts/ops/register-sandbox-runner.sh
++#
++# The runner stays online only while the sandbox session is alive. When the
++# session stops, GitHub shows the runner as "Offline" and queued self-hosted
++# jobs wait for the next session (re-run this script) or fall back to hosted
++# runners if the workflow allows it.
++set -euo pipefail
++
++REPO_URL="https://github.com/kenroot316-maker/i-learn"
++RUNNER_HOME=/home/z/actions-runner
++RUNNER_VERSION=2.326.0
++TOKEN="${AASS_RUNNER_TOKEN:-}"
++RUNNER_NAME="${AASS_RUNNER_NAME:-zai-sandbox-$(hostname)}"
++LABELS="${AASS_RUNNER_LABELS:-self-hosted,linux,x64,sandbox}"
++
++log() { echo "[runner] $*"; }
++
++if [ -z "$TOKEN" ]; then
++  echo "ERROR: set AASS_RUNNER_TOKEN (repo Settings -> Actions -> Runners -> New self-hosted runner)."
++  exit 1
++fi
++
++# 1. Binaries (idempotent — re-download after a sandbox reset).
++if [ ! -x "$RUNNER_HOME/config.sh" ]; then
++  log "downloading actions-runner-linux-x64 v${RUNNER_VERSION}…"
++  mkdir -p "$RUNNER_HOME"
++  curl -sL --max-time 540 -o /tmp/actions-runner.tar.gz \
++    "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz"
++  tar -xzf /tmp/actions-runner.tar.gz -C "$RUNNER_HOME"
++  log "binaries extracted to $RUNNER_HOME"
++fi
++
++# 2. Configure (replace any stale registration of the same name).
++cd "$RUNNER_HOME"
++if [ -f ".runner" ]; then
++  log "runner already configured — de-registering stale copy first"
++  ./config.sh remove --token "$TOKEN" --url "$REPO_URL" || true
++fi
++log "configuring runner '$RUNNER_NAME' with labels: $LABELS"
++./config.sh --url "$REPO_URL" --token "$TOKEN" --name "$RUNNER_NAME" \
++  --labels "$LABELS" --unattended --replace --work /home/z/actions-runner/_work
++
++# 3. Run (foreground; wrap with setsid for background sessions).
++log "starting runner listener…"
++exec ./run.sh
+diff --git a/scripts/verify/browser-pass/shots.mjs b/scripts/verify/browser-pass/shots.mjs
+index d14500c..24f72ac 100644
+--- a/scripts/verify/browser-pass/shots.mjs
++++ b/scripts/verify/browser-pass/shots.mjs
+@@ -265,6 +265,12 @@ async function main() {
+       '--no-default-browser-check',
+       '--disable-gpu',
+       '--disable-extensions',
++      // Constrained containers ship a 64M /dev/shm; without these flags the
++      // renderer OOM-crashes after the first route and every later
++      // Runtime.evaluate hangs until the 30s CDP timeout. Both flags are
++      // standard for CI containers and no-ops on runner-sized machines.
++      '--disable-dev-shm-usage',
++      '--no-sandbox',
+       '--hide-scrollbars',
+       '--window-size=1440,1024',
+       'about:blank',
