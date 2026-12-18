@@ -47,6 +47,7 @@ import {
   type SectionRow,
   type YearsPayload,
 } from '@/components/registrar/types';
+import { StudentImport } from './StudentImport';
 
 type Tab = 'roster' | 'add' | 'stats' | 'masterlist';
 
@@ -344,8 +345,9 @@ const MOVES: Array<{ status: string; label: string; icon: IconName }> = [
   { status: 'GRADUATED', label: 'Mark as graduated', icon: 'checkCircle' },
 ];
 
-/** /registrar/enrollment — assign to sections, batch enrol, move status, run
- * the season (periods / stats / masterlist / promote) — C9/C10, item #7. */
+/** /registrar/enrollment — assign to sections, batch enrol, import a CSV of
+ * new learners, move status, run the season (periods / stats / masterlist /
+ * promote) — C9/C10/C13, items #7/#14. */
 export function EnrollmentConsole() {
   const { user } = useSession();
   // RBAC (Wave 3): PRINCIPAL/DEAN read the console but never move it — the API
@@ -395,6 +397,8 @@ export function EnrollmentConsole() {
   const [promotePreview, setPromotePreview] = useState<PromotePreview | null>(null);
   const [promoteBusy, setPromoteBusy] = useState(false);
   const [periodReloadKey, setPeriodReloadKey] = useState(0);
+  // WP-E bulk import (C13, item #14): the Add-learners tab's paste-CSV wizard.
+  const [importOpen, setImportOpen] = useState(false);
 
   // The promote preview's skipped rows must never print raw student UUIDs.
   // Resolve them against the data this console already loaded — the roster
@@ -834,6 +838,19 @@ export function EnrollmentConsole() {
     }
   }
 
+  /** Reload every feed the import touches: the roster, the candidate pool and
+   * the section fill counts (imported rows consume seats). */
+  async function refreshAfterImport() {
+    if (sectionId) await refreshRoster(sectionId);
+    await refreshCandidates(yearId, debounced);
+    const rows = await api<SectionRow[]>(`/academic/sections?academicYearId=${yearId}`);
+    setSections(rows);
+    setSectionId((current) =>
+      rows.some((row) => row.id === current) ? current : (rows[0]?.id ?? ''),
+    );
+    setNote('Import finished — class lists and section counts are refreshed.');
+  }
+
   /* --------------------------------- render --------------------------------- */
 
   if (loading) {
@@ -1228,6 +1245,14 @@ export function EnrollmentConsole() {
                 label="Override section capacity"
               />
             </div>
+            {/* WP-E bulk import (C13): brand-new learners are not candidates —
+                they exist nowhere yet, so the candidate picker cannot seat
+                them. The paste-CSV wizard creates Person+Student+Enrollment in
+                one audited pass; this button opens it. */}
+            <Button variant="secondary" onClick={() => setImportOpen(true)}>
+              <Icon name="upload" className="h-4 w-4" />
+              Import CSV
+            </Button>
             <Button disabled={picked.length === 0} loading={busy} onClick={enrollPicked}>
               <Icon name="plus" className="h-4 w-4" />
               Enrol {picked.length || ''} selected
@@ -1470,6 +1495,26 @@ export function EnrollmentConsole() {
           setNote(`${name} created as a draft — open it when enrollment is ready.`);
         }}
       />
+
+      {/* --------------------------- bulk import wizard --------------------------- */}
+      {canWrite && (
+        <StudentImport
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          academicYearId={yearId}
+          academicYearCode={yearCode}
+          sections={sections.map((row) => ({
+            id: row.id,
+            name: row.name,
+            gradeLevel: row.gradeLevel,
+            enrolled: row.enrolled,
+            capacity: row.capacity,
+          }))}
+          onImported={() => {
+            void refreshAfterImport();
+          }}
+        />
+      )}
 
       {/* ---------------------------- promote wizard ----------------------------- */}
       <Modal
