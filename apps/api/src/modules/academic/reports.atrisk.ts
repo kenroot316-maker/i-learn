@@ -3,7 +3,6 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
 import { withTenant } from '../../common/with-tenant';
 import { manilaMonthWindow, today } from './academic.util';
-import { rosterName } from './reports.service'
 
 /**
  * Track C C-b — the registrar/principal at-risk watchlist (early warning),
@@ -154,6 +153,21 @@ function latestTerm(terms: TermLite[]): TermLite | null {
         b.startsAt.getTime() - a.startsAt.getTime() || b.endsAt.getTime() - a.endsAt.getTime(),
     )[0] ?? null
   );
+}
+
+/**
+ * 'LastName, FirstName MiddleName' — the roster form DepEd forms print.
+ * Byte-identical to reports.service.ts's private rosterName: duplicated here
+ * deliberately (that file is 1,200+ lines, and reproducing it to export one
+ * word is not worth its re-review; consolidation is the named follow-up if a
+ * third caller appears).
+ */
+function rosterName(person: {
+  firstName: string;
+  lastName: string;
+  middleName: string | null;
+}): string {
+  return [person.lastName, person.firstName, person.middleName].filter(Boolean).join(', ');
 }
 
 @Injectable()
