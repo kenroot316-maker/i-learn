@@ -49,8 +49,9 @@ import {
   type SessionRow,
   type StaffDayPayload,
 } from '@/components/attendance/types';
+import { IdCardsTab } from '@/components/admin/attendance/IdCardsTab';
 
-type View = 'sessions' | 'staff' | 'ledger';
+type View = 'sessions' | 'staff' | 'ledger' | 'cards';
 
 /** Seven days back is the default ledger window, matching the API's own default. */
 function weekAgoIso(): string {
@@ -64,11 +65,13 @@ function weekAgoIso(): string {
 /**
  * /admin/attendance — oversight of the scan station.
  *
- * Three questions, one per tab, in the order leadership actually asks them:
+ * Four questions, one per tab, in the order leadership actually asks them:
  *
  *  1. **Sessions** — was roll call taken at all today, and where?
  *  2. **Staff** — who has not timed in?
  *  3. **Ledger** — what did the station read, including what it refused?
+ *  4. **ID cards** — which physical badges resolve, and to whom (item #14, C14;
+ *     the legacy tab, ported — the registry the gate scanner reads from).
  *
  * The ledger tab is the one that answers the complaints. "My badge didn't work
  * at 07:42" is only answerable because refusals are kept and carry the raw ID
@@ -78,6 +81,7 @@ function weekAgoIso(): string {
 export function AdminAttendance() {
   const { hasFeature, activeCampus } = useSession();
   const scanning = hasFeature('attendance.idScan');
+  const activeCampusId = activeCampus?.id ?? '';
 
   const [view, setView] = useState<View>('sessions');
   const [date, setDate] = useState(todayIso());
@@ -94,6 +98,17 @@ export function AdminAttendance() {
   const [openBoard, setOpenBoard] = useState<SessionRow | null>(null);
 
   const load = useCallback(async () => {
+    // No campus selected → nothing tenant-scoped to load (the guard below
+    // renders); this also keeps the Reload button from firing tenantless.
+    if (!activeCampusId) return;
+    // The ID-card tab fetches through IdCardsTab (its own query + reload);
+    // this loader would only flash a skeleton over a tab it does not own.
+    // Still settle the page-level loading flag — on a cold open straight onto
+    // the tab, the shared skeleton branch below would otherwise never clear.
+    if (view === 'cards') {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -113,11 +128,27 @@ export function AdminAttendance() {
     } finally {
       setLoading(false);
     }
-  }, [view, date, ledgerFrom, ledgerTo]);
+  }, [view, date, ledgerFrom, ledgerTo, activeCampusId]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Must precede the feature gate: flags resolve off the ACTIVE campus, so with
+  // none selected every flag reads OFF and the page would wrongly claim the
+  // module is disabled instead of pointing at the campus switcher (legacy
+  // AdminAttendance's fix, carried with the cards-tab mount).
+  if (!activeCampus) {
+    return (
+      <Card>
+        <EmptyState
+          icon="mapPin"
+          title="No campus selected"
+          body="Select a campus in the top-right switcher to view its data."
+        />
+      </Card>
+    );
+  }
 
   if (!scanning) {
     return (
@@ -141,6 +172,7 @@ export function AdminAttendance() {
             { value: 'sessions', label: 'Sessions' },
             { value: 'staff', label: 'Staff' },
             { value: 'ledger', label: 'Scan log' },
+            { value: 'cards', label: 'ID cards' },
           ]}
         />
         <div className="flex flex-wrap items-end gap-3">
@@ -172,6 +204,10 @@ export function AdminAttendance() {
                 Refusals only
               </label>
             </>
+          ) : view === 'cards' ? (
+            // The card registry has no day dimension — its search box lives
+            // inside the tab, and Reload is meaningless there.
+            null
           ) : (
             <Field label="Day">
               <Input
@@ -183,10 +219,12 @@ export function AdminAttendance() {
               />
             </Field>
           )}
-          <Button variant="secondary" onClick={() => void load()} disabled={loading}>
-            <Icon name="refresh" className="h-4 w-4" />
-            Reload
-          </Button>
+          {view !== 'cards' && (
+            <Button variant="secondary" onClick={() => void load()} disabled={loading}>
+              <Icon name="refresh" className="h-4 w-4" />
+              Reload
+            </Button>
+          )}
         </div>
       </div>
 
@@ -206,8 +244,12 @@ export function AdminAttendance() {
         />
       ) : view === 'staff' ? (
         <StaffTab payload={staffDay} />
-      ) : (
+      ) : view === 'ledger' ? (
         <LedgerTab payload={ledger} refusalsOnly={refusalsOnly} />
+      ) : (
+        // The card registry fetches (and arms) on its own — a different
+        // endpoint family from the three payload-driven tabs above.
+        <IdCardsTab />
       )}
 
       <BoardModal session={openBoard} onClose={() => setOpenBoard(null)} />
@@ -503,7 +545,7 @@ function LedgerTab({
  * A session's roster, read once on open.
  *
  * Deliberately not polled: this is a look back at a class that has already been
- * taken, not a live board. The live one is at `/faculty/attendance` and on the
+ * taken, not a live board. The live one is at /faculty/attendance and on the
  * station itself, where someone is actually watching it.
  */
 function BoardModal({ session, onClose }: { session: SessionRow | null; onClose: () => void }) {
