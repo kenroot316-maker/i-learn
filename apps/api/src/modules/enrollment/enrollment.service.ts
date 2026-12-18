@@ -22,6 +22,7 @@ import {
   ImportStudentsDto,
   ListDirectoryDto,
   ListEnrollmentsDto,
+  SaveTransfereeEvaluationDto,
   UpdateEnrollmentDto,
 } from './enrollment.dto';
 import { splitPersonName } from './enrollment.promote';
@@ -66,8 +67,9 @@ interface ImportCommitRow {
 
 /**
  * M3/M6 enrollment slice: assigning learners to sections, batch enrollment,
- * status movement, the registrar student directory, the 360° learner profile
- * and the DepEd SF1 (School Register) roster.
+ * status movement, the registrar student directory, the 360° learner profile,
+ * the DepEd SF1 (School Register) roster, bulk import (C13) and the
+ * transferee credit evaluation (C12).
  *
  * Tenant scoping: every statement runs inside withTenant() so RLS applies.
  * The 360° payload reuses the self-service payload builders in
@@ -364,7 +366,7 @@ export class EnrollmentService {
    *  2. Seat capacity is not checked per import row — the legacy behavior.
    *     Bulk import is an onboarding act that fills a NEW year's sections;
    *     the console's per-seat flows (create/batch/update) enforce capacity,
-   *     and registrator overrides exist there.
+   *     and registrar overrides exist there.
    */
   async importStudents(campusId: string, dto: ImportStudentsDto, caller: AuthUser) {
     const parsed = parseStudentImportCsv(dto.csv);
@@ -690,6 +692,137 @@ export class EnrollmentService {
         data: { guardianId: guardianRow.id, studentId, relationship },
       });
     }
+  }
+
+  /* --------------------- C12: transferee credit evaluation ------------------- */
+
+  /**
+   * GET /enrollment/students/:id/transferee-evaluation — the registrar's
+   * credit-evaluation sheet for one transferee, with its subject lines.
+   * NET-NEW (item #14, C12): the legacy repo noted the feature absent and
+   * this repo had no code either; the design is the honest minimum — one
+   * sheet per learner (edited in place, not stacked), credit lines replaced
+   * wholesale per save, and the COMPLETED signature stamped server-side.
+   */
+  async transfereeEvaluation(campusId: string, studentId: string) {
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const student = await tx.student.findUnique({
+        where: { id: studentId },
+        select: { id: true, person: { select: { firstName: true, lastName: true } } },
+      });
+      if (!student) throw new NotFoundException('Student not found');
+
+      const evaluation = await tx.transfereeEvaluation.findUnique({
+        where: { campusId_studentId: { campusId, studentId } },
+        include: {
+          evaluatedBy: { select: { name: true } },
+          credits: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+      if (!evaluation) return { evaluation: null };
+
+      return {
+        evaluation: {
+          id: evaluation.id,
+          previousSchool: evaluation.previousSchool,
+          status: evaluation.status,
+          notes: evaluation.notes,
+          evaluatedByName: evaluation.evaluatedBy?.name ?? null,
+          evaluatedAt: evaluation.evaluatedAt,
+          updatedAt: evaluation.updatedAt,
+          credits: evaluation.credits.map((credit) => ({
+            id: credit.id,
+            subjectName: credit.subjectName,
+            gradeLevel: credit.gradeLevel,
+            grade: credit.grade,
+            units: credit.units,
+            credited: credit.credited,
+            note: credit.note,
+          })),
+        },
+      };
+    });
+  }
+
+  /**
+   * POST /enrollment/students/:id/transferee-evaluation — save (upsert) the
+   * whole sheet. The registrar submits the evaluation as one document; credit
+   * lines are replaced wholesale inside the same tenant transaction so a
+   * partial save can never half-exist. COMPLETED stamps the signature
+   * (evaluatedBy/evaluatedAt); PENDING clears it — a sheet back in draft is
+   * not a signed sheet, and the record must not claim otherwise.
+   */
+  async saveTransfereeEvaluation(
+    campusId: string,
+    studentId: string,
+    dto: SaveTransfereeEvaluationDto,
+    caller: AuthUser,
+  ) {
+    const result = await withTenant(this.prisma, campusId, async (tx) => {
+      const student = await tx.student.findUnique({
+        where: { id: studentId },
+        select: { id: true },
+      });
+      if (!student) throw new NotFoundException('Student not found');
+
+      const completed = dto.status === 'COMPLETED';
+      const evaluation = await tx.transfereeEvaluation.upsert({
+        where: { campusId_studentId: { campusId, studentId } },
+        create: {
+          campusId,
+          studentId,
+          previousSchool: dto.previousSchool,
+          status: dto.status,
+          notes: dto.notes ?? null,
+          evaluatedById: completed ? caller.sub : null,
+          evaluatedAt: completed ? new Date() : null,
+        },
+        update: {
+          previousSchool: dto.previousSchool,
+          status: dto.status,
+          notes: dto.notes ?? null,
+          evaluatedById: completed ? caller.sub : null,
+          evaluatedAt: completed ? new Date() : null,
+        },
+        select: { id: true, status: true },
+      });
+
+      // The sheet is one document: replace its lines wholesale. Any partial
+      // save would otherwise read as an evaluation the registrar never signed.
+      await tx.transfereeCredit.deleteMany({ where: { evaluationId: evaluation.id } });
+      if (dto.credits.length > 0) {
+        await tx.transfereeCredit.createMany({
+          data: dto.credits.map((credit) => ({
+            campusId,
+            evaluationId: evaluation.id,
+            subjectName: credit.subjectName,
+            gradeLevel: credit.gradeLevel ?? null,
+            grade: credit.grade ?? null,
+            units: credit.units ?? null,
+            credited: credit.credited ?? false,
+            note: credit.note ?? null,
+          })),
+        });
+      }
+
+      return { id: evaluation.id, status: evaluation.status };
+    });
+
+    await this.record(
+      campusId,
+      caller,
+      'enrollment.transferee_evaluation_saved',
+      'TransfereeEvaluation',
+      result.id,
+      {
+        studentId,
+        status: result.status,
+        previousSchool: dto.previousSchool,
+        creditLines: dto.credits.length,
+        creditedLines: dto.credits.filter((credit) => credit.credited).length,
+      },
+    );
+    return result;
   }
 
   async update(campusId: string, id: string, dto: UpdateEnrollmentDto, caller: AuthUser) {
