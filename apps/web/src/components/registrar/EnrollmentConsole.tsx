@@ -14,6 +14,7 @@ import {
   Field,
   IconButton,
   Input,
+  Menu,
   Modal,
   ProgressBar,
   Select,
@@ -1028,7 +1029,6 @@ export function EnrollmentConsole() {
           <IconButton
             icon="x"
             label="Dismiss note"
-            size="sm"
             onClick={() => setNote(null)}
             className="ml-auto shrink-0"
           />
@@ -1166,11 +1166,43 @@ export function EnrollmentConsole() {
                       </TD>
                       <TD className="text-ink-2">{row.academicYear.code}</TD>
                       <TD align="right">
-                        {canWrite && (
-                          <div className="flex justify-end">
-                            <Menu-free-actions row={row} />
-                          </div>
-                        )}
+                        <div className="flex justify-end">
+                          {canWrite ? (
+                            <Menu
+                              items={[
+                                ...MOVES.filter((move) => move.status !== row.status).map(
+                                  (move) => ({
+                                    label: move.label,
+                                    icon: move.icon,
+                                    danger: move.status !== 'ENROLLED',
+                                    onSelect: () => {
+                                      setNote(null);
+                                      setPending({ row, status: move.status });
+                                    },
+                                  }),
+                                ),
+                                {
+                                  label: 'Move to another section',
+                                  icon: 'arrowRight' as const,
+                                  onSelect: () => {
+                                    setMoving(row);
+                                    setMoveTo('');
+                                  },
+                                },
+                              ]}
+                            >
+                              <IconButton
+                                icon="moreVertical"
+                                label={`Actions for ${row.student.name}`}
+                              />
+                            </Menu>
+                          ) : (
+                            // ink-4: a decorative "no actions" marker — the
+                            // role is read-only here, and an empty action
+                            // column would look like missing data.
+                            <span className="text-ink-4">—</span>
+                          )}
+                        </div>
                       </TD>
                     </TR>
                   ))}
@@ -1627,21 +1659,6 @@ export function EnrollmentConsole() {
       </Modal>
     </>
   );
-}
-
-/** The roster's per-row actions (status moves + section re-assignment). Only
- * rendered for write roles — read-only leadership gets a plain table. */
-function RosterRowActions({
-  row,
-  onStatus,
-  onMove,
-}: {
-  row: EnrollmentRow;
-  onStatus: (row: EnrollmentRow, status: string) => void;
-  onMove: (row: EnrollmentRow) => void;
-}) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  return null;
 }
 
 /* ------------------------------ stats panel --------------------------------- */
