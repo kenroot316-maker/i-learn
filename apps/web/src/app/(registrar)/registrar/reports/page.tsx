@@ -19,8 +19,11 @@ export default function RegistrarReportsPage() {
         <HonorsCard />
       </div>
       {/* Track C C-b early-warning watchlist (item #13) — the registrar's
-          at-risk card with its CSV twin, beside the honors sheet it sits
-          beside in legacy. */}
+          at-risk card with its CSV twin. MOUNT ADAPTATION (named in
+          ITEM-13-AT-RISK-EARLY-WARNING.md): legacy puts this card on the
+          registrar home panel, above the quick actions; here it lives beside
+          the honors sheet on the reports desk, where this repo keeps the
+          section-scoped academic watchlists. */}
       <div className="mt-6">
         <AtRiskCard />
       </div>
