@@ -7,7 +7,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../common/prisma.service';
 import { withTenant } from '../../common/with-tenant';
-import { isoDay, manilaDayOf, manilaMonthWindow, today } from './academic.util';
+import { isoDay, manilaDayOf, manilaMonthWindow } from './academic.util';
 
 /**
  * Campus Pulse (Phase-3 M14-lite) — the one-screen aggregate the Principal /
@@ -106,13 +106,19 @@ export interface MonthPoint {
  * Bucket confirmed payments into the last `months` Manila calendar months
  * (oldest → newest, current month last). Grouping uses the MANILA day of
  * paidAt — never the raw instant — matching the finance overview's windows.
+ *
+ * Test-health repair (item #10 verification): the injected `now` is now
+ * actually honored — legacy's body read the real clock (`today()`) while its
+ * own signature and spec pass an injectable now, so the buckets drifted out
+ * of the spec's pinned window as the calendar advanced (2026-09/10 → 11/12).
+ * Same fix legacy needs; the port does not enshrine the latent defect.
  */
 export function monthlyCollections(
   payments: Array<{ amount: number; paidAt: Date }>,
   months: number,
   now: Date = new Date(),
 ): MonthPoint[] {
-  const ref = today();
+  const ref = manilaDayOf(now);
   const buckets: Array<{ label: string; start: Date; end: Date }> = [];
   for (let back = months - 1; back >= 0; back -= 1) {
     const first = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() - back, 1));
@@ -140,10 +146,23 @@ export function monthlyCollections(
 export class CampusPulseService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async pulse(campusId: string, windowDays = 30, financeMonths = 6) {
+  /**
+   * The one-screen leadership aggregate: per-level enrollment health, the
+   * attendance trend over `windowDays`, the last `financeMonths` Manila
+   * collection buckets plus receivables, and the DO 8 s.2015 final-grade
+   * distribution — all inside one withTenant transaction.
+   *
+   * Test-health repair (item #10 verification): `pulse()` now takes an
+   * injectable `now` (production keeps the real-clock default) and
+   * `monthlyCollections` actually honors the `now` its signature already
+   * claimed — legacy's bodies read the real clock while their signatures and
+   * specs pass pinned instants, so the pins drifted out of the windows as the
+   * calendar advanced (2026-09/10 → 11/12). Same fixes legacy needs; the port
+   * does not enshrine the latent defects.
+   */
+  async pulse(campusId: string, windowDays = 30, financeMonths = 6, now: Date = new Date()) {
     return withTenant(this.prisma, campusId, async (tx) => {
-      const now = new Date();
-      const ref = today();
+      const ref = manilaDayOf(now);
 
       // ── Active academic year (same resolution as the academic overview) ──
       const years = await tx.academicYear.findMany({ orderBy: { startsAt: 'desc' } });

@@ -175,7 +175,7 @@ describe('CampusPulseService.pulse — the wire contract', () => {
         findMany: async () => [{ transmuted: 92 }, { transmuted: 88 }, { transmuted: 74 }, { transmuted: 75 }],
       },
     });
-    const pulse = await svc.pulse(CAMPUS_ID);
+    const pulse = await svc.pulse(CAMPUS_ID, undefined, undefined, new Date('2026-10-15T04:00:00.000Z'));
     expect(pulse.attendance.series).toHaveLength(1);
     expect(pulse.attendance.series[0]).toMatchObject({ date: '2026-10-19', present: 30, marked: 35, rate: 85.7 });
     expect(pulse.finance.months.at(-1)?.collected).toBe(1200);
