@@ -9,6 +9,7 @@ import {
   IsInt,
   IsISO8601,
   IsNotEmpty,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -328,4 +329,80 @@ export class ImportStudentsDto {
   @IsOptional()
   @IsString()
   defaultSectionId?: string;
+}
+
+/* ─────────────────────── C12: transferee credit evaluation ────────────────── */
+
+/**
+ * One subject line of the evaluation sheet (item #14, C12 — NET-NEW: absent on
+ * both sides; the shape below is the honest minimum a registrar needs — the
+ * subject as the prior school named it, what grade was presented, college
+ * units when applicable, and the credited decision with its reason).
+ */
+export class TransfereeCreditInput {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  subjectName!: string;
+
+  /** Prior grade level the subject was taken at (free text). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  gradeLevel?: string;
+
+  /** Grade/rating presented (free text — prior schools' scales differ). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  grade?: string;
+
+  /** College units credited (nullable — Basic Ed credits are unit-less). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(12)
+  units?: number;
+
+  /** Whether the credit was granted toward this campus's program. */
+  @IsOptional()
+  @IsBoolean()
+  credited?: boolean;
+
+  /** Registrar's reason when NOT credited (e.g. "below the 75 bar"). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(280)
+  note?: string;
+}
+
+export const TRANSFEREREE_EVALUATION_STATUSES = ['PENDING', 'COMPLETED'] as const;
+
+/**
+ * The whole evaluation sheet, submitted as one document (item #14, C12).
+ * The service replaces the credit lines wholesale inside one tenant
+ * transaction — a partial save can never half-exist.
+ */
+export class SaveTransfereeEvaluationDto {
+  /** The school the credits are presented from. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  previousSchool!: string;
+
+  /** PENDING (being worked on) | COMPLETED (signed off — stamps the signature). */
+  @IsIn(TRANSFEREREE_EVALUATION_STATUSES)
+  status!: (typeof TRANSFEREREE_EVALUATION_STATUSES)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+
+  @IsArray()
+  @ArrayMaxSize(60)
+  @ValidateNested({ each: true })
+  @Type(() => TransfereeCreditInput)
+  credits!: TransfereeCreditInput[];
 }
