@@ -300,3 +300,32 @@ export class PromoteDto {
   @Type(() => PromoteRulesDto)
   rules?: PromoteRulesDto;
 }
+
+/* ───────────────────────────── WP-E: bulk import ──────────────────────────── */
+
+/**
+ * Bulk student import — pasted CSV, dry-run first. The per-row grammar
+ * (last_name, first_name, middle_name?, sex, birthdate, grade_level,
+ * section_name?) lives in enrollment.import-parser.ts; this DTO is only the
+ * envelope. `defaultSectionId` receives rows whose section_name is blank or
+ * matched nothing within the academic year. Ported verbatim from the legacy
+ * ImportStudentsDto (item #14, C13).
+ */
+export class ImportStudentsDto {
+  @IsString()
+  @IsNotEmpty()
+  csv!: string;
+
+  @IsBoolean()
+  dryRun!: boolean;
+
+  /** The school year the rows enroll INTO. */
+  @IsString()
+  @IsNotEmpty()
+  academicYearId!: string;
+
+  /** Fallback section (within academicYearId) for rows without a resolvable section_name. */
+  @IsOptional()
+  @IsString()
+  defaultSectionId?: string;
+}
