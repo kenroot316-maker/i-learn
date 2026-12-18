@@ -120,8 +120,17 @@ BEGIN
     'Department',
     'Course',
     'ClassOfficer',
+    -- Outbound outreach (Track A, item #11 H2): the campus template store and
+    -- the authored-batch delivery log. All three carry campusId and take the
+    -- standard pattern. OutboundMessage's batchId is a PLAIN string (no FK) —
+    -- RLS is the only tenant boundary the delivery ledger has, by the same
+    -- convention as the plain-string governance tables above. OutboundBatch
+    -- keeps the last QUEUED depth of the whole tenant honest per campus.
+    'NotificationTemplate',
+    'OutboundBatch',
+    'OutboundMessage',
     'Notification'
-  ]LOOP
+  ] LOOP
     EXECUTE format('ALTER TABLE "%s" ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE "%s" FORCE ROW LEVEL SECURITY', t);
     EXECUTE format('DROP POLICY IF EXISTS %I ON "%s"', t || '_tenant_isolation', t);
