@@ -129,6 +129,14 @@ BEGIN
     'NotificationTemplate',
     'OutboundBatch',
     'OutboundMessage',
+    -- Item #14 (C14/C12): the NFC card registry behind gate scanning (C14)
+    -- and the registrar's transferee credit evaluation (C12). All three carry
+    -- campusId and take the standard pattern; RLS is the only tenant boundary
+    -- they need — the service-level facts (oversight-ring writes on cards,
+    -- one sheet per learner on evaluations) sit behind it, never instead of it.
+    'IdCard',
+    'TransfereeEvaluation',
+    'TransfereeCredit',
     'Notification'
   ] LOOP
     EXECUTE format('ALTER TABLE "%s" ENABLE ROW LEVEL SECURITY', t);
