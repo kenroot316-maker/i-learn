@@ -303,6 +303,16 @@ function UserMenu() {
         </div>
         <div className="p-1.5">
           <Link
+            href="/settings"
+            onClick={() =>
+              (document.activeElement as HTMLElement)?.closest('details')?.removeAttribute('open')
+            }
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-surface"
+          >
+            <Icon name="gear" className="h-4 w-4" />
+            Settings
+          </Link>
+          <Link
             href="/account"
             onClick={() =>
               (document.activeElement as HTMLElement)?.closest('details')?.removeAttribute('open')
@@ -452,7 +462,7 @@ export function PageHeader({
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         <h1 className="text-[28px] font-semibold tracking-tight text-ink">{title}</h1>
-        {sub && <p className="mt-1 text-[15px] text-ink-2">{sub}</p>}
+        {sub && <p className="mt-1 text-[15px] text-ink-2">{sub}</p>
       </div>
       {/* `min-w-0 flex-wrap`, not `shrink-0`: this row already wraps, but the action
           group itself did not, so a header with five buttons (measured 493px on
