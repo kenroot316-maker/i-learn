@@ -102,10 +102,34 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Campuses & features', href: '/admin/campuses', icon: 'mapPin' },
         { label: 'Users', href: '/admin/users', icon: 'users' },
         {
+          label: 'Learners (all campuses)',
+          href: '/admin/learners',
+          icon: 'graduationCap',
+          // Item #9: the cross-campus learner directory + campus transfer is a
+          // network-owner view — the API 403s everyone else.
+          roles: ['SUPER_ADMIN'],
+        },
+        {
+          label: 'Organizations',
+          href: '/admin/organizations',
+          icon: 'briefcase',
+          roles: ['SUPER_ADMIN'], // multi-org management is a network-owner view (item #10)
+        },
+        {
           label: 'Network',
           href: '/admin/network',
           icon: 'building',
           roles: ['SUPER_ADMIN', 'HR_OFFICER'], // network-scoped: campus admins get 403 here
+        },
+        {
+          // §5.5 (item #9): the cross-campus OPERATIONS comparison — running
+          // state (learners on roll, faculty, week attendance, outstanding vs
+          // collected, unread inbox) against /admin/network's seat-fill view.
+          // SUPER_ADMIN only: the API's RolesGuard 403s every other role.
+          label: 'Network ops',
+          href: '/admin/network-overview',
+          icon: 'chartBar',
+          roles: ['SUPER_ADMIN'],
         },
       ],
     },
@@ -197,7 +221,14 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
     },
     {
       heading: 'Communication',
-      items: [{ label: 'Announcements', href: '/registrar/announcements', icon: 'megaphone' }],
+      items: [
+        { label: 'Announcements', href: '/registrar/announcements', icon: 'megaphone' },
+        // Track A (item #11 H2): the authored SMS/email/in-app parent
+        // outreach console — compose, delivery log, templates. The API's
+        // sender ring (SUPER_ADMIN/CAMPUS_ADMIN/REGISTRAR/ACCOUNTING) gates
+        // it; the sidebar shows it to the campus-office roles that land here.
+        { label: 'Outreach', href: '/registrar/outreach', icon: 'send', roles: ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'REGISTRAR', 'ACCOUNTING'] },
+      ],
     },
     {
       heading: 'Campus life',
@@ -247,6 +278,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Schedule', href: '/student/schedule', icon: 'calendar' },
         { label: 'Grades', href: '/student/grades', icon: 'chartBar' },
         { label: 'Attendance', href: '/student/attendance', icon: 'checkCircle' },
+        { label: 'Excuse letters', href: '/student/excuse', icon: 'mail' },
         { label: 'Tasks', href: '/student/tasks', icon: 'clipboardCheck', feature: 'tasks' },
       ],
     },
@@ -274,6 +306,7 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       items: [
         { label: 'Overview', href: '/parent', icon: 'grid' },
         { label: 'My children', href: '/parent/children', icon: 'users' },
+        { label: 'Fees', href: '/parent/fees', icon: 'docText' },
         { label: 'Payments', href: '/parent/payments', icon: 'creditCard' },
       ],
     },
@@ -293,6 +326,11 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Fee charges', href: '/finance/assessments', icon: 'clipboard' },
         { label: 'Payments', href: '/finance/payments', icon: 'wallet' },
         { label: 'Fee structure', href: '/finance/fees', icon: 'list' },
+        // Track B §3 (G2/G3): the scheme menu families pick at assessment
+        // time — installment schedules generate from it — and the discount
+        // definitions assessments snapshot at issue time.
+        { label: 'Payment plans', href: '/finance/plans', icon: 'calendar' },
+        { label: 'Discounts', href: '/finance/discounts', icon: 'banknote' },
       ],
     },
     {

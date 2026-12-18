@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -18,6 +19,7 @@ import { Roles } from '../auth/roles.decorator';
 import {
   MarkAttendanceDto,
   OpenSessionDto,
+  RegisterCardDto,
   RosterQueryDto,
   ScanDto,
   ScanLogQueryDto,
@@ -71,6 +73,9 @@ const ATTENDANCE_OVERSIGHT: Role[] = [
  * Phase 2 adds the scan station: roll-call sessions, the scan hot path, the
  * ledger, and staff attendance. Opening a session carries the same ownership
  * rule as the sheet; scanning into an already-open one does not, on purpose.
+ * The NFC ID-card registry (item #14, C14) rides the same rings as the legacy
+ * module: reads ATTENDANCE_READ, the gate resolve ATTENDANCE_SCAN, and
+ * issue/revoke ATTENDANCE_OVERSIGHT (create/delete symmetry).
  */
 @Controller('attendance')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -196,5 +201,44 @@ export class AttendanceController {
   @Roles(...ATTENDANCE_OVERSIGHT)
   staffDay(@Query('date') date: string) {
     return this.sessions.staffDay(requireTenantCampusId(), date);
+  }
+
+  /* ------------------------------ NFC ID cards ------------------------------ */
+  /* The registry behind native NFC gate scanning (Android app only — browsers */
+  /* cannot reach NFC). Lookup-only by design: resolve maps a UID onto a       */
+  /* student, and the scan itself still rides the dedup'd scan pipeline.       */
+
+  /** Register or re-issue a physical card onto a student (registrar's desk).
+   * OVERSIGHT, matching revoke below and the IdCardsTab UI ring — issuing and
+   * revoking are the same trust level (create/delete symmetry,
+   * tightened 2026-10-29). */
+  @Post('cards')
+  @Roles(...ATTENDANCE_OVERSIGHT)
+  registerCard(@Body() dto: RegisterCardDto) {
+    return this.scans.registerCard(requireTenantCampusId(), dto);
+  }
+
+  /** The registry — search by card UID or student name. */
+  @Get('cards')
+  @Roles(...ATTENDANCE_READ)
+  listCards(@Query('query') query?: string) {
+    return this.scans.listCards(requireTenantCampusId(), query);
+  }
+
+  /** The gate lookup the Android app calls after reading a card's UID. */
+  @Get('cards/resolve/:cardUid')
+  @Roles(...ATTENDANCE_SCAN)
+  resolveCard(@Param('cardUid') cardUid: string) {
+    return this.scans.resolveCard(requireTenantCampusId(), cardUid);
+  }
+
+  /** Revoke a lost card. OVERSIGHT, not the broader WRITE ring: issuing and
+   * revoking are the same trust level (the UI's CARD_WRITE_ROLES already says
+   * so) — a faculty scanner-holder must not be able to kill another desk's
+   * card records (create/delete symmetry, found 2026-10-29). */
+  @Delete('cards/:id')
+  @Roles(...ATTENDANCE_OVERSIGHT)
+  revokeCard(@Param('id') id: string) {
+    return this.scans.revokeCard(requireTenantCampusId(), id);
   }
 }

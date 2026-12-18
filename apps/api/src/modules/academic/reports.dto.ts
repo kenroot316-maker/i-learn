@@ -108,3 +108,19 @@ export class HonorsQueryDto {
   @IsNotEmpty()
   academicYearId!: string;
 }
+
+/**
+ * At-risk watchlist (Track C C-b) — one section, optional term-basis
+ * override. The JSON route and its `.csv` twin share this dto/query pairing.
+ */
+export class AtRiskQueryDto {
+  @IsString()
+  @IsNotEmpty()
+  sectionId!: string;
+
+  /** Overrides the basis term; the honesty flag still computes from rows. */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  termId?: string;
+}
