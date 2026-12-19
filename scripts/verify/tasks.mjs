@@ -697,6 +697,28 @@ async function main() {
 
   section('9. A timed quiz computes the clock and marks itself');
 
+  // Online quizzes are a separately gated surface: assignments remain usable
+  // when the campus has Tasks enabled but has not enabled quizzes.
+  sql(hrMain,
+    `UPDATE "Campus" SET "featureFlags" = jsonb_set("featureFlags", '{tasks,onlineQuizzes}', 'false') WHERE id = '${hrMain}'`);
+  try {
+    const disabledQuiz = await call(faculty.token, '/tasks', {
+      method: 'POST',
+      body: taskBody({
+        loadId: ctx.loads['PRECAL-11'],
+        kind: 'QUIZ',
+        title: 'Must be refused while online quizzes are disabled',
+        component: 'QA',
+        submissionMode: 'ONLINE',
+        maxScore: 5,
+      }),
+    });
+    checkEq('online quiz creation is refused when its sub-feature is off', disabledQuiz.status, 403);
+  } finally {
+    sql(hrMain,
+      `UPDATE "Campus" SET "featureFlags" = jsonb_set("featureFlags", '{tasks,onlineQuizzes}', 'true') WHERE id = '${hrMain}'`);
+  }
+
   const quizCreate = await call(faculty.token, '/tasks', {
     method: 'POST',
     body: taskBody({
@@ -911,6 +933,15 @@ async function main() {
     JSON.stringify(picker.body));
   checkEq('and there are three of them', picker.body.length, 3);
 
+  sql(hrMain,
+    `UPDATE "Campus" SET "featureFlags" = jsonb_set("featureFlags", '{tasks,analytics}', 'false') WHERE id = '${hrMain}'`);
+  try {
+    const analyticsDisabled = await call(faculty.token, `/tasks/${ctx.seeded.quiz.id}/analytics`);
+    checkEq('analytics is refused when its sub-feature is off', analyticsDisabled.status, 403);
+  } finally {
+    sql(hrMain,
+      `UPDATE "Campus" SET "featureFlags" = jsonb_set("featureFlags", '{tasks,analytics}', 'true') WHERE id = '${hrMain}'`);
+  }
   const analyticsGate = await call(faculty.token, `/tasks/${ctx.seeded.quiz.id}/analytics`);
   checkEq('analytics is on for this campus, so the route answers', analyticsGate.status, 200);
 
