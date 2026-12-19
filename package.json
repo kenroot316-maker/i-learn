@@ -2,7 +2,7 @@
   "name": "i-learn",
   "version": "0.1.0",
   "private": true,
-  "description": "I-LEARN — independent cloud-based school management platform for Philippine schools.",
+  "description": "I-LEARN \u2014 independent cloud-based school management platform for Philippine schools.",
   "workspaces": [
     "packages/*",
     "apps/*"
@@ -17,6 +17,7 @@
     "test": "npm run test -w apps/api",
     "db:push": "npm run db:push -w apps/api",
     "db:seed": "npm run db:seed -w apps/api",
+    "db:seed:accounts": "npm run db:seed:accounts -w apps/api",
     "db:rls": "node scripts/db/apply-rls.mjs"
   },
   "devDependencies": {

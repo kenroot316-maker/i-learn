@@ -2,7 +2,7 @@
   "name": "@aass/api",
   "version": "0.1.0",
   "private": true,
-  "description": "AASS API — NestJS modular monolith (M1/M2/M3-slice implemented; M4–M14 land per docs/06 phases).",
+  "description": "AASS API \u2014 NestJS modular monolith (M1/M2/M3-slice implemented; M4\u2013M14 land per docs/06 phases).",
   "scripts": {
     "build": "prisma generate && node ../../scripts/build-shared.js && nest build",
     "dev": "nest start --watch",
@@ -11,6 +11,7 @@
     "test": "jest",
     "db:push": "node ../../scripts/db/push-safe.mjs",
     "db:seed": "node ../../scripts/db/seed-safe.mjs",
+    "db:seed:accounts": "node ../../scripts/db/seed-accounts-safe.mjs",
     "postinstall": "prisma generate"
   },
   "prisma": {
