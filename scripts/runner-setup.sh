@@ -27,7 +27,7 @@ set -euo pipefail
 REPO_URL="https://github.com/kenroot316-maker/i-learn"
 RUNNER_DIR="${RUNNER_DIR:-$HOME/actions-runner}"
 RUNNER_NAME="${RUNNER_NAME:-zai-sandbox-runner}"
-RUNNER_VERSION="2.325.0"
+RUNNER_VERSION="2.329.0"
 
 TOKEN="${RUNNER_TOKEN:-${1:-}}"
 if [ -z "$TOKEN" ]; then
