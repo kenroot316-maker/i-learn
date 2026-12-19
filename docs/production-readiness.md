@@ -1,6 +1,6 @@
 # I-LEARN production readiness and operations
 
-**Last verified:** 2026-11-18 (UTC)
+**Last verified:** 2026-12-16 (UTC)
 **Production repository:** [kenroot316-maker/i-learn](https://github.com/kenroot316-maker/i-learn)
 **Production frontend:** [https://i-learn-ten.vercel.app](https://i-learn-ten.vercel.app)
 **Production API:** [https://i-learn-api.vercel.app](https://i-learn-api.vercel.app)
@@ -9,7 +9,7 @@ This document supersedes the earlier AASS deployment checklist for the current I
 
 ## 1. Current production release
 
-The latest verified production deployment was built from main commit `489ccc382294ec666b747d5f0327ba86b55bed4f`.
+The currently inspected production frontend deployment was built from main commit `83dcd51b877ce530638f7bef2b1e2909d6461328` (deployment `dpl_2H7AAuC6gCbrJwQnDzUsjjyswBSv`, READY, created 2026-12-15). The earlier API deployment identifiers below are historical until independently rechecked; do not treat them as the current API release.
 
 | Service | Production deployment | State |
 |---|---|---|
@@ -29,15 +29,11 @@ The production API health endpoint returned **HTTP 200**, `status=ok`, and `db=u
 
 ## 2. Build, tests, and dependency security
 
-The CI pipeline on the API runtime-hardening change completed successfully:
+Historical CI baseline (API runtime-hardening change): Node.js 22 install, production dependency audit, workspace typecheck, **26 API test suites / 411 tests**, and shared/API/web production builds passed in that earlier run. Its all-dependency audit reported 48 high and 0 critical advisories; the production-only audit gate passed. Treat those results as historical, not as validation of the current production commit.
 
-- Node.js 22 workspace install.
-- Production dependency audit gate: `npm audit --omit=dev --audit-level=high`.
-- Typecheck for all workspaces.
-- API unit tests: **26 suites, 411 tests passed**.
-- Shared package, Nest API, and Next.js production builds.
+**Current CI status checked 2026-12-16:** the latest run associated with production commit `83dcd51` (run #1872) failed in the first `Typecheck, API tests, and production builds` job; run #1873 was cancelled. The feature-parity documentation branch run #1881 and Tasks sub-feature test branch run #1884 also failed in that same first job, and their PostgreSQL/browser integration jobs were skipped. GitHub's job-log download currently returns `BlobNotFound`, and job summaries contain no step details, so the failing step is not yet identified. Do not claim the current branch has passed CI or that the Tasks end-to-end matrix has run successfully. Resolve this CI blocker before merging or deploying.
 
-The all-dependency audit report still found **48 high and 0 critical advisories** in the recorded run. These findings are in the full development/build dependency tree; the production-only audit gate passed. The full audit report is uploaded as a 14-day CI artifact when GitHub Actions retains the artifact. Do not equate a clean production dependency audit with a clean developer toolchain.
+The full audit report is uploaded as a 14-day CI artifact when GitHub Actions retains it. Do not equate a clean production dependency audit with a clean developer toolchain.
 
 Routine Dependabot updates are limited to compatible minor/patch versions. Major framework, ORM, React/Next, or compiler migrations require a dedicated branch, migration notes, and full CI/preview verification. Do not merge major updates just because Dependabot opens a PR.
 
@@ -58,20 +54,18 @@ The application role was verified as a login role with **no superuser, BYPASSRLS
 
 The live database contains 52 public tables. **48 campus-scoped tables have RLS enabled, forced, and one isolation policy each.** Four shared/relationship tables (Campus, Organization, Person, GuardianStudent) do not have direct RLS; the Person/GuardianStudent access path must continue to be guarded by tenant-scoped Student/Guardian resolution. Do not add ad hoc policies to these tables without reviewing every service path and the network-level use cases.
 
-The current live dataset is a deliberate first-run tenant, not a populated demonstration school:
+The current live dataset is a small, partially configured tenant. Counts below were read from the production `i_learn` database on 2026-12-16 using SELECT-only queries:
 
 | Records | Count |
 |---|---:|
 | Organization | 1 |
 | Campus | 1 |
-| Active user | 1 (SUPER_ADMIN) |
-| Students / people | 0 / 0 |
-| Academic years / terms | 0 / 0 |
-| Sections / subjects / enrollments | 0 / 0 |
-| Elections / payments | 0 / 0 |
+| Users | 4 (all roles/statuses; not a claim that all are active) |
+| Students | 4 |
+| Academic years / terms | 1 / 4 |
+| Sections / subjects / teaching loads / enrollments | 1 / 7 / 7 / 4 |
 
-The campus is **Main Campus** under **I-LEARN Network**. Its academic `levelTypes` are currently empty. Do not guess whether it operates JHS, SHS, College, or a combination. Its Standard Elections feature flag is on, but no election or voter roll exists.
-
+The campus is **Main Campus** under **I-LEARN Network**. Its `levelTypes` are `{JHS,SHS,COLLEGE}`. The stored `featureFlags` currently enable Standard Elections only; there is no `tasks` entry. The feature-flag contract fails closed, so Academic Tasks, Online Quizzes, Task Analytics, and Attendance ID Scanning are disabled unless explicitly enabled. These counts and settings replace prior readiness snapshots and were rechecked directly against the production branch.
 ## 4. Feature map and activation status
 
 The application source includes working modules and portals for:
@@ -88,19 +82,21 @@ A source module being present does not mean its campus data, entitlement, extern
 
 | Feature | Current production status |
 |---|---|
-| Main Campus | Exists; no academic levels selected |
-| Academic year and active term | Not configured |
-| Sections, subjects, faculty loads | No records |
-| Student registration and enrollment | No records |
+| Main Campus | Exists; JHS, SHS, and COLLEGE selected |
+| Academic year / terms | 1 academic year and 4 terms exist; active-state selection still requires operational verification |
+| Sections / subjects / teaching loads | 1 / 7 / 7 exist |
+| Students / enrollments | 4 / 4 exist |
 | Admissions public code/windows | No admission code configured |
 | Standard Elections | Feature enabled; no election or voters |
 | Advanced Elections | Not enabled |
-| Tasks / online quizzes | Not enabled |
+| Academic Tasks | Not enabled (`tasks.enabled` absent); faculty/student/parent UI and API modules exist in source |
+| Online Quizzes | Not enabled (`tasks.onlineQuizzes` absent/off) |
+| Task Analytics | Not enabled (`tasks.analytics` absent/off) |
 | Attendance ID scanning | Not enabled |
 | Faith Formation | Off |
 | Live payment gateway | Not connected |
 
-Do not unlock gated modules or generate operational records to make dashboard counts look complete. Configure the school first; then load actual school records through the proper admin workflows.
+Do not unlock gated modules or generate operational records to make dashboard counts look complete. Confirm the academic-year/term state, class assignments, enrollments, faculty ownership and role-specific workflows first. Activate each optional feature only after its readiness checks pass and the owner approves the production change.
 
 ## 5. Payment safety
 
