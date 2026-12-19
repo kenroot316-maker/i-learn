@@ -356,12 +356,16 @@ async function main() {
   check('approval opens the class record and updates request state',
     decision.status === 'APPROVED' && Number(decision.unlocked) > 0);
 
+  // The correction must be a REAL change: the unlock flow ran after the
+  // pre-lock correction already stored WW 83/100, and /grading/scores counts
+  // only changed cells as `saved` — re-posting 83 would be a no-op (saved: 0)
+  // and could never invalidate a sign-off it did not touch.
   const editAfterApproval = requireStatus('faculty can edit the gradebook after approved unlock',
     await call(faculty.token, '/grading/scores', {
       method: 'POST',
       body: {
         loadId: gradeLoadId,
-        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 83, baseScore: 100 }],
+        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 86, baseScore: 100 }],
       },
     }), [201]);
   check('post-approval grade edit saves one corrected cell',
