@@ -55,15 +55,24 @@ if [ -f ".runner" ]; then
   rm -f .runner .credentials .credentials.rsaparams .settings
 fi
 
-# 3. Configure the runner (ephemeral: auto-removes itself after one job
-#    so a reset sandbox never leaves a zombie runner entry on GitHub)
+# 3. Configure the runner. Default: PERSISTENT (stays registered across
+#    jobs within a session). Set RUNNER_EPHEMERAL=1 to auto-remove after
+#    one job. Stale entries from reset sandboxes are cleaned separately
+#    by scripts/runner-cleanup.sh.
+EPHEMERAL_FLAG=""
+if [ -n "${RUNNER_EPHEMERAL:-}" ]; then
+  EPHEMERAL_FLAG="--ephemeral"
+  echo "[setup] Ephemeral mode requested."
+else
+  echo "[setup] Persistent mode (default)."
+fi
 ./config.sh \
   --url "$REPO_URL" \
   --token "$TOKEN" \
   --name "$RUNNER_NAME" \
   --labels "self-hosted,zai-sandbox,Linux,X64" \
   --work "_work" \
-  --ephemeral \
+  $EPHEMERAL_FLAG \
   --unattended \
   --replace
 
