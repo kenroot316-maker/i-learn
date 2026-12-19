@@ -140,7 +140,10 @@ function errText(response) {
 const session = {};
 async function signIn() {
   for (const who of ['faculty', 'faculty2', 'maria', 'campusadmin', 'northadmin', 'pedro']) {
-    session[who] = await login(who);
+    const result = await login(who);
+    // Same normalized shape as tasks.mjs — { token, user } — so the callers
+    // below read session.faculty.token, not the raw accessToken field.
+    session[who] = { token: result.accessToken, user: result.user };
   }
 }
 
@@ -251,7 +254,7 @@ async function main() {
 
   const mine = await call(maria.token, '/student/materials');
   checkEq('the learner reads their course pages', mine.status, 200);
-  const mathPage = (mine.body?.loads ?? []).find((load) => load.subjectCode === 'MATH7');
+  const mathPage = (mine.body?.loads ?? []).find((load) => load.subjectCode === 'MAT-G7');
   check('the learner’s Math 7 page exists', Boolean(mathPage), JSON.stringify((mine.body?.loads ?? []).map((l) => l.subjectCode)));
   const mineTitles = (mathPage?.materials ?? []).map((m) => m.title);
   check('the learner sees the visible-now material', mineTitles.includes('Verify — visible now'), JSON.stringify(mineTitles));
@@ -294,14 +297,14 @@ async function main() {
   checkOk('the author archives the visible material', archive);
 
   const afterArchive = await call(maria.token, '/student/materials');
-  const afterTitles = ((afterArchive.body?.loads ?? []).find((l) => l.subjectCode === 'MATH7')?.materials ?? []).map((m) => m.title);
+  const afterTitles = ((afterArchive.body?.loads ?? []).find((l) => l.subjectCode === 'MAT-G7')?.materials ?? []).map((m) => m.title);
   check('the learner stops seeing the archived material', !afterTitles.includes('Verify — visible now'));
 
   const unarchive = await call(faculty.token, `/tasks/materials/${liveRow.id}/unarchive`, { method: 'POST' });
   checkOk('the author restores it', unarchive);
 
   const afterRestore = await call(maria.token, '/student/materials');
-  const restoredTitles = ((afterRestore.body?.loads ?? []).find((l) => l.subjectCode === 'MATH7')?.materials ?? []).map((m) => m.title);
+  const restoredTitles = ((afterRestore.body?.loads ?? []).find((l) => l.subjectCode === 'MAT-G7')?.materials ?? []).map((m) => m.title);
   check('the learner sees it again after restore', restoredTitles.includes('Verify — visible now'));
 
   const othersArchive = await call(faculty2.token, `/tasks/materials/${liveRow.id}/archive`, { method: 'POST' });
