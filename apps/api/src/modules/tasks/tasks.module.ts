@@ -35,7 +35,7 @@ import { TasksService } from './tasks.service';
  */
 @Module({
   imports: [AuthModule, AuditModule, GradingModule],
-  controllers: [TasksController, MaterialsController, MaterialsStudentController],
+  controllers: [TasksController, TasksStudentController, MaterialsController, MaterialsStudentController],
   providers: [TasksService],
   exports: [TasksService],
 })
