@@ -13,7 +13,7 @@ jobs:
   verify-runner:
     name: Probe runner and toolchain
     runs-on: [self-hosted, zai-sandbox]
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Report runner environment
         run: |
@@ -36,8 +36,14 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Install locked dependencies
+        run: npm ci
+
       - name: Smoke-run shared build script
         run: node scripts/build-shared.js
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
 
       - name: Report completion
         run: echo "Self-hosted runner verification PASSED"
