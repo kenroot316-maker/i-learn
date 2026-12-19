@@ -2709,9 +2709,238 @@ export class TasksService {
       meta,
     });
   }
+
+  /* ---------------------------- S22 materials ----------------------------- */
+
+  /**
+   * The author's course page: every material on one load, archived included,
+   * each row stating `visible` exactly the way a learner experiences it. The
+   * `read` mode (not `author`) admits oversight — a campus admin may look at
+   * what a class page holds; only the load's teacher may change it.
+   */
+  async loadMaterials(campusId: string, caller: AuthUser, loadId: string) {
+    await this.assertTasksEnabled(campusId);
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const load = await this.resolveLoad(tx, caller, loadId, 'read');
+      const materials = await tx.learningMaterial.findMany({
+        where: { sectionSubjectId: load.loadId },
+        orderBy: [{ archivedAt: 'asc' }, { createdAt: 'desc' }],
+      });
+      const now = new Date();
+      return {
+        load: {
+          id: load.loadId,
+          sectionName: load.sectionName,
+          subjectCode: load.subjectCode,
+          subjectName: load.subjectName,
+        },
+        canAuthor: load.isMine,
+        materials: materials.map((row) => ({
+          id: row.id,
+          title: row.title,
+          body: row.body,
+          linkUrl: row.linkUrl,
+          availableFrom: row.availableFrom?.toISOString() ?? null,
+          archivedAt: row.archivedAt?.toISOString() ?? null,
+          createdAt: row.createdAt.toISOString(),
+          updatedAt: row.updatedAt.toISOString(),
+          // The author's view states visibility the way a learner experiences it.
+          visible: row.archivedAt === null && (row.availableFrom === null || row.availableFrom <= now),
+        })),
+      };
+    });
+  }
+
+  async createMaterial(
+    campusId: string,
+    caller: AuthUser,
+    loadId: string,
+    input: MaterialInput,
+  ): Promise<{ id: string }> {
+    await this.assertTasksEnabled(campusId);
+    const title = input.title?.trim();
+    if (!title) throw new BadRequestException('A material needs a title.');
+    if (!input.body?.trim() && !input.linkUrl?.trim()) {
+      throw new BadRequestException('A material needs a note or a link — give learners something to open.');
+    }
+    if (input.linkUrl && !/^https?:\/\//i.test(input.linkUrl.trim())) {
+      throw new BadRequestException('The link must start with http:// or https://.');
+    }
+    const availableFrom = toDateOrNull(input.availableFrom);
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const load = await this.loadOf(tx, caller, loadId);
+      const material = await tx.learningMaterial.create({
+        data: {
+          campusId,
+          sectionSubjectId: load.loadId,
+          createdById: caller.sub,
+          title,
+          body: input.body?.trim() || null,
+          linkUrl: input.linkUrl?.trim() || null,
+          availableFrom,
+        },
+      });
+      await this.record(campusId, caller, 'task.material.created', material.id, {
+        loadId: load.loadId,
+        title,
+      });
+      return { id: material.id };
+    });
+  }
+
+  async updateMaterial(
+    campusId: string,
+    caller: AuthUser,
+    materialId: string,
+    input: MaterialUpdateInput,
+  ): Promise<{ ok: true }> {
+    await this.assertTasksEnabled(campusId);
+    const title = input.title === undefined ? undefined : input.title?.trim();
+    if (title !== undefined && !title) {
+      throw new BadRequestException('A material needs a title.');
+    }
+    const body = input.body === undefined ? undefined : input.body?.trim() || null;
+    const linkUrl = input.linkUrl === undefined ? undefined : input.linkUrl?.trim() || null;
+    if (linkUrl !== undefined && linkUrl !== null && !/^https?:\/\//i.test(linkUrl)) {
+      throw new BadRequestException('The link must start with http:// or https://.');
+    }
+    const availableFrom =
+      input.availableFrom === undefined ? undefined : toDateOrNull(input.availableFrom);
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const existing = await this.materialOfAuthor(tx, caller, materialId);
+      // The merge rule: an edit may clear either field, but the material must
+      // never end up with neither — learners would open a title to nothing.
+      const keepsBody = body !== undefined ? body : existing.body;
+      const keepsLink = linkUrl !== undefined ? linkUrl : existing.linkUrl;
+      if (!keepsBody && !keepsLink) {
+        throw new BadRequestException('A material needs a note or a link — give learners something to open.');
+      }
+      await tx.learningMaterial.update({
+        where: { id: materialId },
+        data: {
+          ...(title !== undefined ? { title } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(linkUrl !== undefined ? { linkUrl } : {}),
+          ...(availableFrom !== undefined ? { availableFrom } : {}),
+        },
+      });
+      await this.record(campusId, caller, 'task.material.updated', materialId, {
+        fields: [
+          ...(title !== undefined ? ['title'] : []),
+          ...(body !== undefined ? ['body'] : []),
+          ...(linkUrl !== undefined ? ['linkUrl'] : []),
+          ...(availableFrom !== undefined ? ['availableFrom'] : []),
+        ],
+      });
+      return { ok: true as const };
+    });
+  }
+
+  async archiveMaterial(campusId: string, caller: AuthUser, materialId: string): Promise<{ ok: true }> {
+    await this.assertTasksEnabled(campusId);
+    return withTenant(this.prisma, campusId, async (tx) => {
+      await this.materialOfAuthor(tx, caller, materialId);
+      await tx.learningMaterial.update({ where: { id: materialId }, data: { archivedAt: new Date() } });
+      await this.record(campusId, caller, 'task.material.archived', materialId, {});
+      return { ok: true as const };
+    });
+  }
+
+  async unarchiveMaterial(campusId: string, caller: AuthUser, materialId: string): Promise<{ ok: true }> {
+    await this.assertTasksEnabled(campusId);
+    return withTenant(this.prisma, campusId, async (tx) => {
+      await this.materialOfAuthor(tx, caller, materialId);
+      await tx.learningMaterial.update({ where: { id: materialId }, data: { archivedAt: null } });
+      await this.record(campusId, caller, 'task.material.unarchived', materialId, {});
+      return { ok: true as const };
+    });
+  }
+
+  /**
+   * The learner's course pages: visible materials across every section the
+   * student is enrolled in, grouped per load. Same publication rules as the
+   * faculty projection claims above, applied from the other side — archived
+   * never arrives, scheduled waits for its date, enforced in the WHERE clause
+   * so the database does the honesty, not the mapping after it.
+   */
+  async studentMaterials(campusId: string, caller: AuthUser) {
+    await this.assertTasksEnabled(campusId);
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const student = await this.requireStudent(tx, caller);
+      const now = new Date();
+      const enrollments = await tx.enrollment.findMany({
+        where: { studentId: student.id, status: EnrollmentStatus.ENROLLED },
+        select: { sectionId: true },
+      });
+      const sectionIds = enrollments.map((row) => row.sectionId);
+      const materials = sectionIds.length
+        ? await tx.learningMaterial.findMany({
+            where: {
+              archivedAt: null,
+              OR: [{ availableFrom: null }, { availableFrom: { lte: now } }],
+              load: { sectionId: { in: sectionIds } },
+            },
+            include: {
+              load: {
+                include: {
+                  subject: { select: { code: true, name: true } },
+                  section: { select: { name: true } },
+                  term: { select: { code: true } },
+                },
+              },
+            },
+            orderBy: { createdAt: 'desc' },
+          })
+        : [];
+      const byLoad = new Map<string, unknown[]>();
+      for (const row of materials) {
+        const key = row.load.id;
+        if (!byLoad.has(key)) byLoad.set(key, []);
+        byLoad.get(key)!.push({
+          id: row.id,
+          title: row.title,
+          body: row.body,
+          linkUrl: row.linkUrl,
+          availableFrom: row.availableFrom?.toISOString() ?? null,
+          createdAt: row.createdAt.toISOString(),
+        });
+      }
+      const loads = [...byLoad.entries()].map(([loadId, items]) => {
+        const first = materials.find((row) => row.load.id === loadId)!.load;
+        return {
+          loadId,
+          subjectCode: first.subject.code,
+          subjectName: first.subject.name,
+          sectionName: first.section.name,
+          termCode: first.term.code,
+          materials: items,
+        };
+      });
+      return { student: { id: student.id, name: student.name, sectionName: student.sectionName }, loads };
+    });
+  }
+
+  /** The material's owning load, with the author gate applied. */
+  private async materialOfAuthor(tx: Tx, caller: AuthUser, materialId: string) {
+    const material = await tx.learningMaterial.findUnique({
+      where: { id: materialId },
+      select: { id: true, title: true, body: true, linkUrl: true, sectionSubjectId: true },
+    });
+    if (!material) throw new NotFoundException('Material not found');
+    await this.loadOf(tx, caller, material.sectionSubjectId); // author gate
+    return material;
+  }
 }
 
 /* ------------------------------- helpers --------------------------------- */
+
+function toDateOrNull(value: string | null | undefined): Date | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw new BadRequestException('That is not a valid date.');
+  return date;
+}
 
 function usesTransmutationComponent(component: GradeComponent): boolean {
   return (
@@ -2884,3 +3113,14 @@ export interface BoardFilter {
   status?: 'all' | 'submitted' | 'missing' | 'late' | 'ungraded';
   section?: string;
 }
+
+export interface MaterialInput {
+  title: string;
+  body?: string | null;
+  linkUrl?: string | null;
+  availableFrom?: string | null;
+}
+
+export type MaterialUpdateInput = Partial<Omit<MaterialInput, 'title'>> & {
+  title?: string | null;
+};

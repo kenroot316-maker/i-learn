@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { GradingModule } from '../grading/grading.module';
+import { MaterialsController, MaterialsStudentController } from './materials.controller';
 import { TasksController, TasksStudentController } from './tasks.controller';
 import { TasksService } from './tasks.service';
 
@@ -34,7 +35,7 @@ import { TasksService } from './tasks.service';
  */
 @Module({
   imports: [AuthModule, AuditModule, GradingModule],
-  controllers: [TasksController, TasksStudentController],
+  controllers: [TasksController, MaterialsController, MaterialsStudentController],
   providers: [TasksService],
   exports: [TasksService],
 })

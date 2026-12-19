@@ -1899,6 +1899,59 @@ async function main() {
       });
     }
 
+    // Course-page materials (S22) — one demonstration of each honest state on
+    // the Math 7 course page (visible now, scheduled for later, archived), so
+    // the faculty card and the learner course pages show real content the
+    // moment the owner signs in. Re-running the seed wipes these with the
+    // campus (wipeCampus), so the counts stay stable across reseeds.
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const weekAhead = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await tx.learningMaterial.createMany({
+      data: [
+        {
+          campusId: catholic.id,
+          sectionSubjectId: loadMatG7.id,
+          createdById: faculty.id,
+          title: 'Welcome to Mathematics 7',
+          body: 'Bring the workbook every MTH. Our first problem set covers integers and absolute value — pages 4 to 9.',
+        },
+        {
+          campusId: catholic.id,
+          sectionSubjectId: loadMatG7.id,
+          createdById: faculty.id,
+          title: 'Quarter project brief — budgeting a market list',
+          body: 'Read the brief before Monday. We will form groups in class and walk through the rubric together.',
+          linkUrl: 'https://example.com/math7-q1-project-brief',
+          availableFrom: weekAhead,
+        },
+        {
+          campusId: catholic.id,
+          sectionSubjectId: loadMatG7.id,
+          createdById: faculty.id,
+          title: 'Diagnostic review handout',
+          body: 'Superseded — the refreshed handout is now inside the first task.',
+          linkUrl: 'https://example.com/math7-diagnostic-review',
+          archivedAt: dayAgo,
+        },
+        {
+          campusId: catholic.id,
+          sectionSubjectId: loadIt101.id,
+          createdById: faculty2.id,
+          title: 'Development environment setup guide',
+          body: 'Install the toolchain before our first lab session. Follow the guide top to bottom — each step checks itself.',
+          linkUrl: 'https://example.com/it101-setup-guide',
+        },
+        {
+          campusId: catholic.id,
+          sectionSubjectId: loadPrecal.id,
+          createdById: faculty.id,
+          title: 'Unit circle reference sheet',
+          body: 'Keep this within reach for the whole quarter. Memorizing comes later — reading the circle comes first.',
+          linkUrl: 'https://example.com/precal-unit-circle',
+        },
+      ],
+    });
+
     // Students
     async function addStudent(
       first: string, last: string, lrn: string, userId: string, email: string,
@@ -2345,6 +2398,9 @@ async function main() {
   console.log('  hr-main (Catholic, M11 ON): campusadmin@ registrar@ principal@ dean@ faculty@ faculty2@ accounting@ ffc@ maria@ juan@ angel@ parent@ parent2@ — all @aass.local');
   console.log('  hr-north (non-Catholic, M11 OFF): northadmin@ pedro@ — @aass.local');
   console.log('  Network: superadmin@ hr@ — @aass.local');
+  console.log('  Materials (S22) — post on /faculty/tasks (pick one class) as faculty@;');
+  console.log('    read the course pages as maria@ under Tasks. Every state is seeded:');
+  console.log('    visible now, scheduled for next week, and archived (Math 7).');
   console.log('  Elections (hr-main) — vote as maria@ / juan@ / angel@ / faculty@;');
   console.log('    administer as registrar@ (campus) or faculty@ (officer of one election only).');
   console.log('  Admissions (M4) — /apply with campus code HRMAIN (hr-main) or HRNORTH (hr-north);');

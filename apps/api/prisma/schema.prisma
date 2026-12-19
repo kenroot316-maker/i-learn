@@ -224,6 +224,7 @@ model Campus {
   taskSubmissions       TaskSubmission[]       @relation("CampusTaskSubmissions")
   taskAnswers           TaskAnswer[]           @relation("CampusTaskAnswers")
   taskOverrides         TaskStudentOverride[]  @relation("CampusTaskOverrides")
+  learningMaterials     LearningMaterial[]     @relation("CampusLearningMaterials")
   attendanceSessions    AttendanceSession[]
   attendanceScans       AttendanceScan[]
   staffAttendance       StaffAttendance[]
@@ -369,7 +370,7 @@ model User {
   organizationId       String?
   active               Boolean             @default(true)
   /// Monotonic auth-session epoch. Incremented when an account is disabled or re-enabled.
-  sessionGeneration   Int                 @default(0)
+  sessionGeneration    Int                 @default(0)
   createdAt            DateTime            @default(now())
   /// Profile photo for accounts that have no Person row (staff). Students and
   /// guardians carry theirs on Person instead — see modules/profiles, which
@@ -393,6 +394,7 @@ model User {
   voterEntries         ElectionVoter[]     @relation("ElectionVoterUser")
   electionReactions    ElectionReaction[]  @relation("ElectionReactionUser")
   createdTasks         Task[]              @relation("TaskCreator")
+  materials            LearningMaterial[]  @relation("MaterialAuthor")
   gradedSubmissions    TaskSubmission[]    @relation("TaskGrader")
   /// Staff ID — what an attendance scanner reads for a staff member. Unique so a
   /// scan resolves to exactly one person; nullable so nobody is forced to have one.
@@ -489,9 +491,9 @@ model Section {
 }
 
 model Subject {
-  id                String             @id @default(cuid())
+  id                String              @id @default(cuid())
   campusId          String
-  campus            Campus             @relation(fields: [campusId], references: [id])
+  campus            Campus              @relation(fields: [campusId], references: [id])
   code              String
   name              String
   levelType         AcademicLevelType
@@ -507,8 +509,8 @@ model Subject {
   /// average of its components' transmuted quarterly grades (DO 8 s. 2015 —
   /// MAPEH is aggregated, not taught, so it has no SectionSubject of its own).
   parentSubjectId   String?
-  parentSubject     Subject?              @relation("MapehComponents", fields: [parentSubjectId], references: [id])
-  components        Subject[]             @relation("MapehComponents")
+  parentSubject     Subject?            @relation("MapehComponents", fields: [parentSubjectId], references: [id])
+  components        Subject[]           @relation("MapehComponents")
   loads             SectionSubject[]
   grades            Grade[]
   attendanceRecords AttendanceRecord[]
@@ -534,6 +536,7 @@ model SectionSubject {
   attendanceRecords  AttendanceRecord[]
   grades             Grade[]
   tasks              Task[]              @relation("LoadTasks")
+  materials          LearningMaterial[]  @relation("LoadMaterials")
   attendanceSessions AttendanceSession[]
 
   @@unique([sectionId, subjectId, termId])
@@ -1336,6 +1339,41 @@ model Task {
   @@index([campusId, sectionSubjectId, status])
   @@index([campusId, dueAt])
   @@index([campusId, component])
+}
+
+/// S22 course-page materials — the notes and links a teacher posts to one
+/// class's course page. A material is deliberately NOT a task: it carries no
+/// due date, no score, no submission — it is content learners read, and the
+/// only two states that matter are "learners can open it" and "they cannot".
+/// Lives beside Task (same module, same feature flag, same ownership fact) so
+/// the faculty Tasks page and the learner course pages read one URL family.
+model LearningMaterial {
+  id               String         @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId         String
+  campus           Campus         @relation("CampusLearningMaterials", fields: [campusId], references: [id])
+  /// Named `load` like Task's — the same SectionSubject row, the same word
+  /// everywhere this module talks about a class.
+  sectionSubjectId String
+  load             SectionSubject @relation("LoadMaterials", fields: [sectionSubjectId], references: [id], onDelete: Cascade)
+  createdById      String
+  createdBy        User           @relation("MaterialAuthor", fields: [createdById], references: [id])
+  title            String
+  /// Free-form text (a note, instructions, a reading list). Null = link-only.
+  body             String?
+  /// An href — an external link. External-only by design: media-module URLs
+  /// are short-lived signed links, so storing one here would rot. File
+  /// attachments belong to a follow-up slice with a real `mediaAssetId` FK
+  /// that mints a fresh signed URL per read.
+  linkUrl          String?
+  /// When learners may see it. Null = visible immediately.
+  availableFrom    DateTime?
+  /// Soft delete — mirrors Task.archive: history stays, learners stop seeing.
+  archivedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([campusId, sectionSubjectId, archivedAt])
 }
 
 model TaskQuestion {

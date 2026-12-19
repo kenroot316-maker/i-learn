@@ -15,6 +15,7 @@ import {
   StatCard,
   Tabs,
 } from '@/components/ui';
+import { ClassMaterials } from '@/components/student/ClassMaterials';
 import { useApi } from '@/components/student/use-api';
 import { RetryButton } from '@/components/portal/retry';
 import { Deadline, KindBadge, ModeBadge, ScoreLine, TaskMeta, trim } from '@/components/tasks/bits';
@@ -155,6 +156,9 @@ export function StudentTasks() {
           )}
         </div>
       </Card>
+
+      {/* The learner's course pages — what each class has published to read. */}
+      <ClassMaterials />
     </>
   );
 }

@@ -48,6 +48,11 @@ BEGIN
     -- TaskStudentOverride[taskId,studentId]) is on non-nullable columns, so each
     -- one constrains exactly as written and needs no partial index.
     'Task',
+    -- Course-page materials (S22). One table, standard pattern — it carries
+    -- campusId and every read/write flows through withTenant like the rest of
+    -- the tasks family. No unique constraints, so the nullable-unique trap
+    -- has nothing to bite on.
+    'LearningMaterial',
     'TaskQuestion',
     'TaskOption',
     'TaskSubmission',

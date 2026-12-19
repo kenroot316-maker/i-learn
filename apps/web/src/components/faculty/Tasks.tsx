@@ -29,6 +29,7 @@ import {
   Textarea,
   ProgressBar,
 } from '@/components/ui';
+import { MaterialsCard } from '@/components/faculty/Materials';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
@@ -451,6 +452,9 @@ export function Tasks() {
           </p>
         </div>
       )}
+
+      {/* The class page's materials card — one class picked, one course page. */}
+      <MaterialsCard loadId={loadId} />
 
       {/* ------------------------------ create modal ----------------------------- */}
 
