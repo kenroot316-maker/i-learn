@@ -48,6 +48,15 @@ enum EnrollmentStatus {
   GRADUATED
 }
 
+/// Lifecycle of a registrar-controlled enrollment season (parity with the
+/// legacy Wave 6). DRAFT is a season being prepared; OPEN is the state the
+/// console badges read; CLOSED ends intake but keeps the season's history.
+enum EnrollmentPeriodStatus {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
 enum AttendanceStatus {
   PRESENT
   ABSENT
@@ -216,6 +225,8 @@ model Campus {
   departments           Department[]
   courses               Course[]
   classOfficers         ClassOfficer[]
+  enrollmentPeriods     EnrollmentPeriod[]     @relation("CampusEnrollmentPeriods")
+  enrollmentEvents      EnrollmentEvent[]      @relation("CampusEnrollmentEvents")
   electionCandidates    ElectionCandidate[]    @relation("CampusElectionCandidates")
   electionOfficers      ElectionOfficer[]      @relation("CampusElectionOfficers")
   electionVoters        ElectionVoter[]        @relation("CampusElectionVoters")
@@ -239,17 +250,18 @@ model Campus {
 }
 
 model AcademicYear {
-  id               String            @id @default(cuid())
-  campusId         String
-  campus           Campus            @relation(fields: [campusId], references: [id])
-  code             String
-  startsAt         DateTime
-  endsAt           DateTime
-  terms            Term[]            @relation("AYTerms")
-  sections         Section[]
-  enrollments      Enrollment[]
-  admissionWindows AdmissionWindow[] @relation("AYAdmissionWindows")
-  officers         ClassOfficer[]    @relation("OfficerYear")
+  id                String             @id @default(cuid())
+  campusId          String
+  campus            Campus             @relation(fields: [campusId], references: [id])
+  code              String
+  startsAt          DateTime
+  endsAt            DateTime
+  terms             Term[]             @relation("AYTerms")
+  sections          Section[]
+  enrollments       Enrollment[]
+  admissionWindows  AdmissionWindow[]  @relation("AYAdmissionWindows")
+  officers          ClassOfficer[]     @relation("OfficerYear")
+  enrollmentPeriods EnrollmentPeriod[] @relation("AYEnrollmentPeriods")
 
   @@unique([campusId, code])
 }
@@ -363,58 +375,59 @@ model MediaAsset {
 }
 
 model User {
-  id                   String              @id @default(cuid())
-  email                String              @unique
-  passwordHash         String
-  name                 String
-  role                 Role
-  campusId             String?
-  campus               Campus?             @relation("CampusUser", fields: [campusId], references: [id])
-  organization         Organization?       @relation("OrgLevelUser", fields: [organizationId], references: [id])
-  organizationId       String?
-  active               Boolean             @default(true)
+  id                       String              @id @default(cuid())
+  email                    String              @unique
+  passwordHash             String
+  name                     String
+  role                     Role
+  campusId                 String?
+  campus                   Campus?             @relation("CampusUser", fields: [campusId], references: [id])
+  organization             Organization?       @relation("OrgLevelUser", fields: [organizationId], references: [id])
+  organizationId           String?
+  active                   Boolean             @default(true)
   /// Monotonic auth-session epoch. Incremented when an account is disabled or re-enabled.
-  sessionGeneration    Int                 @default(0)
-  createdAt            DateTime            @default(now())
+  sessionGeneration        Int                 @default(0)
+  createdAt                DateTime            @default(now())
   /// Profile photo for accounts that have no Person row (staff). Students and
   /// guardians carry theirs on Person instead — see modules/profiles, which
   /// resolves "my photo" as person.photo ?? user.photo.
-  photoAssetId         String?             @unique
-  photo                MediaAsset?         @relation("UserPhoto", fields: [photoAssetId], references: [id])
-  student              Student?            @relation("UserStudent")
-  guardian             Guardian?           @relation("UserGuardian")
-  advisedSections      Section[]           @relation("SectionAdviser")
-  teachingLoads        SectionSubject[]    @relation("FacultyLoad")
-  recordedAttendance   AttendanceRecord[]  @relation("AttendanceRecorder")
-  lockedGrades         Grade[]             @relation("GradeLockBy")
-  receivedPayments     Payment[]           @relation("PaymentReceiver")
-  reviewedServiceLogs  ServiceHourLog[]    @relation("ServiceReviewBy")
-  announcements        Announcement[]      @relation("AnnouncementAuthor")
-  auditLogs            AuditLog[]          @relation("AuditActor")
-  uploadedMedia        MediaAsset[]        @relation("MediaUploader")
-  createdElections     Election[]          @relation("ElectionCreator")
-  candidateEntries     ElectionCandidate[] @relation("CandidateUser")
-  officerRoles         ElectionOfficer[]   @relation("ElectionOfficerUser")
-  voterEntries         ElectionVoter[]     @relation("ElectionVoterUser")
-  electionReactions    ElectionReaction[]  @relation("ElectionReactionUser")
-  createdTasks         Task[]              @relation("TaskCreator")
-  materials            LearningMaterial[]  @relation("MaterialAuthor")
-  gradedSubmissions    TaskSubmission[]    @relation("TaskGrader")
+  photoAssetId             String?             @unique
+  photo                    MediaAsset?         @relation("UserPhoto", fields: [photoAssetId], references: [id])
+  student                  Student?            @relation("UserStudent")
+  guardian                 Guardian?           @relation("UserGuardian")
+  advisedSections          Section[]           @relation("SectionAdviser")
+  teachingLoads            SectionSubject[]    @relation("FacultyLoad")
+  recordedAttendance       AttendanceRecord[]  @relation("AttendanceRecorder")
+  lockedGrades             Grade[]             @relation("GradeLockBy")
+  receivedPayments         Payment[]           @relation("PaymentReceiver")
+  reviewedServiceLogs      ServiceHourLog[]    @relation("ServiceReviewBy")
+  announcements            Announcement[]      @relation("AnnouncementAuthor")
+  auditLogs                AuditLog[]          @relation("AuditActor")
+  uploadedMedia            MediaAsset[]        @relation("MediaUploader")
+  createdElections         Election[]          @relation("ElectionCreator")
+  candidateEntries         ElectionCandidate[] @relation("CandidateUser")
+  officerRoles             ElectionOfficer[]   @relation("ElectionOfficerUser")
+  voterEntries             ElectionVoter[]     @relation("ElectionVoterUser")
+  electionReactions        ElectionReaction[]  @relation("ElectionReactionUser")
+  createdTasks             Task[]              @relation("TaskCreator")
+  materials                LearningMaterial[]  @relation("MaterialAuthor")
+  gradedSubmissions        TaskSubmission[]    @relation("TaskGrader")
   /// Staff ID — what an attendance scanner reads for a staff member. Unique so a
   /// scan resolves to exactly one person; nullable so nobody is forced to have one.
-  employeeNo           String?             @unique
+  employeeNo               String?             @unique
   /// Working hours, the SAME `[{ day, start, end }]` shape as
   /// `SectionSubject.schedule` — so `scheduleEntries()`, `matchesDay()` and
   /// `dayTokens()` in modules/academic/academic.util.ts work on it unchanged.
-  workSchedule         Json?
-  openedSessions       AttendanceSession[] @relation("SessionOpener")
-  staffAttendance      StaffAttendance[]   @relation("StaffAttendance")
-  loggedStaffMarks     StaffAttendance[]   @relation("StaffAttendanceRecorder")
-  scansAsStaff         AttendanceScan[]    @relation("StaffScanned")
-  operatedScans        AttendanceScan[]    @relation("ScanOperator")
-  reviewedApplications Application[]       @relation("ApplicationReviewer")
-  headedDepartments    Department[]        @relation("DepartmentHead")
-  recordedOfficers     ClassOfficer[]      @relation("OfficerRecorder")
+  workSchedule             Json?
+  openedSessions           AttendanceSession[] @relation("SessionOpener")
+  staffAttendance          StaffAttendance[]   @relation("StaffAttendance")
+  loggedStaffMarks         StaffAttendance[]   @relation("StaffAttendanceRecorder")
+  scansAsStaff             AttendanceScan[]    @relation("StaffScanned")
+  operatedScans            AttendanceScan[]    @relation("ScanOperator")
+  reviewedApplications     Application[]       @relation("ApplicationReviewer")
+  headedDepartments        Department[]        @relation("DepartmentHead")
+  recordedOfficers         ClassOfficer[]      @relation("OfficerRecorder")
+  createdEnrollmentPeriods EnrollmentPeriod[]  @relation("EnrollmentPeriodCreator")
 }
 
 // SIS (M3)
@@ -560,22 +573,109 @@ model SectionSubject {
 }
 
 model Enrollment {
-  id                String             @id @default(cuid())
-  campusId          String
-  campus            Campus             @relation(fields: [campusId], references: [id])
-  studentId         String
-  student           Student            @relation(fields: [studentId], references: [id])
-  sectionId         String
-  section           Section            @relation(fields: [sectionId], references: [id])
-  academicYearId    String
-  academicYear      AcademicYear       @relation(fields: [academicYearId], references: [id])
-  status            EnrollmentStatus   @default(ENROLLED)
-  createdAt         DateTime           @default(now())
-  attendanceRecords AttendanceRecord[]
-  grades            Grade[]
-  taskSubmissions   TaskSubmission[]   @relation("EnrollmentTaskSubmissions")
+  id                   String             @id @default(cuid())
+  campusId             String
+  campus               Campus             @relation(fields: [campusId], references: [id])
+  studentId            String
+  student              Student            @relation(fields: [studentId], references: [id])
+  sectionId            String
+  section              Section            @relation(fields: [sectionId], references: [id])
+  academicYearId       String
+  academicYear         AcademicYear       @relation(fields: [academicYearId], references: [id])
+  status               EnrollmentStatus   @default(ENROLLED)
+  /// How this row came to be: REGISTRAR (hand enrollment) | PROMOTION
+  /// (returning-student promote). A default keeps every pre-existing row
+  /// honest without a backfill; the new-vs-returning stats read it.
+  source               String             @default("REGISTRAR")
+  /// The prior year's enrollment this one continues — set by the promote flow
+  /// so a learner's chain of enrollments is walkable. Nullable: new students
+  /// have no prior year here.
+  previousEnrollmentId String?
+  previousEnrollment   Enrollment?        @relation("EnrollmentChain", fields: [previousEnrollmentId], references: [id])
+  nextEnrollments      Enrollment[]       @relation("EnrollmentChain")
+  /// The append-only movement ledger for this enrollment (Wave 6 parity).
+  events               EnrollmentEvent[]
+  createdAt            DateTime           @default(now())
+  attendanceRecords    AttendanceRecord[]
+  grades               Grade[]
+  taskSubmissions      TaskSubmission[]   @relation("EnrollmentTaskSubmissions")
 
   @@unique([studentId, academicYearId])
+}
+
+// ---------------------------------------------------------------------------
+// Enrollment seasons (parity with the legacy Wave 6)
+//
+// Admissions covers NEW applicants; EnrollmentPeriod governs the WHOLE
+// enrollment season — new + returning — and is what the console seasons
+// panel, the stats tabs and the promote wizard read. EnrollmentEvent is the
+// append-only movement ledger (audit + history), same shape philosophy as
+// the legacy AdmissionEvent: `kind` is a String so a new movement never
+// needs a migration.
+// ---------------------------------------------------------------------------
+
+/// Registrar-controlled enrollment season per campus per school year.
+model EnrollmentPeriod {
+  id                 String                 @id @default(cuid())
+  /// Tenant unit — RLS-scoped (scripts/db/001-rls.sql).
+  campusId           String
+  campus             Campus                 @relation("CampusEnrollmentPeriods", fields: [campusId], references: [id])
+  academicYearId     String
+  academicYear       AcademicYear           @relation("AYEnrollmentPeriods", fields: [academicYearId], references: [id])
+  /// "SY 2027-2028 Enrollment" — the human label in the seasons panel.
+  name               String
+  status             EnrollmentPeriodStatus @default(DRAFT)
+  opensAt            DateTime
+  closesAt           DateTime
+  /// Empty = all campus levels.
+  levelTypes         AcademicLevelType[]
+  /// Empty = all grades within levelTypes.
+  gradeLevels        String[]               @default([])
+  /// New-student intake stays with admissions; these flags are what the
+  /// console advertises and what the promote flow respects.
+  acceptingNew       Boolean                @default(true)
+  acceptingReturning Boolean                @default(true)
+  /// Optional per-grade seat caps override (JSON: { "G7": 120 }); null =
+  /// sections decide. Read but never trusted for capacity math (sections own
+  /// capacity) — this is a planning surface.
+  gradeCaps          Json?
+  createdById        String?
+  createdBy          User?                  @relation("EnrollmentPeriodCreator", fields: [createdById], references: [id])
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  /// One season per campus per school year — the console's duplicate guard.
+  @@unique([campusId, academicYearId])
+  @@index([campusId, status])
+}
+
+/// Append-only enrollment ledger (audit + history). NOT AuditLog: movements can
+/// be recorded before/without any user account (seed, imports), so the actor is
+/// a nullable id plus a denormalized name — the record stays readable after the
+/// actor's account is gone.
+model EnrollmentEvent {
+  id           String      @id @default(cuid())
+  /// Tenant unit — RLS-scoped (scripts/db/001-rls.sql).
+  campusId     String
+  campus       Campus      @relation("CampusEnrollmentEvents", fields: [campusId], references: [id])
+  /// The enrollment this movement concerns — nullable so pre-enrollment
+  /// movements can still be logged.
+  enrollmentId String?
+  enrollment   Enrollment? @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  studentId    String
+  /// ENROLLED | SECTION_ASSIGNED | STATUS_CHANGED | PROMOTED | ...
+  /// A String, not an enum: adding a kind is never a migration.
+  kind         String
+  actorId      String?
+  actorName    String?
+  note         String?
+  /// Small, non-personal detail (ids, from/to pairs). Never learner PII beyond
+  /// what the row already links to.
+  meta         Json?
+  createdAt    DateTime    @default(now())
+
+  @@index([campusId, createdAt])
+  @@index([studentId, createdAt])
 }
 
 model AttendanceRecord {
@@ -2021,20 +2121,20 @@ enum OfficerScope {
 /// user — their view of the department lives at /faculty/department, the
 /// registrar's setup surface at /registrar/college.
 model Department {
-  id          String    @id @default(cuid())
+  id          String         @id @default(cuid())
   /// Tenant unit — RLS-scoped.
   campusId    String
-  campus      Campus    @relation(fields: [campusId], references: [id], onDelete: Restrict)
+  campus      Campus         @relation(fields: [campusId], references: [id], onDelete: Restrict)
   /// Short code — 'CCS', 'COEd', 'CBA' (uppercased on save).
   code        String
   name        String
   description String?
   headUserId  String?
-  headUser    User?     @relation("DepartmentHead", fields: [headUserId], references: [id], onDelete: SetNull)
-  isActive    Boolean   @default(true)
-  createdAt   DateTime  @default(now())
-  courses     Course[]  @relation("DepartmentCourses")
-  subjects    Subject[] @relation("SubjectDepartment")
+  headUser    User?          @relation("DepartmentHead", fields: [headUserId], references: [id], onDelete: SetNull)
+  isActive    Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+  courses     Course[]       @relation("DepartmentCourses")
+  subjects    Subject[]      @relation("SubjectDepartment")
   officers    ClassOfficer[] @relation("OfficerDepartment")
 
   @@unique([campusId, code])

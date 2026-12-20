@@ -30,6 +30,7 @@ import {
   Toggle,
 } from '@/components/ui';
 import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import {
   LEVEL_SHORT,
   enrollmentLabel,
@@ -40,8 +41,14 @@ import {
   type SectionRow,
   type YearsPayload,
 } from '@/components/registrar/types';
+import { SeasonsPanel } from '@/components/registrar/SeasonsPanel';
+import { EnrollmentStatsView, MasterlistView } from '@/components/registrar/SeasonsViews';
+import { PromoteWizard } from '@/components/registrar/PromoteWizard';
 
-type Tab = 'roster' | 'add';
+type Tab = 'roster' | 'add' | 'seasons' | 'stats' | 'masterlist';
+
+/** Full enrollment movement — mirrors the API's ENROLLMENT_WRITE. */
+const ENROLLMENT_WRITE_ROLES = ['SUPER_ADMIN', 'CAMPUS_ADMIN', 'REGISTRAR'];
 
 interface BatchResult {
   section: { id: string; name: string };
@@ -64,8 +71,10 @@ const MOVES: Array<{ status: string; label: string; icon: IconName }> = [
   { status: 'GRADUATED', label: 'Mark as graduated', icon: 'checkCircle' },
 ];
 
-/** /registrar/enrollment — assign to sections, batch enrol, move status. */
+/** /registrar/enrollment — assign to sections, batch enrol, move status, run seasons. */
 export function EnrollmentConsole() {
+  const { user } = useSession();
+  const canWrite = !!user && ENROLLMENT_WRITE_ROLES.includes(user.role);
   const [years, setYears] = useState<Array<{ id: string; code: string }>>([]);
   const [yearId, setYearId] = useState('');
   const [sections, setSections] = useState<SectionRow[]>([]);
@@ -84,6 +93,7 @@ export function EnrollmentConsole() {
   const [moving, setMoving] = useState<EnrollmentRow | null>(null);
   const [moveTo, setMoveTo] = useState('');
   const [batch, setBatch] = useState<BatchOutcome | null>(null);
+  const [promoteOpen, setPromoteOpen] = useState(false);
   const debounced = useDebounced(query);
 
   /* --------------------------------- loading -------------------------------- */
@@ -316,6 +326,14 @@ export function EnrollmentConsole() {
             ? `${section.name} · ${section.gradeLevel} · ${seated}/${section.capacity} seated`
             : 'Pick a school year and section to begin'
         }
+        actions={
+          canWrite ? (
+            <Button size="sm" onClick={() => setPromoteOpen(true)}>
+              <Icon name="arrowRight" className="h-4 w-4" />
+              Promote
+            </Button>
+          ) : undefined
+        }
       />
 
       <div className="mb-4 flex flex-wrap items-end gap-3">
@@ -344,7 +362,10 @@ export function EnrollmentConsole() {
             onChange={setTab}
             tabs={[
               { value: 'roster', label: `Class list (${roster.length})` },
-              { value: 'add', label: 'Add learners' },
+              ...(canWrite ? [{ value: 'add' as const, label: 'Add learners' }] : []),
+              { value: 'seasons', label: 'Seasons' },
+              { value: 'stats', label: 'Stats' },
+              { value: 'masterlist', label: 'Masterlist' },
             ]}
           />
         </div>
@@ -362,7 +383,13 @@ export function EnrollmentConsole() {
         </div>
       )}
 
-      {!section ? (
+      {tab === 'seasons' ? (
+        <SeasonsPanel years={years} />
+      ) : tab === 'stats' ? (
+        <EnrollmentStatsView years={years} yearId={yearId} />
+      ) : tab === 'masterlist' ? (
+        <MasterlistView years={years} yearId={yearId} />
+      ) : !section ? (
         <Card>
           <EmptyState
             icon="bookOpen"
@@ -715,6 +742,21 @@ export function EnrollmentConsole() {
           </div>
         )}
       </Modal>
+
+      {/* ------------------------------ promote wizard ---------------------------- */}
+      <PromoteWizard
+        open={promoteOpen}
+        onClose={() => setPromoteOpen(false)}
+        years={years}
+        fromYearId={yearId}
+        onPromoted={() => {
+          // The console's own feeds (sections fill, roster) refresh via their
+          // year/section effects; a fresh sections fetch keeps fill counts true.
+          if (yearId) {
+            void api<SectionRow[]>(`/academic/sections?academicYearId=${yearId}`).then(setSections);
+          }
+        }}
+      />
     </>
   );
 }

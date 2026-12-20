@@ -19,13 +19,18 @@ import { Roles } from '../auth/roles.decorator';
 import {
   BatchEnrollDto,
   CandidatesDto,
+  CreateEnrollmentPeriodDto,
   EnrollStudentDto,
   ListDirectoryDto,
   ListEnrollmentsDto,
+  MasterlistQueryDto,
+  PromoteDto,
   Sf1QueryDto,
   UpdateEnrollmentDto,
+  UpdateEnrollmentPeriodDto,
 } from './enrollment.dto';
 import { EnrollmentService } from './enrollment.service';
+import { EnrollmentPeriodsService } from './enrollment.periods.service';
 
 const ENROLLMENT_READ: Role[] = [
   Role.SUPER_ADMIN,
@@ -38,13 +43,136 @@ const ENROLLMENT_READ: Role[] = [
 const ENROLLMENT_WRITE: Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR];
 
 /**
- * Registrar enrollment workspace + the 360° learner profile + DepEd SF1.
+ * Registrar enrollment workspace + the 360° learner profile + DepEd SF1 +
+ * Wave 6 seasons (periods / stats / masterlist / promote).
  * Tenant-scoped through withTenant() — see apps/api/src/common/with-tenant.ts.
  */
 @Controller('enrollment')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class EnrollmentController {
-  constructor(private readonly enrollment: EnrollmentService) {}
+  constructor(
+    private readonly enrollment: EnrollmentService,
+    private readonly periods: EnrollmentPeriodsService,
+  ) {}
+
+  /* --------------------------- Wave 6: seasons ----------------------------- */
+
+  /** All enrollment seasons of the campus, newest first. */
+  @Get('periods')
+  @Roles(...ENROLLMENT_READ)
+  listPeriods() {
+    return this.periods.listPeriods(requireTenantCampusId());
+  }
+
+  /** Create a season (DRAFT by default; one per campus per school year). */
+  @Post('periods')
+  @Roles(...ENROLLMENT_WRITE)
+  createPeriod(@Body() dto: CreateEnrollmentPeriodDto, @Req() req: { user: AuthUser }) {
+    return this.periods.createPeriod(requireTenantCampusId(), dto, req.user);
+  }
+
+  /** Edit a season / move its status (DRAFT|OPEN|CLOSED — transitions free). */
+  @Patch('periods/:id')
+  @Roles(...ENROLLMENT_WRITE)
+  updatePeriod(
+    @Param('id') id: string,
+    @Body() dto: UpdateEnrollmentPeriodDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.periods.updatePeriod(requireTenantCampusId(), id, dto, req.user);
+  }
+
+  /** The Stats view of one season: per-grade fill, funnel, new vs returning. */
+  @Get('periods/:id/stats')
+  @Roles(...ENROLLMENT_READ)
+  periodStats(@Param('id') id: string) {
+    return this.periods.periodStats(requireTenantCampusId(), id);
+  }
+
+  /** Campus-wide enrollment statistics (defaults to the active year). */
+  @Get('stats')
+  @Roles(...ENROLLMENT_READ)
+  stats(@Query('academicYearId') academicYearId?: string) {
+    return this.periods.campusStats(requireTenantCampusId(), academicYearId);
+  }
+
+  /** The school-wide SF1-style masterlist (JSON). */
+  @Get('masterlist')
+  @Roles(...ENROLLMENT_READ)
+  masterlist(@Query() query: MasterlistQueryDto) {
+    return this.periods.masterlist(requireTenantCampusId(), query);
+  }
+
+  /**
+   * The school-wide masterlist as a CSV download — same feed and filters as
+   * `masterlist()`, audited (enrollment.masterlist_exported) and capped at
+   * 5000 rows like every PII export.
+   */
+  @Get('masterlist.csv')
+  @Roles(...ENROLLMENT_READ)
+  async masterlistCsv(
+    @Query() query: MasterlistQueryDto,
+    @Req() req: { user: AuthUser },
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    const report = await this.periods.masterlistExport(requireTenantCampusId(), query, req.user);
+    const escape = (value: unknown): string => {
+      const text = value === null || value === undefined ? '' : String(value);
+      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    const header = [
+      'No',
+      'LRN',
+      'Name',
+      'Sex',
+      'Birth Date',
+      'Age',
+      'Grade Level',
+      'Section',
+      'Guardian',
+      'Guardian Phone',
+      'Status',
+    ];
+    const lines = [header.join(',')];
+    report.rows.forEach((row, index) => {
+      lines.push(
+        [
+          index + 1,
+          row.lrn,
+          row.name,
+          row.sex,
+          row.birthDate,
+          row.age,
+          row.gradeLevel,
+          row.sectionName,
+          row.guardianName,
+          row.guardianPhone,
+          row.status,
+        ]
+          .map(escape)
+          .join(','),
+      );
+    });
+    lines.push('');
+    lines.push(
+      `Summary: ${report.summary.male} male, ${report.summary.female} female, ${report.summary.total} total`,
+    );
+
+    res.set({
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="masterlist-${report.academicYear.code}.csv"`,
+    });
+    return lines.join('\n');
+  }
+
+  /** Promote returning learners into the next school year (dry-run first). */
+  @Post('promote')
+  @Roles(...ENROLLMENT_WRITE)
+  promote(@Body() dto: PromoteDto, @Req() req: { user: AuthUser }) {
+    return this.periods.promote(requireTenantCampusId(), dto, req.user);
+  }
+
+  /* ------------------------- existing workspace ---------------------------- */
 
   @Get()
   @Roles(...ENROLLMENT_READ)

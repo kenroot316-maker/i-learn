@@ -8,6 +8,7 @@ import {
   CandidateStatus,
   ElectionKind,
   ElectionStatus,
+  EnrollmentPeriodStatus,
   EnrollmentStatus,
   ExcuseStatus,
   FeeCategory,
@@ -1740,6 +1741,13 @@ async function main() {
     await tx.course.deleteMany({ where: { campusId } });
     await tx.department.deleteMany({ where: { campusId } });
 
+    // Enrollment seasons (Wave 6 parity). Events cascade on Enrollment deletion,
+    // but the explicit delete keeps the ordering self-evident; periods point at
+    // AcademicYear with the default Restrict, so they MUST go before the year
+    // delete below or the reseed fails on a foreign key.
+    await tx.enrollmentEvent.deleteMany({ where: { campusId } });
+    await tx.enrollmentPeriod.deleteMany({ where: { campusId } });
+
     await tx.enrollment.deleteMany({ where: { campusId } });
     await tx.sectionSubject.deleteMany({ where: { campusId } });
     await tx.subject.deleteMany({ where: { campusId } });
@@ -1812,6 +1820,22 @@ async function main() {
     }
     const s1 = await tx.term.create({
       data: { campusId: catholic.id, academicYearId: ay.id, type: TermType.SEMESTER, code: 'S1', startsAt: day('2026-06-01'), endsAt: day('2026-10-23') },
+    });
+
+    // Enrollment season (Wave 6 parity): hr-main's one OPEN season for the
+    // year, so the console's Seasons panel and the new-vs-returning stats read
+    // real data on first visit. hr-north stays season-less on purpose — the
+    // tenancy checks prove a registrar sees only their own campus's seasons.
+    await tx.enrollmentPeriod.create({
+      data: {
+        campusId: catholic.id,
+        academicYearId: ay.id,
+        name: 'SY 2026-2027 Enrollment',
+        status: EnrollmentPeriodStatus.OPEN,
+        opensAt: day('2026-06-01'),
+        closesAt: day('2026-07-31'),
+        createdById: registrar.id,
+      },
     });
 
     // Sections

@@ -21,6 +21,12 @@ BEGIN
     'Subject',
     'SectionSubject',
     'Enrollment',
+    -- Enrollment seasons (Wave 6 parity). Both carry campusId and take the
+    -- standard pattern. EnrollmentPeriod is unique per [campusId, academicYearId]
+    -- (no nullable columns in the unique), EnrollmentEvent has no unique at all
+    -- (append-only ledger), so the nullable-unique trap has nothing to bite on.
+    'EnrollmentPeriod',
+    'EnrollmentEvent',
     'AttendanceRecord',
     'Grade',
     'FeeItem',
