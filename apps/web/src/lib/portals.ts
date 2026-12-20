@@ -297,6 +297,10 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Fee charges', href: '/finance/assessments', icon: 'clipboard' },
         { label: 'Payments', href: '/finance/payments', icon: 'wallet' },
         { label: 'Fee structure', href: '/finance/fees', icon: 'list' },
+        // Installment scheme menu (Track B §3, G2) and the discount
+        // definitions assessments snapshot at issue time (G3).
+        { label: 'Payment plans', href: '/finance/plans', icon: 'calendar' },
+        { label: 'Discounts', href: '/finance/discounts', icon: 'banknote' },
       ],
     },
     {

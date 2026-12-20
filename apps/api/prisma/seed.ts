@@ -8,6 +8,8 @@ import {
   CandidateStatus,
   ElectionKind,
   ElectionStatus,
+  DiscountAppliesTo,
+  DiscountKind,
   EnrollmentPeriodStatus,
   EnrollmentStatus,
   ExcuseStatus,
@@ -42,6 +44,7 @@ import { join, resolve } from 'node:path';
 import { instantAt, scheduleEntries, today } from '../src/modules/academic/academic.util';
 import { dedupKeyFor, judgeScan, windowFor } from '../src/modules/attendance/attendance-scan.util';
 import { transmute } from '../src/modules/grading/grading.transmutation';
+import { fullPaymentInstallment, generatePlanInstallments } from '../src/modules/finance/finance.installments';
 import {
   ballotHash,
   canonicalSelections,
@@ -1715,7 +1718,17 @@ async function main() {
     await tx.notification.deleteMany({ where: { campusId } });
     await tx.payment.deleteMany({ where: { campusId } });
     await tx.assessmentItem.deleteMany({ where: { assessment: { campusId } } });
+    // Installments and discount snapshots cascade from Assessment, but they
+    // are campus-scoped tables with their own RLS rows — clear them on the
+    // same key so a partial wipe can never leave tenant rows behind.
+    await tx.assessmentInstallment.deleteMany({ where: { campusId } });
+    await tx.assessmentDiscount.deleteMany({ where: { campusId } });
     await tx.assessment.deleteMany({ where: { campusId } });
+    // The plan/discount catalogs are definitions, not snapshots — they hang
+    // off Campus (Restrict), so they go after assessments and before the
+    // deletes below that remove the campus's own rows.
+    await tx.paymentPlan.deleteMany({ where: { campusId } });
+    await tx.discount.deleteMany({ where: { campusId } });
     await tx.feeItem.deleteMany({ where: { campusId } });
     await tx.grade.deleteMany({ where: { campusId } });
     await tx.attendanceRecord.deleteMany({ where: { campusId } });
@@ -2195,14 +2208,71 @@ async function main() {
       const f = await tx.feeItem.create({ data: { campusId: catholic.id, name, amount, category, gradeLevel } });
       fees[name] = { id: f.id, name, amount };
     }
-    async function assess(studentId: string, items: string[]) {
+
+    // Payment plans (Track B §3, G2) — the campus installment scheme menu.
+    // Amounts are never stored on the plan: each assessment generates its
+    // schedule from (installmentCount, gapMonths, dueDay) and freezes it there.
+    const planDefs: Array<[string, string, number, number, number]> = [
+      ['ANNUAL', 'Annual — one payment', 1, 0, 5],
+      ['SEMESTRAL', 'Semestral — two payments', 2, 5, 5],
+      ['MONTHLY', 'Monthly — ten payments', 10, 1, 5],
+    ];
+    const plans = {} as Record<
+      string,
+      { id: string; code: string; name: string; installmentCount: number; gapMonths: number; dueDay: number }
+    >;
+    for (const [code, name, installmentCount, gapMonths, dueDay] of planDefs) {
+      const p = await tx.paymentPlan.create({
+        data: { campusId: catholic.id, code, name, installmentCount, gapMonths, dueDay },
+      });
+      plans[code] = { id: p.id, code, name, installmentCount, gapMonths, dueDay };
+    }
+
+    // Discount definitions (Track B §3, G3). Assessments snapshot name +
+    // amount at issue time (AssessmentDiscount), so editing these never
+    // rewrites issued charges — an ESC grant enters as a FIXED peso amount.
+    // The catalog is seeded here; snapshots are taken through the API flows
+    // (composer picker), not pre-frozen onto demo assessments.
+    const discDefs: Array<[string, DiscountKind, number, DiscountAppliesTo]> = [
+      ['Sibling Discount', DiscountKind.PERCENT, 10, DiscountAppliesTo.TUITION],
+      ['ESC Voucher (G7)', DiscountKind.FIXED, 5000, DiscountAppliesTo.TUITION],
+    ];
+    for (const [name, kind, value, appliesTo] of discDefs) {
+      await tx.discount.create({ data: { campusId: catholic.id, name, kind, value, appliesTo } });
+    }
+
+    async function assess(studentId: string, items: string[], options: { planCode?: string } = {}) {
       const rows = items.map((n) => fees[n]);
       const total = rows.reduce((s, r) => s + r.amount, 0);
+      const plan = options.planCode ? plans[options.planCode] : null;
+      // Every assessment carries a schedule: the picked plan's installments,
+      // or the single "Full payment" row when no plan was chosen. Installment
+      // 1 falls due at the assessment date (UTC midnight of "now" — the same
+      // date-only convention every @db.Date column uses).
+      const firstDue = new Date();
+      firstDue.setUTCHours(0, 0, 0, 0);
+      const schedule = plan ? generatePlanInstallments(plan, total, firstDue) : fullPaymentInstallment(total, firstDue);
       return tx.assessment.create({
-        data: { campusId: catholic.id, studentId, academicYearId: ay.id, total, items: { create: rows.map((r) => ({ feeItemId: r.id, name: r.name, amount: r.amount })) } },
+        data: {
+          campusId: catholic.id,
+          studentId,
+          academicYearId: ay.id,
+          total,
+          ...(plan ? { paymentPlanId: plan.id } : {}),
+          items: { create: rows.map((r) => ({ feeItemId: r.id, name: r.name, amount: r.amount })) },
+          installments: {
+            create: schedule.map((row) => ({
+              campusId: catholic.id,
+              seq: row.seq,
+              label: row.label,
+              amount: row.amount,
+              dueDate: row.dueDate,
+            })),
+          },
+        },
       });
     }
-    const asMaria = await assess(maria.id, ['Tuition — Grade 7', 'Miscellaneous Fee']);
+    const asMaria = await assess(maria.id, ['Tuition — Grade 7', 'Miscellaneous Fee'], { planCode: 'SEMESTRAL' });
     const asJuan = await assess(juan.id, ['Tuition — Grade 11', 'Miscellaneous Fee']);
     await assess(angel.id, ['Tuition — College 1st Year', 'Miscellaneous Fee', 'Laboratory Fee']);
     await assess(carlo.id, ['Tuition — Grade 7', 'Miscellaneous Fee']);

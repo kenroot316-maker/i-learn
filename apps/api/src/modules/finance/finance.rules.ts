@@ -1,11 +1,12 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
-import { PaymentStatus } from '@prisma/client';
+import { DiscountKind, PaymentStatus } from '@prisma/client';
 
 /**
- * Pure finance rules — the void/reissue state machine (H5) and the bulk
- * assessment target resolution (H6), kept free of Prisma so the unit specs can
- * pin them without a database. The controller calls these exact functions, so
- * what the specs prove is what production runs.
+ * Pure finance rules — the void/reissue state machine (H5), the bulk
+ * assessment target resolution (H6), and the discount definition guard
+ * (Track B §3, G3), kept free of Prisma so the unit specs can pin them
+ * without a database. The controller calls these exact functions, so what
+ * the specs prove is what production runs.
  */
 
 /** Round to centavos — money never carries float noise into a comparison. */
@@ -97,4 +98,22 @@ export function assertBulkScopeFields(scope: string, sectionId?: string, gradeLe
     return;
   }
   throw new BadRequestException('scope must be SECTION or GRADE_LEVEL.');
+}
+
+/* --------------------------- discounts (Track B §3, G3) ------------------------- */
+
+/**
+ * A discount definition's value must fit its kind: PERCENT is a share of the
+ * targeted items (0–100 — 150% of a fee is not a discount, it is a subsidy
+ * the campus pays the family), FIXED is pesos (never negative). The DTOs cap
+ * the raw number too; this guard is the pure half so the PATCH path — where
+ * the kind comes from the existing row, not the payload — is covered too.
+ */
+export function assertDiscountValue(kind: DiscountKind, value: number): void {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new BadRequestException('A discount value must be zero or more.');
+  }
+  if (kind === DiscountKind.PERCENT && value > 100) {
+    throw new BadRequestException('A PERCENT discount cannot exceed 100%.');
+  }
 }

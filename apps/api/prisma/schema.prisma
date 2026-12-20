@@ -124,6 +124,20 @@ enum FeeCategory {
   OTHER
 }
 
+// Discount definition kinds (Track B §3, G3) — PERCENT is a share of the
+// targeted items (0–100, guarded by assertDiscountValue); FIXED is pesos.
+enum DiscountKind {
+  PERCENT
+  FIXED
+}
+
+// What a discount definition targets — TUITION-scoped lines only, or every
+// charge line (misc/lab/other included).
+enum DiscountAppliesTo {
+  TUITION
+  ALL
+}
+
 enum PaymentMethod {
   CASH
   GCASH
@@ -234,6 +248,8 @@ model Campus {
   departments           Department[]
   courses               Course[]
   classOfficers         ClassOfficer[]
+  paymentPlans          PaymentPlan[]
+  discounts             Discount[]             @relation("CampusDiscounts")
   enrollmentPeriods     EnrollmentPeriod[]     @relation("CampusEnrollmentPeriods")
   enrollmentEvents      EnrollmentEvent[]      @relation("CampusEnrollmentEvents")
   electionCandidates    ElectionCandidate[]    @relation("CampusElectionCandidates")
@@ -876,9 +892,17 @@ model Assessment {
   student        Student          @relation(fields: [studentId], references: [id])
   academicYearId String
   total          Float
+  // The installment scheme the family picked at assessment time (Track B §3).
+  // Null = no plan chosen; the assessment then carries the single
+  // "Full payment" installment (and pre-wave assessments carry none at all —
+  // every reader must tolerate a missing schedule).
+  paymentPlanId  String?
+  paymentPlan    PaymentPlan?     @relation(fields: [paymentPlanId], references: [id])
   createdAt      DateTime         @default(now())
   items          AssessmentItem[]
   payments       Payment[]
+  installments   AssessmentInstallment[]
+  discounts      AssessmentDiscount[]
 
   @@unique([studentId, academicYearId])
 }
@@ -892,6 +916,104 @@ model AssessmentItem {
   name         String
   amount       Float
   allocations  PaymentAllocation[]
+}
+
+// A campus's tuition scheme menu (Track B §3): what the assessment composer's
+// plan picker lists and what regenerate-plan re-cuts a schedule from. The
+// installment amounts are NOT stored here — they are generated per assessment
+// from (installmentCount, gapMonths, dueDay) and frozen on the assessment —
+// changing the plan later is the explicit regenerate-plan action, which
+// re-cuts the schedule but never the paid history. RLS-scoped by campusId.
+model PaymentPlan {
+  id               String   @id @default(cuid())
+  campusId         String
+  campus           Campus   @relation(fields: [campusId], references: [id])
+  // Stable machine key shown to families — ANNUAL | SEMESTRAL | QUARTERLY |
+  // MONTHLY by convention, but any campus-specific code is legal.
+  code             String
+  name             String
+  // How many installments the plan splits the assessment into (≥1).
+  installmentCount Int
+  // Months between installment due dates (0 for a single installment).
+  gapMonths        Int
+  // Day of month (1–28) later installments fall due. Capped at 28 so no
+  // month can overflow (February) — the generator still clamps defensively.
+  dueDay           Int
+  description      String?
+  active           Boolean  @default(true)
+  assessments      Assessment[]
+
+  @@unique([campusId, code])
+}
+
+// One row of an assessment's installment schedule (Track B §3): generated at
+// assessment time from the picked plan (or the trivial full-payment row) and
+// frozen there — editing the plan never rewrites issued schedules. Status is
+// NEVER stored: it is derived per read by the waterfall in
+// finance.installments.ts from the CONFIRMED payment totals.
+model AssessmentInstallment {
+  id           String     @id @default(cuid())
+  // Tenant unit — RLS-scoped. Denormalized from the assessment for the
+  // standard RLS pattern (see PaymentAllocation).
+  campusId     String
+  assessmentId String
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  // 1-based position in the schedule.
+  seq          Int
+  // e.g. "Installment 2 — Month 1" / "Full payment".
+  label        String
+  amount       Float
+  // Date-only (UTC midnight) — the same convention every @db.Date column uses.
+  dueDate      DateTime   @db.Date
+
+  @@unique([assessmentId, seq])
+  @@index([campusId, dueDate])
+}
+
+// A campus discount definition (Track B §3, G3) — sibling/academic/employee
+// concessions and DepEd subsidies (an ESC grant or SHS voucher enters as a
+// FIXED peso amount). Assessments snapshot name + amount at issue time
+// (AssessmentDiscount), so editing a definition never rewrites issued
+// charges — the same definitions-vs-snapshots split as payment plans.
+// PERCENT 0–100 is enforced by the API (assertDiscountValue); the applier
+// caps at the targeted items anyway, so even bad data cannot flip a line
+// negative. RLS-scoped by campusId like every tenant row.
+model Discount {
+  id        String             @id @default(cuid())
+  campusId  String
+  campus    Campus             @relation("CampusDiscounts", fields: [campusId], references: [id])
+  name      String
+  kind      DiscountKind
+  // PERCENT: 0–100. FIXED: pesos.
+  value     Float
+  appliesTo DiscountAppliesTo  @default(TUITION)
+  active    Boolean            @default(true)
+
+  @@unique([campusId, name])
+}
+
+// One discount's snapshot on one assessment (Track B §3, G3) — name + amount
+// frozen at issue time, the same denormalized campusId pattern as
+// PaymentAllocation/AssessmentInstallment. `discountId` is null for ad-hoc
+// discounts recorded without a catalog row. `amount` is the pesos this
+// discount ACTUALLY took (0 when earlier discounts already wiped the targeted
+// lines — the record shows it was considered, not that it vanished).
+model AssessmentDiscount {
+  id           String     @id @default(cuid())
+  // Tenant unit — RLS-scoped, same denormalized pattern as PaymentAllocation.
+  campusId     String
+  assessmentId String
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  // The Discount definition applied — null for ad-hoc discounts recorded
+  // without a catalog row.
+  discountId   String?
+  // Snapshot of Discount.name at apply time.
+  name         String
+  // Pesos actually taken off the assessed items by this discount (≥ 0).
+  amount       Float
+  createdAt    DateTime   @default(now())
+
+  @@index([campusId, assessmentId])
 }
 
 model Payment {

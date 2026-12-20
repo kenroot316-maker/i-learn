@@ -67,6 +67,16 @@ BEGIN
     'Department',
     'Course',
     'ClassOfficer',
+    -- Finance plans + discounts (Track B §3, G2/G3). All four carry campusId
+    -- and take the standard pattern. PaymentPlan unique is [campusId, code]
+    -- and Discount unique is [campusId, name] (no nullable columns in either);
+    -- AssessmentInstallment unique is [assessmentId, seq] (assessmentId is
+    -- non-nullable) and AssessmentDiscount has no unique at all — the
+    -- nullable-unique trap has nothing to bite on in any of the four.
+    'PaymentPlan',
+    'AssessmentInstallment',
+    'Discount',
+    'AssessmentDiscount',
     'TaskQuestion',
     'TaskOption',
     'TaskSubmission',

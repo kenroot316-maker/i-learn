@@ -15,10 +15,14 @@ import {
   TR,
 } from '@/components/ui';
 import { formatDate, formatPeso } from '@/lib/format';
-import { methodLabel } from '@/components/finance/status';
+import { installmentLabel, installmentTone, methodLabel } from '@/components/finance/status';
 import { paymentLabel, paymentTone } from '@/components/student/status';
 import { PayAssessmentModal, type PayTarget } from '@/components/student/PayAssessmentModal';
-import type { StudentStatement, StatementItem } from '@/components/finance/types';
+import type {
+  StudentStatement,
+  StatementAssessmentBlock,
+  StatementItem,
+} from '@/components/finance/types';
 
 /**
  * Read-only per-fee statement (v2.1) — the family-facing view of the same
@@ -30,6 +34,11 @@ import type { StudentStatement, StatementItem } from '@/components/finance/types
  * Served from GET /finance/students/:studentId/statement, which enforces
  * self/linked-child access for STUDENT/PARENT callers — so this component
  * never has to guess what the caller may see.
+ *
+ * Track B §3 (G2): when the statement carries per-assessment schedule blocks,
+ * each fee card also prints the installment schedule with its waterfall
+ * status — the same view the finance desk sees, hidden entirely when the
+ * assessment has no generated schedule.
  */
 
 interface ItemGroup {
@@ -58,6 +67,14 @@ function groupItems(items: StatementItem[]): ItemGroup[] {
     g.outstanding = Math.round((g.outstanding + item.outstanding) * 100) / 100;
   }
   return groups;
+}
+
+/** The schedule block behind one fee group, from the API's per-assessment blocks. */
+function blockFor(
+  blocks: StatementAssessmentBlock[] | undefined,
+  assessmentId: string,
+): StatementAssessmentBlock | null {
+  return blocks?.find((b) => b.assessmentId === assessmentId) ?? null;
 }
 
 export function FeeStatement({
@@ -104,65 +121,114 @@ export function FeeStatement({
       </dl>
 
       {groups.length ? (
-        groups.map((g) => (
-          <Card key={g.assessmentId}>
-            <CardHeader
-              title={`Fees · SY ${g.academicYearCode}`}
-              sub={`${g.items.length} fee item${g.items.length === 1 ? '' : 's'}`}
-              action={
-                g.outstanding > 0.005 ? (
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setPayTarget({
-                        id: g.assessmentId,
-                        label: `SY ${g.academicYearCode}`,
-                        balance: g.outstanding,
-                      });
-                      setPayOpen(true);
-                    }}
-                  >
-                    Pay (demo)
-                  </Button>
-                ) : (
-                  <Badge tone="green">Fully paid</Badge>
-                )
-              }
-            />
-            <div className="px-5 pb-5">
-              <div className="overflow-hidden rounded-xl border border-hairline">
-                <Table>
-                  <THead>
-                    <TR>
-                      <TH>Fee item</TH>
-                      <TH align="right">Amount</TH>
-                      <TH align="right">Allocated</TH>
-                      <TH align="right">Outstanding</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {g.items.map((item) => (
-                      <TR key={item.assessmentItemId}>
-                        <TD>{item.name}</TD>
-                        <TD align="right">{formatPeso(item.amount)}</TD>
-                        <TD align="right" className="text-ink-2">
-                          {formatPeso(item.allocatedConfirmed)}
-                        </TD>
-                        <TD align="right" className="font-medium">
-                          {item.outstanding > 0.005 ? (
-                            formatPeso(item.outstanding)
-                          ) : (
-                            <span className="text-success">Settled</span>
-                          )}
-                        </TD>
+        groups.map((g) => {
+          const block = blockFor(statement.assessments, g.assessmentId);
+          return (
+            <Card key={g.assessmentId}>
+              <CardHeader
+                title={`Fees · SY ${g.academicYearCode}`}
+                sub={`${g.items.length} fee item${g.items.length === 1 ? '' : 's'}`}
+                action={
+                  g.outstanding > 0.005 ? (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setPayTarget({
+                          id: g.assessmentId,
+                          label: `SY ${g.academicYearCode}`,
+                          balance: g.outstanding,
+                        });
+                        setPayOpen(true);
+                      }}
+                    >
+                      Pay (demo)
+                    </Button>
+                  ) : (
+                    <Badge tone="green">Fully paid</Badge>
+                  )
+                }
+              />
+              <div className="px-5 pb-5">
+                <div className="overflow-hidden rounded-xl border border-hairline">
+                  <Table>
+                    <THead>
+                      <TR>
+                        <TH>Fee item</TH>
+                        <TH align="right">Amount</TH>
+                        <TH align="right">Allocated</TH>
+                        <TH align="right">Outstanding</TH>
                       </TR>
-                    ))}
-                  </TBody>
-                </Table>
+                    </THead>
+                    <TBody>
+                      {g.items.map((item) => (
+                        <TR key={item.assessmentItemId}>
+                          <TD>{item.name}</TD>
+                          <TD align="right">{formatPeso(item.amount)}</TD>
+                          <TD align="right" className="text-ink-2">
+                            {formatPeso(item.allocatedConfirmed)}
+                          </TD>
+                          <TD align="right" className="font-medium">
+                            {item.outstanding > 0.005 ? (
+                              formatPeso(item.outstanding)
+                            ) : (
+                              <span className="text-success">Settled</span>
+                            )}
+                          </TD>
+                        </TR>
+                      ))}
+                    </TBody>
+                  </Table>
+                </div>
+
+                {/* Installment schedule (Track B §3) — the same waterfall the
+                    finance desk sees, hidden entirely when the assessment has
+                    no generated schedule. */}
+                {block && block.installments.length > 0 && (
+                  <div className="mt-5">
+                    <p className="mb-2 text-[13px] font-medium text-ink">
+                      Installment schedule
+                      {block.plan ? (
+                        <span className="font-normal text-ink-2"> · {block.plan.name}</span>
+                      ) : null}
+                    </p>
+                    <div className="overflow-hidden rounded-xl border border-hairline">
+                      <Table>
+                        <THead>
+                          <TR>
+                            <TH className="w-10">#</TH>
+                            <TH>Installment</TH>
+                            <TH align="right">Amount</TH>
+                            <TH>Due date</TH>
+                            <TH>Status</TH>
+                          </TR>
+                        </THead>
+                        <TBody>
+                          {block.installments.map((i) => (
+                            <TR key={`${i.seq}-${i.label}`}>
+                              <TD className="tabular-nums text-ink-2">{i.seq}</TD>
+                              <TD>{i.label}</TD>
+                              <TD align="right" className="tabular-nums">
+                                {formatPeso(i.amount)}
+                              </TD>
+                              <TD className="whitespace-nowrap text-ink-2">
+                                {i.dueDate ? formatDate(i.dueDate) : '—'}
+                              </TD>
+                              <TD>
+                                <Badge tone={installmentTone(i.status)}>
+                                  {installmentLabel(i.status)}
+                                </Badge>
+                              </TD>
+                            </TR>
+                          ))}
+                        </TBody>
+                      </Table>
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
-          </Card>
-        ))
+            </Card>
+          );
+        })
       ) : (
         <Card>
           <EmptyState
