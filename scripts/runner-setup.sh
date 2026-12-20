@@ -27,7 +27,7 @@ set -euo pipefail
 REPO_URL="https://github.com/kenroot316-maker/i-learn"
 RUNNER_DIR="${RUNNER_DIR:-$HOME/actions-runner}"
 RUNNER_NAME="${RUNNER_NAME:-zai-sandbox-runner}"
-RUNNER_VERSION="2.329.0"
+RUNNER_VERSION="2.339.1" # GitHub enforces a minimum runner version at dispatch time — a too-old binary registers but never receives jobs (observed 2026-12-20 with 2.329.0; 2.339.1 dispatches).
 
 TOKEN="${RUNNER_TOKEN:-${1:-}}"
 if [ -z "$TOKEN" ]; then
