@@ -15,6 +15,7 @@ import {
   GradeComponent,
   MediaKind,
   OfficerRole,
+  OfficerScope,
   PaymentMethod,
   PaymentStatus,
   PositionScope,
@@ -1652,7 +1653,7 @@ async function main() {
   await ensureUser('campusadmin@aass.local', 'Teresita Bautista', Role.CAMPUS_ADMIN, catholic.id, undefined, { employeeNo: 'HRM-1001', workSchedule: OFFICE_WEEK });
   const registrar = await ensureUser('registrar@aass.local', 'Campus Registrar', Role.REGISTRAR, catholic.id, undefined, { employeeNo: 'HRM-1002', workSchedule: OFFICE_WEEK });
   const principal = await ensureUser('principal@aass.local', 'Fr. Manuel Lopez', Role.PRINCIPAL, catholic.id, undefined, { employeeNo: 'HRM-1003', workSchedule: OFFICE_WEEK });
-  await ensureUser('dean@aass.local', 'Dr. Cristina Yap', Role.DEAN, catholic.id, undefined, { employeeNo: 'HRM-1004', workSchedule: OFFICE_WEEK });
+  const dean = await ensureUser('dean@aass.local', 'Dr. Cristina Yap', Role.DEAN, catholic.id, undefined, { employeeNo: 'HRM-1004', workSchedule: OFFICE_WEEK });
   const faculty = await ensureUser('faculty@aass.local', 'Liwayway Cruz', Role.FACULTY, catholic.id, undefined, { employeeNo: 'HRM-1005', workSchedule: TEACHING_WEEK });
   const faculty2 = await ensureUser('faculty2@aass.local', 'Rafael Lim', Role.FACULTY, catholic.id, undefined, { employeeNo: 'HRM-1006', workSchedule: TEACHING_WEEK });
   const accounting = await ensureUser('accounting@aass.local', 'Corazon Reyes', Role.ACCOUNTING, catholic.id, undefined, { employeeNo: 'HRM-1007', workSchedule: OFFICE_WEEK });
@@ -1729,6 +1730,15 @@ async function main() {
     await tx.application.deleteMany({ where: { campusId } });
     await tx.admissionRequirement.deleteMany({ where: { campusId } });
     await tx.admissionWindow.deleteMany({ where: { campusId } });
+
+    // College structure (P39). ClassOfficer points at Student and AcademicYear
+    // with Restrict, so its wipe MUST precede the enrollment/student/year
+    // deletes below or a reseed fails on a foreign key instead of quietly
+    // reseeding. Course/Department are only SetNull-referenced (Section,
+    // Subject), so they can go in the same breath.
+    await tx.classOfficer.deleteMany({ where: { campusId } });
+    await tx.course.deleteMany({ where: { campusId } });
+    await tx.department.deleteMany({ where: { campusId } });
 
     await tx.enrollment.deleteMany({ where: { campusId } });
     await tx.sectionSubject.deleteMany({ where: { campusId } });
@@ -2237,6 +2247,64 @@ async function main() {
     await tx.announcement.create({
       data: { campusId: catholic.id, authorId: registrar.id, title: 'Q1 grade submission closes Oct 31', body: 'Faculty are reminded that Q1 gradebook entries lock on October 31. Transmuted grades flow automatically to SF9 report cards.', audience: ['FACULTY', 'REGISTRAR'] },
     });
+
+    /* ------------------------------ College structure (P39) ------------------------------ */
+
+    // Departments, courses and one recorded officers slate — the demonstration
+    // college the owner sees on first sign-in: CCS runs BSIT, the seeded
+    // BSIT-1A set is linked to the course, the college IT subjects carry the
+    // department, and BSIT-1A has its elected officers. Re-running the seed
+    // wipes these with the campus (wipeCampus), so plain creates keep the
+    // counts stable across reseeds.
+    const ccs = await tx.department.create({
+      data: {
+        campusId: catholic.id,
+        code: 'CCS',
+        name: 'College of Computer Studies',
+        description: 'Computing programs — the demonstration department of the college structure.',
+        headUserId: dean.id,
+      },
+    });
+    const bsitCourse = await tx.course.create({
+      data: {
+        campusId: catholic.id,
+        departmentId: ccs.id,
+        code: 'BSIT',
+        name: 'Bachelor of Science in Information Technology',
+        years: 4,
+      },
+    });
+    await tx.section.update({ where: { id: bsit1.id }, data: { courseId: bsitCourse.id } });
+    await tx.subject.update({ where: { id: subj['IT-101'].id }, data: { departmentId: ccs.id } });
+    await tx.subject.update({ where: { id: subj['IT-102'].id }, data: { departmentId: ccs.id } });
+
+    // One SECTION-scope slate on BSIT-1A — the officers picker shows real names
+    // the moment the dean or the teacher opens the class. Angel and Ella are
+    // both ENROLLED in BSIT-1A, which is exactly what the save path's roster
+    // rule asserts; the seed honours the same rule it verifies.
+    await tx.classOfficer.createMany({
+      data: [
+        {
+          campusId: catholic.id,
+          scope: OfficerScope.SECTION,
+          academicYearId: ay.id,
+          sectionId: bsit1.id,
+          position: 'President',
+          studentId: angel.id,
+          recordedById: dean.id,
+        },
+        {
+          campusId: catholic.id,
+          scope: OfficerScope.SECTION,
+          academicYearId: ay.id,
+          sectionId: bsit1.id,
+          position: 'Vice President',
+          studentId: ella.id,
+          recordedById: dean.id,
+        },
+      ],
+    });
+    console.log('  College structure seeded: CCS department, BSIT course, BSIT-1A linked + slate, IT subjects departmentalized');
 
     // Audit trail samples
     await tx.auditLog.create({ data: { campusId: catholic.id, userId: accounting.id, actorName: 'Corazon Reyes', action: 'payment.received', entity: 'Payment', entityId: '2026-0001', meta: { amount: 10000, method: 'GCASH' } } });

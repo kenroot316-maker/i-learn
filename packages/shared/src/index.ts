@@ -5,3 +5,4 @@ export * from './events';
 export * from './feature-flags';
 export * from './gradebook-paste';
 export * from './gradebook-state';
+export * from './officers';

@@ -464,6 +464,58 @@ async function main() {
         },
       });
 
+      // College structure demo (P39) — only the college campus gets a
+      // department, a degree program, the section→course link, and one
+      // recorded officers row. Upserts / create-if-missing, like everything
+      // else in this file, so re-runs keep the counts stable.
+      if (isCollege) {
+        const department = await tx.department.upsert({
+          where: { campusId_code: { campusId: campus.id, code: 'CCS' } },
+          update: { headUserId: users.DEAN.id },
+          create: {
+            campusId: campus.id,
+            code: 'CCS',
+            name: 'College of Computer Studies',
+            headUserId: users.DEAN.id,
+          },
+        });
+        const course = await tx.course.upsert({
+          where: { campusId_code: { campusId: campus.id, code: 'BSIT' } },
+          update: {},
+          create: {
+            campusId: campus.id,
+            departmentId: department.id,
+            code: 'BSIT',
+            name: 'Bachelor of Science in Information Technology',
+            years: 4,
+          },
+        });
+        await tx.section.update({ where: { id: section.id }, data: { courseId: course.id } });
+        const officerExists = await tx.classOfficer.findFirst({
+          where: {
+            campusId: campus.id,
+            scope: 'SECTION',
+            academicYearId: ay.id,
+            sectionId: section.id,
+            position: 'President',
+          },
+        });
+        if (!officerExists) {
+          await tx.classOfficer.create({
+            data: {
+              campusId: campus.id,
+              scope: 'SECTION',
+              academicYearId: ay.id,
+              sectionId: section.id,
+              position: 'President',
+              studentId: student.id,
+              recordedById: users.DEAN.id,
+            },
+          });
+        }
+        console.log('  sfc-college: CCS department, BSIT course linked, 1 class officer (President)');
+      }
+
       /* Course-page materials (S22) — all three honest states on the first
          load, one extra note on the second, authored by the campus's own
          faculty. Create-only: re-runs keep counts stable. */

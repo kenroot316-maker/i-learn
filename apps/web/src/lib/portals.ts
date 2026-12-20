@@ -186,6 +186,8 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       heading: 'Academics',
       items: [
         { label: 'Academic Setup', href: '/registrar/academic', icon: 'bookOpen' },
+        { label: 'College structure', href: '/registrar/college', icon: 'building' },
+        { label: 'My department', href: '/registrar/department', icon: 'graduationCap', roles: ['DEAN'] },
         { label: 'DepEd Reports', href: '/registrar/reports', icon: 'docText' },
         {
           label: 'Scan station',
@@ -223,6 +225,8 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Class record', href: '/faculty/gradebook', icon: 'chartBar' },
         { label: 'Tasks', href: '/faculty/tasks', icon: 'clipboardCheck', feature: 'tasks', roles: ['FACULTY'] },
         { label: 'Students', href: '/faculty/students', icon: 'users' },
+        { label: 'Class officers', href: '/faculty/officers', icon: 'userCheck' },
+        { label: 'My department', href: '/faculty/department', icon: 'graduationCap' },
       ],
     },
     {

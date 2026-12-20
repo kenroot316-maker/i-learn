@@ -53,6 +53,14 @@ BEGIN
     -- the tasks family. No unique constraints, so the nullable-unique trap
     -- has nothing to bite on.
     'LearningMaterial',
+    -- College structure (P39). All three carry campusId and take the standard
+    -- pattern. Department.code / Course.code are unique per campus (nullable
+    -- columns are absent from both uniques), ClassOfficer has no unique at all
+    -- (a slate is replaced wholesale, delete-then-create inside one tx), so
+    -- the nullable-unique trap has nothing to bite on here either.
+    'Department',
+    'Course',
+    'ClassOfficer',
     'TaskQuestion',
     'TaskOption',
     'TaskSubmission',
