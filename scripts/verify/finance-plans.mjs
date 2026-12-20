@@ -146,7 +146,7 @@ function todayIso() {
 async function main() {
   section('Session — the roles this matrix needs');
   const session = {};
-  for (const who of ['accounting', 'campusadmin', 'faculty', 'bianca', 'northadmin']) {
+  for (const who of ['accounting', 'campusadmin', 'faculty', 'maria', 'northadmin']) {
     const result = await login(who);
     session[who] = { token: result.accessToken, user: result.user };
     console.log(`  signed in: ${who} (${result.user.role})`);
@@ -154,7 +154,7 @@ async function main() {
   const accounting = session.accounting;
   const campusadmin = session.campusadmin;
   const faculty = session.faculty;
-  const bianca = session.bianca;
+  const maria = session.maria;
   const northadmin = session.northadmin;
 
   const hrMain = accounting.user.campusId;
@@ -184,7 +184,7 @@ async function main() {
   check('kinds and scopes round-trip', sibling?.kind === 'PERCENT' && sibling?.value === 10 && esc?.kind === 'FIXED' && esc?.value === 5000, JSON.stringify({ sibling, esc }));
 
   checkStatus('a teacher is refused the plan catalog (403)', await call(faculty.token, '/finance/payment-plans'), 403);
-  checkStatus('a learner is refused the discount catalog (403)', await call(bianca.token, '/finance/discounts'), 403);
+  checkStatus('a learner is refused the discount catalog (403)', await call(maria.token, '/finance/discounts'), 403);
 
   /* ------------------------------ plan writes ---------------------------- */
 
@@ -305,6 +305,8 @@ async function main() {
   const biancaRow = (assessmentsAfter.body ?? []).find((row) => row.student?.person?.firstName === 'Bianca');
   check('Bianca assessment row appears', Boolean(biancaRow), 'no Bianca row');
   const biancaAssessmentId = biancaRow?.id;
+  const mariaId = (assessmentsAfter.body ?? []).find((row) => row.student?.person?.firstName === 'Maria')?.student?.id;
+  check('Maria student id resolves from the assessments list', Boolean(mariaId));
 
   const detail = await call(accounting.token, `/finance/assessments/${biancaAssessmentId}`);
   checkOk('assessment detail loads with the schedule', detail);
@@ -367,9 +369,9 @@ async function main() {
   checkEq('block discount sum is informational (7,500)', block?.totals?.discounts, 7500);
   checkEq('block balance equals charges with nothing paid', block?.totals?.balance, 21000);
 
-  const selfStatement = await call(bianca.token, `/finance/students/${biancaId}/statement`);
+  const selfStatement = await call(maria.token, `/finance/students/${mariaId}/statement`);
   checkOk('a learner reads their own statement (schedule included)', selfStatement);
-  check('the learner sees their own installment plan', (selfStatement.body?.assessments?.[0]?.plan?.code) === 'VERIFY3', JSON.stringify(selfStatement.body?.assessments?.[0]?.plan));
+  check('the learner sees their own seeded installment plan', (selfStatement.body?.assessments?.[0]?.plan?.code) === 'SEMESTRAL', JSON.stringify(selfStatement.body?.assessments?.[0]?.plan));
 
   /* ------------------------------- payments ------------------------------- */
 
