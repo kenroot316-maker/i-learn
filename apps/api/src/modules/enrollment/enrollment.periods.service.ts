@@ -22,6 +22,7 @@ import {
   nextGradeLevel,
   PromoteSection,
   pickBalancedSection,
+  withPlannedPicks,
 } from './enrollment.promote';
 
 type Tx = Prisma.TransactionClient;
@@ -643,7 +644,10 @@ export class EnrollmentPeriodsService {
         }
         if (!section && !mismatch) {
           const pool = sectionsByGrade.get(toGrade) ?? [];
-          section = pickBalancedSection(pool, fills);
+          // Picks made earlier in THIS run count toward fill — without them
+          // the picker would send every learner to the alphabetically-first
+          // section until it is full (the legacy behavior this port fixes).
+          section = pickBalancedSection(pool, withPlannedPicks(fills, alreadyPlanned));
         }
 
         if (mismatch) {

@@ -81,7 +81,9 @@ export interface PromoteSection {
  * The balanced seat picker: among sections of the target grade, fewest
  * currently-ENROLLED learners first; ties break on section name so a dry run
  * and its commit assign identically. `fills` maps sectionId → running fill
- * count (the caller bumps it after each pick so one run stays balanced).
+ * count — pass withPlannedPicks(fills, alreadyPlanned) so picks made earlier
+ * in the SAME run count too; otherwise every learner piles into the
+ * alphabetically-first section (the legacy bug this helper exists to prevent).
  * Returns null when the grade has no sections at all (caller → NO_SECTION) —
  * a full grade is the caller's SECTION_FULL skip.
  */
@@ -96,4 +98,21 @@ export function pickBalancedSection(
     if (fillA !== fillB) return fillA - fillB;
     return a.name.localeCompare(b.name);
   })[0];
+}
+
+/**
+ * Merge the DB-read fills with the picks this run has already planned, so the
+ * picker balances ACROSS the run, not just against the database. Deterministic:
+ * a dry run and its commit build the same merged map in the same order and
+ * therefore assign identically.
+ */
+export function withPlannedPicks(
+  fills: Map<string, number>,
+  planned: Map<string, number>,
+): Map<string, number> {
+  const merged = new Map(fills);
+  for (const [sectionId, count] of planned) {
+    merged.set(sectionId, (merged.get(sectionId) ?? 0) + count);
+  }
+  return merged;
 }

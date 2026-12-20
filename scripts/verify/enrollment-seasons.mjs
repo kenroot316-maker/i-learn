@@ -351,7 +351,14 @@ async function main() {
   const returningCount = toStats.body?.newVsReturning?.returning ?? -1;
   checkEq('every promoted learner counts as returning', returningCount, promoted.length);
   const g8 = (toStats.body?.perGrade ?? []).find((grade) => grade.gradeLevel === 'G8');
-  check('per-grade fill shows G8 sections', Boolean(g8 && g8.sections.length === 2), JSON.stringify(g8));
+  check('per-grade fill covers both G8 sections', Boolean(g8 && g8.sections.length === 2), JSON.stringify(g8));
+  if (g8 && promoted.length >= 2) {
+    check(
+      'the balanced picker spread the run across both sections (planned picks count toward fill)',
+      g8.sections.every((sec) => sec.fill >= 1),
+      JSON.stringify(g8.sections),
+    );
+  }
 
   // Repeat the dry run: everyone is ALREADY_ENROLLED now — the honest skip.
   const redry = await call(registrar.token, '/enrollment/promote', {
@@ -404,7 +411,15 @@ async function main() {
   const mlRows = masterlist.body?.rows ?? [];
   checkEq('the masterlist holds exactly the from-year enrollments', mlRows.length, fromRows.length);
   checkEq('the summary total agrees with the rows', masterlist.body?.summary?.total, mlRows.length);
-  checkEq('male + female accounts for every row', (masterlist.body?.summary?.male ?? 0) + (masterlist.body?.summary?.female ?? 0), mlRows.length);
+  // Sex is optional on Person (the demo seed leaves most blank), so the
+  // honest invariant is: the summary splits exactly the rows that carry a
+  // sex — not that it accounts for every row.
+  const rowsWithSex = mlRows.filter((row) => row.sex).length;
+  checkEq(
+    'the summary splits exactly the rows that carry a sex',
+    (masterlist.body?.summary?.male ?? 0) + (masterlist.body?.summary?.female ?? 0),
+    rowsWithSex,
+  );
   const gradeOrderKey = (gradeLevel) => {
     const match = /^G(\d{1,2})$/.exec(gradeLevel ?? '');
     return match ? Number(match[1]) : 1000;
@@ -425,7 +440,13 @@ async function main() {
   check('the CSV opens with the SF1-style header', String(csv.body).startsWith('No,LRN,Name,Sex,Birth Date,Age,Grade Level,Section,Guardian,Guardian Phone,Status'));
   const csvLines = String(csv.body).split('\n').filter((line) => line.trim() !== '');
   checkEq('the CSV carries header + one line per row + summary', csvLines.length, mlRows.length + 2);
-  check('the CSV summary line matches the JSON summary', String(csv.body).includes(`Summary: ${masterlist.body.summary.male} male, ${masterlist.body.summary.female} female, ${masterlist.body.summary.total} total`));
+  check(
+    'the CSV summary line matches the JSON summary',
+    String(csv.body).includes(`Summary: ${masterlist.body.summary.male} male, ${masterlist.body.summary.female} female, ${masterlist.body.summary.total} total`),
+  );
+
+  const deanRead = await call(dean.token, '/enrollment/periods');
+  checkOk('a dean may read seasons (leadership is read-only, not blind)', deanRead);
 
   /* ------------------------------- tenancy --------------------------------- */
 

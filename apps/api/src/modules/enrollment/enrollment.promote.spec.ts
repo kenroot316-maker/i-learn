@@ -2,6 +2,7 @@ import {
   gradeOrder,
   nextGradeLevel,
   pickBalancedSection,
+  withPlannedPicks,
   type PromoteSection,
 } from './enrollment.promote';
 
@@ -106,5 +107,49 @@ describe('pickBalancedSection', () => {
 
   it('returns null for an empty pool (the caller skips NO_SECTION)', () => {
     expect(pickBalancedSection([], new Map())).toBeNull();
+  });
+});
+
+describe('withPlannedPicks', () => {
+  const sections: PromoteSection[] = [
+    { id: 'sec-a', name: 'Aguinaldo', gradeLevel: 'G8', capacity: 40 },
+    { id: 'sec-b', name: 'Benjamin', gradeLevel: 'G8', capacity: 40 },
+  ];
+
+  it('lets picks made earlier in the same run count toward fill — the run balances across sections', () => {
+    // Both sections start empty (a fresh target year): without the merge the
+    // picker would see a permanent 0-0 tie broken by name and pile every
+    // learner into Aguinaldo — the legacy behavior this helper prevents.
+    const fills = new Map<string, number>();
+    const planned = new Map<string, number>();
+    const picks: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const picked = pickBalancedSection(sections, withPlannedPicks(fills, planned))!;
+      picks.push(picked.id);
+      planned.set(picked.id, (planned.get(picked.id) ?? 0) + 1);
+    }
+    expect(picks).toEqual(['sec-a', 'sec-b', 'sec-a', 'sec-b']);
+  });
+
+  it('still prefers the DB-emptiest section once planned picks even out', () => {
+    const fills = new Map([
+      ['sec-a', 30],
+      ['sec-b', 2],
+    ]);
+    const planned = new Map([
+      ['sec-b', 1],
+    ]);
+    // Benjamin: 2 DB + 1 planned = 3; Aguinaldo: 30 — Benjamin wins despite
+    // carrying a planned pick.
+    expect(pickBalancedSection(sections, withPlannedPicks(fills, planned))?.id).toBe('sec-b');
+  });
+
+  it('does not mutate the inputs (a dry run can rebuild the merge)', () => {
+    const fills = new Map([['sec-a', 1]]);
+    const planned = new Map([['sec-a', 2]]);
+    const merged = withPlannedPicks(fills, planned);
+    expect(merged.get('sec-a')).toBe(3);
+    expect(fills.get('sec-a')).toBe(1);
+    expect(planned.get('sec-a')).toBe(2);
   });
 });
