@@ -41,10 +41,10 @@ export const ROUTES = [
   ['/apply/new', 'public'],
   ['/apply/status', 'public'],
   ['/apply/submitted', 'public'],
-  // The enrollment funnel (Wave 6) is the fourth signed-out surface: the
-  // network landing and one seeded campus page, both no-auth reads.
+  // The enrollment funnel (Wave 6) is the fourth signed-out surface. The
+  // landing is static; the per-campus page is dynamic (`[campusSlug]`) and
+  // covered by shots.mjs like every other detail route.
   ['/enroll', 'public'],
-  ['/enroll/hr-main', 'public'],
   ['/account', 'admin'],
   // The notification inbox lives outside any single portal and must render
   // under each role's own AppShell; the bell is visible in every portal.
