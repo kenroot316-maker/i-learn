@@ -41,6 +41,10 @@ export const ROUTES = [
   ['/apply/new', 'public'],
   ['/apply/status', 'public'],
   ['/apply/submitted', 'public'],
+  // The enrollment funnel (Wave 6) is the fourth signed-out surface: the
+  // network landing and one seeded campus page, both no-auth reads.
+  ['/enroll', 'public'],
+  ['/enroll/hr-main', 'public'],
   ['/account', 'admin'],
   // The notification inbox lives outside any single portal and must render
   // under each role's own AppShell; the bell is visible in every portal.
@@ -118,7 +122,7 @@ export const ROUTES = [
  * stays a human's to make.
  */
 const PREFIX_ROLE = [
-  [/^\/(apply)?(\/|$)/, 'public'], // `/apply` is signed-out; `/` is handled below
+  [/^\/(apply|enroll)(\/|$)/, 'public'], // `/apply` + `/enroll` are signed-out; `/` is handled below
   [/^\/($|sign-in)/, 'public'],
   [/^\/notifications(\/|$)/, 'admin'],
   [/^\/(admin|account|dashboard|faith)(\/|$)/, 'admin'],

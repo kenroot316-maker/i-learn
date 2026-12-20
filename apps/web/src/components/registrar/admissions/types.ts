@@ -495,6 +495,11 @@ export interface DecisionResult {
   status: string | null;
   provisionedStudentId: string | null;
   student: ProvisionedStudent | null;
+  /** Wave 6 — the accept-time placement, when the registrar named a section. */
+  sectionId: string | null;
+  sectionName: string | null;
+  /** Wave 6 — the fee assessment built on accept, when one was created. */
+  assessmentId: string | null;
 }
 
 /* --------------------------------- readers --------------------------------- */
@@ -615,6 +620,9 @@ export function toDecisionResult(raw: unknown): DecisionResult {
       student?.id ??
       null,
     student,
+    sectionId: str(body.sectionId),
+    sectionName: str(body.sectionName),
+    assessmentId: str(body.assessmentId),
   };
 }
 

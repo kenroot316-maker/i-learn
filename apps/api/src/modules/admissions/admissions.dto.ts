@@ -712,6 +712,33 @@ export class DecisionDto {
   @IsOptional()
   @IsISO8601()
   dueAt?: string;
+
+  /**
+   * Wave 6 — ACCEPT only: the registrar's explicit section for this learner.
+   * An explicit choice IS the placement decision, so accept enrolls the
+   * provisioned learner (Enrollment source=ADMISSION) after validating the
+   * section against the campus, the applicant's grade and the window's school
+   * year, and capacity-checking it — a full section trips SECTION_FULL (409),
+   * which the desk surfaces as "waitlist instead". Omitted ⇒ the current
+   * behavior stands: acceptance creates identities only, and the Enrollment
+   * console places the learner (the legacy auto-pick of the first section
+   * with room is deliberately NOT ported — silently placing a learner in an
+   * arbitrary section is what this repo's acceptance contract refuses).
+   */
+  @IsOptional()
+  @IsString()
+  sectionId?: string;
+
+  /**
+   * Wave 6 — ACCEPT only: also build the enrollment-fee assessment from the
+   * campus's active fee items for the grade (default true, matching the
+   * legacy contract). No items, no assessment — a campus that has not priced
+   * its fees yet must not block an approval. The Payment is never created
+   * here: orNumber is a finance-owned series.
+   */
+  @IsOptional()
+  @IsBoolean()
+  createAssessment?: boolean;
 }
 
 export class ReopenDto {

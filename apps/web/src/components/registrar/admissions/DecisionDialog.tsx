@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icons';
-import { Button, ErrorNote, Field, Input, Modal, Textarea, cn } from '@/components/ui';
+import { Button, ErrorNote, Field, Input, Modal, Select, Textarea, Toggle, cn } from '@/components/ui';
 import type { DecisionAction } from './types';
 
 export interface DecisionPayload {
@@ -10,6 +10,19 @@ export interface DecisionPayload {
   note?: string;
   dueAt?: string;
   requirementCodes?: string[];
+  /** Wave 6 — ACCEPT: the registrar's explicit section for this learner. */
+  sectionId?: string;
+  /** Wave 6 — ACCEPT: build the enrollment-fee assessment from the fee items. */
+  createAssessment?: boolean;
+}
+
+/** A section option for the accept-time placement picker. */
+export interface SectionOption {
+  id: string;
+  name: string;
+  gradeLevel: string;
+  enrolled: number;
+  capacity: number;
 }
 
 export interface RequirementOption {
@@ -78,6 +91,9 @@ export function DecisionDialog({
   context,
   requirements,
   loading,
+  /** Wave 6 — ACCEPT: the campus's sections for the applicant's grade. */
+  sections,
+  sectionsLoading,
   onClose,
   onConfirm,
 }: {
@@ -89,6 +105,10 @@ export function DecisionDialog({
   requirements?: RequirementOption[];
   /** True while the caller is still fetching the outstanding list. */
   loading?: boolean;
+  /** Wave 6 — ACCEPT: sections to offer (same grade + window year). */
+  sections?: SectionOption[];
+  /** True while the caller is still fetching those sections. */
+  sectionsLoading?: boolean;
   onClose: () => void;
   /** Must throw on failure; the dialog keeps itself open and shows the message. */
   onConfirm: (payload: DecisionPayload) => Promise<void>;
@@ -97,6 +117,10 @@ export function DecisionDialog({
   const [note, setNote] = useState('');
   const [dueAt, setDueAt] = useState('');
   const [codes, setCodes] = useState<string[]>([]);
+  // Wave 6 — accept-time placement: empty string = "assign later" (the
+  // pre-Wave-6 behavior); a value = place the learner in that section NOW.
+  const [sectionId, setSectionId] = useState('');
+  const [createAssessment, setCreateAssessment] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -106,6 +130,8 @@ export function DecisionDialog({
     setNote('');
     setDueAt('');
     setCodes([]);
+    setSectionId('');
+    setCreateAssessment(true);
     setError(null);
     setBusy(false);
   }, [open, action]);
@@ -127,6 +153,8 @@ export function DecisionDialog({
         note: note.trim() || undefined,
         dueAt: action === 'REQUEST_DOCS' && dueAt ? dueAt : undefined,
         requirementCodes: codes.length ? codes : undefined,
+        sectionId: action === 'ACCEPT' && sectionId ? sectionId : undefined,
+        createAssessment: action === 'ACCEPT' ? createAssessment : undefined,
       });
     } catch (e) {
       setError((e as Error).message);
@@ -214,6 +242,49 @@ export function DecisionDialog({
             <p className="mt-2 text-[12px] text-ink-3">
               Leave all unticked to ask for everything still outstanding.
             </p>
+          </div>
+        )}
+
+        {action === 'ACCEPT' && (
+          <div className="space-y-3">
+            {sectionsLoading ? (
+              <p className="text-[12px] text-ink-3">Reading this grade's sections…</p>
+            ) : (
+              <Field
+                label="Assign a section now"
+                hint={
+                  (sections ?? []).length === 0
+                    ? 'No sections for this grade yet — the learner can be placed later in the enrollment console.'
+                    : 'Optional. A choice enrolls the learner immediately and is capacity-checked; a full section is refused so you can waitlist instead.'
+                }
+              >
+                <Select
+                  value={sectionId}
+                  onChange={(e) => setSectionId(e.target.value)}
+                >
+                  <option value="">Assign later in the enrollment console</option>
+                  {(sections ?? []).map((section) => (
+                    <option key={section.id} value={section.id}>
+                      {section.name} · {section.enrolled}/{section.capacity} seated
+                      {section.enrolled >= section.capacity ? ' (full)' : ''}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            <div className="flex items-center justify-between rounded-xl border border-hairline px-3.5 py-3">
+              <div className="pr-4">
+                <p className="text-[13px] font-medium text-ink">Prepare the fee assessment</p>
+                <p className="mt-0.5 text-[12px] text-ink-3">
+                  Copies this campus's published fee items for the grade. No items, no assessment.
+                </p>
+              </div>
+              <Toggle
+                checked={createAssessment}
+                onChange={setCreateAssessment}
+                label="Fee assessment"
+              />
+            </div>
           </div>
         )}
 

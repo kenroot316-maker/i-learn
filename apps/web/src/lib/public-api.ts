@@ -257,3 +257,27 @@ export function fetchStatus(reference: string, code: string, signal?: AbortSigna
     { trackingCode: code, signal },
   );
 }
+
+/* --------------------------- public enrollment funnel --------------------------- */
+
+/**
+ * The /enroll half (Wave 6): the two no-auth reads behind the network landing
+ * and the per-campus enroll page. Marketing facts only — campus identity, the
+ * OPEN enrollment season, open admission windows, requirement LABELS and fee
+ * AMOUNTS; no applicant PII ever crosses these endpoints, and an unknown slug
+ * is the same shared 404 the admissions surface throws.
+ */
+export const ENROLLMENT_PUBLIC_BASE = '/enrollment/public';
+
+/** The network's campuses, in API order — the /enroll landing's card grid. */
+export function fetchEnrollCampuses(signal?: AbortSignal) {
+  return publicApi<unknown[]>(`${ENROLLMENT_PUBLIC_BASE}/campuses`, { signal });
+}
+
+/** One campus's full enroll payload; 404 for a slug that is not published. */
+export function fetchEnrollCampus(slug: string, signal?: AbortSignal) {
+  return publicApi<unknown>(
+    `${ENROLLMENT_PUBLIC_BASE}/campuses/${encodeURIComponent(slug)}`,
+    { signal },
+  );
+}

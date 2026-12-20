@@ -198,6 +198,15 @@ model Campus {
   /// distinct, so many campuses may have no code while no two may share one.
   /// An empty-string default would make the second codeless campus collide.
   admissionCode         String?                @unique
+  /// Public enrollment profile (Wave 6 parity): the marketing facts the
+  /// anonymous /enroll pages publish for this campus — who/where to find it
+  /// and how to reach the office. Nullable so an unlisted campus simply
+  /// renders without those lines; there is no PII here by definition (a
+  /// campus's office phone is published information, not a person's).
+  address               String?
+  city                  String?
+  phone                 String?
+  email                 String?
   createdAt             DateTime               @default(now())
   academicYears         AcademicYear[]
   users                 User[]                 @relation("CampusUser")

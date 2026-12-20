@@ -28,7 +28,12 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { LEVEL_TYPES, dayLabel, levelLabel, useDebounced } from '@/components/registrar/types';
-import { DecisionDialog, type DecisionPayload, type RequirementOption } from './DecisionDialog';
+import {
+  DecisionDialog,
+  type DecisionPayload,
+  type RequirementOption,
+  type SectionOption,
+} from './DecisionDialog';
 import { WindowBanner } from './WindowBanner';
 import {
   APPLICANT_TYPE_OPTIONS,
@@ -94,6 +99,9 @@ export function AdmissionsQueue() {
   const [dialogFor, setDialogFor] = useState<ApplicationRow | null>(null);
   const [dialogAction, setDialogAction] = useState<DecisionAction | null>(null);
   const [dialogRequirements, setDialogRequirements] = useState<RequirementOption[]>([]);
+  // Wave 6 — this grade's sections for the accept-time placement picker.
+  const [dialogSections, setDialogSections] = useState<SectionOption[]>([]);
+  const [dialogSectionsLoading, setDialogSectionsLoading] = useState(false);
   const [preparing, setPreparing] = useState(false);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
@@ -168,6 +176,26 @@ export function AdmissionsQueue() {
     setDialogFor(row);
     setDialogAction(action);
     setDialogRequirements([]);
+    // Wave 6 — ACCEPT offers this grade's sections for the placement picker.
+    if (action === 'ACCEPT') {
+      setDialogSections([]);
+      setDialogSectionsLoading(true);
+      try {
+        const params = new URLSearchParams();
+        params.set('levelType', row.levelType);
+        if (row.gradeLevel) params.set('gradeLevel', row.gradeLevel);
+        const rows = await api<Array<{ id: string; name: string; gradeLevel: string; enrolled: number; capacity: number }>>(
+          `/academic/sections?${params.toString()}`,
+        );
+        setDialogSections(Array.isArray(rows) ? rows : []);
+      } catch {
+        // An empty picker is the honest fallback — "assign later" still stands.
+        setDialogSections([]);
+      } finally {
+        setDialogSectionsLoading(false);
+      }
+      return;
+    }
     if (action !== 'REQUEST_DOCS') return;
 
     setPreparing(true);
@@ -189,6 +217,7 @@ export function AdmissionsQueue() {
     setDialogFor(null);
     setDialogAction(null);
     setDialogRequirements([]);
+    setDialogSections([]);
   }
 
   async function submitDecision(payload: DecisionPayload) {
@@ -204,11 +233,17 @@ export function AdmissionsQueue() {
 
     if (dialogAction === 'ACCEPT') {
       const who = dialogFor;
+      const placed = result.sectionName
+        ? ` Placed in ${result.sectionName} — the seat is live in the enrollment console.`
+        : ' Placement can be made in the enrollment console.';
+      const assessed = result.assessmentId
+        ? ' An enrollment-fee assessment was prepared for the business office.'
+        : '';
       setNotice({
         text: result.provisionedStudentId
           ? `Accepted ${fullNameOf(who)}. A Student record was created${
               result.student?.name ? ` for ${result.student.name}` : ''
-            }${result.student?.lrn ? ` (LRN ${result.student.lrn})` : ''} and now appears in the directory.`
+            }${result.student?.lrn ? ` (LRN ${result.student.lrn})` : ''}.${placed}${assessed}`
           : `Accepted ${fullNameOf(who)}. The application reads approved.`,
         href: result.provisionedStudentId ? `/registrar/students/${result.provisionedStudentId}` : undefined,
         hrefLabel: 'Open the student record',
@@ -495,6 +530,8 @@ export function AdmissionsQueue() {
         context={dialogFor ? applicationLine(dialogFor) : undefined}
         requirements={dialogRequirements}
         loading={preparing}
+        sections={dialogSections}
+        sectionsLoading={dialogSectionsLoading}
         onClose={closeDialog}
         onConfirm={submitDecision}
       />

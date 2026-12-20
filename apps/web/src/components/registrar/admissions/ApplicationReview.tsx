@@ -15,7 +15,11 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { dayLabel } from '@/components/registrar/types';
-import { DecisionDialog, type DecisionPayload } from './DecisionDialog';
+import {
+  DecisionDialog,
+  type DecisionPayload,
+  type SectionOption,
+} from './DecisionDialog';
 import {
   DocumentChecklist,
   type DocumentStatusAction,
@@ -76,10 +80,41 @@ export function ApplicationReview({ applicationId }: { applicationId: string }) 
 
   const [dialogAction, setDialogAction] = useState<DecisionAction | null>(null);
   const [reopenOpen, setReopenOpen] = useState(false);
+  // Wave 6 — this applicant's grade sections for the accept-time placement
+  // picker; fetched when the ACCEPT dialog opens, from the desk's own detail.
+  const [reviewSections, setReviewSections] = useState<SectionOption[]>([]);
+  const [reviewSectionsLoading, setReviewSectionsLoading] = useState(false);
   /** The document a verdict call is in flight for — its menu is disabled meanwhile. */
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+
+  // Wave 6 — when the ACCEPT dialog opens, read this grade's sections so the
+  // placement picker offers the real seats (with their fill counts).
+  useEffect(() => {
+    if (dialogAction !== 'ACCEPT' || !detail) return;
+    let cancelled = false;
+    setReviewSectionsLoading(true);
+    (async () => {
+      try {
+        const params = new URLSearchParams();
+        params.set('levelType', detail.levelType);
+        if (detail.gradeLevel) params.set('gradeLevel', detail.gradeLevel);
+        const rows = await api<
+          Array<{ id: string; name: string; gradeLevel: string; enrolled: number; capacity: number }>
+        >(`/academic/sections?${params.toString()}`);
+        if (!cancelled) setReviewSections(Array.isArray(rows) ? rows : []);
+      } catch {
+        // An empty picker is the honest fallback — "assign later" still stands.
+        if (!cancelled) setReviewSections([]);
+      } finally {
+        if (!cancelled) setReviewSectionsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dialogAction, detail]);
 
   useEffect(() => {
     let cancelled = false;
@@ -156,11 +191,17 @@ export function ApplicationReview({ applicationId }: { applicationId: string }) 
     );
 
     if (dialogAction === 'ACCEPT') {
+      const placed = result.sectionName
+        ? ` Placed in ${result.sectionName} — the seat is live in the enrollment console.`
+        : ' Placement can be made in the enrollment console.';
+      const assessed = result.assessmentId
+        ? ' An enrollment-fee assessment was prepared for the business office.'
+        : '';
       setNotice(
         result.provisionedStudentId
           ? `Accepted. A Student record was created${
               result.student?.name ? ` for ${result.student.name}` : ''
-            }${result.student?.lrn ? ` (LRN ${result.student.lrn})` : ''} — it is in the learner directory now.`
+            }${result.student?.lrn ? ` (LRN ${result.student.lrn})` : ''}.${placed}${assessed}`
           : 'Accepted. The application reads approved.',
       );
     } else if (dialogAction === 'REJECT') {
@@ -532,6 +573,8 @@ export function ApplicationReview({ applicationId }: { applicationId: string }) 
         name={name}
         context={applicationLine(detail)}
         requirements={requestable.map((doc) => ({ code: doc.code, label: doc.label }))}
+        sections={reviewSections}
+        sectionsLoading={reviewSectionsLoading}
         onClose={() => setDialogAction(null)}
         onConfirm={submitDecision}
       />

@@ -8,6 +8,8 @@ import {
   AdmissionStatus,
   AcademicLevelType,
   ApplicantDocumentStatus,
+  EnrollmentPeriodStatus,
+  EnrollmentStatus,
   Prisma,
   Role,
 } from '@prisma/client';
@@ -19,6 +21,11 @@ import { AuthUser } from '../auth/jwt-auth.guard';
 import { AuditService } from '../audit/audit.service';
 import { AdmissionsPublicService } from './admissions.public.service';
 import { canSetDocumentStatus } from './admissions.levels';
+import {
+  SECTION_FULL_MESSAGE,
+  sectionChoiceRejectionMessage,
+  validateSectionChoice,
+} from './admissions.section-choice';
 import {
   CreateRequirementDto,
   DecisionDto,
@@ -304,8 +311,12 @@ export class AdmissionsService {
   /**
    * The four decisions. ACCEPT marks the application APPROVED and provisions
    * the learner plus any supplied guardian/parent identity in the SAME
-   * transaction. Section assignment is a separate registrar action in the
-   * Enrollment workspace (docs/08 §1, decision 4).
+   * transaction. Section placement stays a separate registrar action in the
+   * Enrollment workspace (docs/08 §1, decision 4) — UNLESS the registrar
+   * explicitly names a section on the accept (Wave 6): an explicit choice IS
+   * the placement decision, so it enrolls immediately, capacity-checked. The
+   * legacy auto-pick of the first section with room is deliberately not
+   * ported; nothing is placed that the registrar did not choose.
    */
   async decide(campusId: string, id: string, dto: DecisionDto, caller: AuthUser) {
     const result = await withTenant(this.prisma, campusId, async (tx) => {
@@ -317,7 +328,9 @@ export class AdmissionsService {
 
       const application = await tx.application.findFirst({
         where: { id, campusId },
-        include: { window: { select: { documentsDeleteAfterDays: true } } },
+        include: {
+          window: { select: { documentsDeleteAfterDays: true, academicYearId: true } },
+        },
       });
       if (!application) throw new NotFoundException('Application not found');
       if (application.status === AdmissionStatus.DRAFT) {
@@ -334,7 +347,10 @@ export class AdmissionsService {
         if (application.provisionedStudentId) {
           throw new ConflictException('This application has already provisioned a student.');
         }
-        const provisioned = await this.provision(tx, campusId, application, caller);
+        const provisioned = await this.provision(tx, campusId, application, caller, {
+          sectionId: dto.sectionId,
+          createAssessment: dto.createAssessment ?? true,
+        });
         const updated = await tx.application.update({
           where: { id },
           data: {
@@ -360,6 +376,10 @@ export class AdmissionsService {
               parentAccountLinked: Boolean(provisioned.guardianProvisioning?.parentAccountLinked),
               parentAccountCreated: Boolean(provisioned.guardianProvisioning?.parentAccountCreated),
               credentialSetupRequired: Boolean(provisioned.guardianProvisioning?.credentialSetupRequired),
+              // Wave 6 — what acceptance did beyond the identities.
+              sectionId: provisioned.sectionId,
+              assessmentId: provisioned.assessmentId,
+              enrollmentPeriodId: provisioned.enrollmentPeriodId,
             } as Prisma.InputJsonValue,
           },
         });
@@ -368,6 +388,10 @@ export class AdmissionsService {
           provisionedStudentId: updated.provisionedStudentId,
           student: provisioned.student,
           guardianProvisioning: provisioned.guardianProvisioning,
+          sectionId: provisioned.sectionId,
+          sectionName: provisioned.sectionName,
+          assessmentId: provisioned.assessmentId,
+          enrollmentPeriodId: provisioned.enrollmentPeriodId,
         };
       }
 
@@ -818,6 +842,15 @@ export class AdmissionsService {
    *             must reset it at handoff.
    *   Enrollment — the registrar assigns a section after approval in the
    *             Enrollment workspace; ACCEPT does not create an active seat.
+   *             EXCEPTION (Wave 6): when the registrar names a section ON the
+   *             accept, that choice IS the placement decision and the seat is
+   *             created here — validated (campus/grade/year) and capacity-
+   *             checked via validateSectionChoice; a full section trips
+   *             SECTION_FULL so the desk can waitlist instead.
+   *   Assessment — Wave 6, on by default: the enrollment-fee assessment is
+   *             copied from the campus's active fee items for the grade. No
+   *             items, no assessment — an unpriced campus must not block an
+   *             approval. No Payment: orNumber is finance-owned.
    */
   private async provision(
     tx: Tx,
@@ -842,6 +875,7 @@ export class AdmissionsService {
       gradeLevel: string;
     },
     _caller: AuthUser,
+    opts: { sectionId?: string; createAssessment: boolean } = { createAssessment: false },
   ): Promise<{
     studentId: string;
     student: { id: string; lrn: string | null; name: string } | null;
@@ -851,6 +885,13 @@ export class AdmissionsService {
       parentAccountCreated: boolean;
       credentialSetupRequired: boolean;
     } | null;
+    /** Wave 6 — the seat created by an explicit accept-time section, if any. */
+    sectionId: string | null;
+    sectionName: string | null;
+    /** Wave 6 — the enrollment-fee assessment, when the campus prices the grade. */
+    assessmentId: string | null;
+    /** Wave 6 — the OPEN enrollment season this intake rode in on (informational). */
+    enrollmentPeriodId: string | null;
   }> {
     const person = await tx.person.create({
       data: {
@@ -1003,11 +1044,100 @@ export class AdmissionsService {
       };
     }
 
-    // Acceptance creates the learner and guardian identities only. The
-    // Enrollment module owns section assignment, so approval must not silently
-    // place a learner in an arbitrary section or mark them ENROLLED before the
-    // registrar has reviewed the placement.
+    // Wave 6 — the seat. Only an EXPLICIT registrar choice enrolls here; the
+    // validateSectionChoice walls (campus / grade / window year / capacity)
+    // run before the Enrollment row is written, so an overbooked accept rolls
+    // the whole decision back with SECTION_FULL — the desk's waitlist tripwire.
+    let sectionId: string | null = null;
+    let sectionName: string | null = null;
+    // The school year the intake anchors to: the placed section's year when a
+    // seat is created, else the window's year (null when it carries none).
+    let placementYearId: string | null = null;
+    if (opts.sectionId) {
+      const chosen = await tx.section.findFirst({
+        where: { id: opts.sectionId, campusId },
+        select: {
+          id: true,
+          campusId: true,
+          name: true,
+          gradeLevel: true,
+          academicYearId: true,
+          capacity: true,
+        },
+      });
+      if (!chosen) throw new BadRequestException('That section does not exist on this campus.');
 
+      // The window's school year anchors the year wall (null when the window
+      // carries none — then only campus/grade/capacity apply).
+      const windowYearId = (
+        await tx.admissionWindow.findFirst({
+          where: { id: application.windowId, campusId },
+          select: { academicYearId: true },
+        })
+      )?.academicYearId ?? null;
+      const enrolled = await tx.enrollment.count({
+        where: { sectionId: chosen.id, status: EnrollmentStatus.ENROLLED },
+      });
+      const verdict = validateSectionChoice(chosen, {
+        sectionId: chosen.id,
+        campusId,
+        gradeLevel: application.gradeLevel,
+        windowAcademicYearId: windowYearId,
+        enrolledCount: enrolled,
+      });
+      if (!verdict.ok) {
+        if (verdict.reason === 'SECTION_FULL') {
+          throw new ConflictException(SECTION_FULL_MESSAGE);
+        }
+        throw new BadRequestException(sectionChoiceRejectionMessage(verdict));
+      }
+      await tx.enrollment.create({
+        data: {
+          campusId,
+          studentId: student.id,
+          sectionId: chosen.id,
+          academicYearId: chosen.academicYearId,
+          source: 'ADMISSION',
+        },
+      });
+      sectionId = chosen.id;
+      sectionName = chosen.name;
+      placementYearId = chosen.academicYearId;
+    } else {
+      placementYearId =
+        (
+          await tx.admissionWindow.findFirst({
+            where: { id: application.windowId, campusId },
+            select: { academicYearId: true },
+          })
+        )?.academicYearId ?? null;
+    }
+
+    // Wave 6 — the enrollment-fee assessment: one Assessment per student+year
+    // (the schema's own unique), items copied name/amount from the campus's
+    // active fee items for the grade. The Payment is deliberately NOT created
+    // here: orNumber is a finance-owned series.
+    let assessmentId: string | null = null;
+    if (opts.createAssessment && placementYearId) {
+      assessmentId = await this.ensureAssessment(
+        tx,
+        campusId,
+        student.id,
+        placementYearId,
+        application.gradeLevel,
+      );
+    }
+
+    // Wave 6 — the enrollment season this intake rode in on, when one is OPEN
+    // for that school year. Informational (funnel + page copy only).
+    let enrollmentPeriodId: string | null = null;
+    if (placementYearId) {
+      const period = await tx.enrollmentPeriod.findFirst({
+        where: { campusId, academicYearId: placementYearId, status: EnrollmentPeriodStatus.OPEN },
+        select: { id: true },
+      });
+      enrollmentPeriodId = period?.id ?? null;
+    }
 
     return {
       studentId: student.id,
@@ -1017,7 +1147,58 @@ export class AdmissionsService {
         name: [application.lastName, application.firstName].filter(Boolean).join(', '),
       },
       guardianProvisioning,
+      sectionId,
+      sectionName,
+      assessmentId,
+      enrollmentPeriodId,
     };
+  }
+
+  /**
+   * Wave 6 — the enrollment-fee assessment: one Assessment per student+year
+   * (the schema's own unique), items copied name/amount from the campus's
+   * active fee items for the grade (gradeLevel null = all levels). Returns
+   * null when the campus has no fee structure for the grade yet — an approval
+   * must not block on finance setup. An existing assessment for the
+   * learner+year is reused, never duplicated.
+   */
+  private async ensureAssessment(
+    tx: Tx,
+    campusId: string,
+    studentId: string,
+    academicYearId: string,
+    gradeLevel: string,
+  ): Promise<string | null> {
+    const existing = await tx.assessment.findFirst({
+      where: { studentId, academicYearId },
+      select: { id: true },
+    });
+    if (existing) return existing.id;
+
+    const feeItems = await tx.feeItem.findMany({
+      where: { campusId, active: true, OR: [{ gradeLevel: null }, { gradeLevel }] },
+      orderBy: [{ category: 'asc' }, { name: 'asc' }],
+    });
+    if (feeItems.length === 0) return null;
+
+    const total = feeItems.reduce((sum, item) => sum + item.amount, 0);
+    const assessment = await tx.assessment.create({
+      data: {
+        campusId,
+        studentId,
+        academicYearId,
+        total,
+        items: {
+          create: feeItems.map((item) => ({
+            feeItemId: item.id,
+            name: item.name,
+            amount: item.amount,
+          })),
+        },
+      },
+      select: { id: true },
+    });
+    return assessment.id;
   }
 
   /** `now + documentsDeleteAfterDays`, the window's own retention promise. */

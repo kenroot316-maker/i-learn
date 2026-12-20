@@ -11,7 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AcademicLevelType, Prisma, Role } from '@prisma/client';
-import { IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
 import { withTenant } from '../../common/with-tenant';
@@ -43,6 +43,27 @@ export class UpdateCampusDto {
   @IsArray()
   @IsIn(LEVEL_TYPES as unknown as string[], { each: true })
   levelTypes?: string[];
+
+  /** Wave 6 — the public /enroll marketing profile (published information). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  address?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  city?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  email?: string;
 }
 
 @Controller('tenancy')
@@ -133,6 +154,16 @@ export class TenancyController {
     if (dto.levelTypes !== undefined) {
       data.levelTypes = dto.levelTypes as AcademicLevelType[];
     }
+    // Wave 6 — the public /enroll marketing profile. Empty strings clear the
+    // line on the public page; whitespace is trimmed so a stray space never
+    // renders as an address.
+    for (const field of ['address', 'city', 'phone', 'email'] as const) {
+      const value = dto[field];
+      if (value !== undefined) {
+        const trimmed = value.trim();
+        data[field] = trimmed.length > 0 ? trimmed : null;
+      }
+    }
 
     const updated = await this.prisma.campus.update({ where: { id }, data });
     await this.audit.write({
@@ -150,6 +181,10 @@ export class TenancyController {
             : {}),
           ...(dto.featureFlags !== undefined ? { featureFlags: 'edited' } : {}),
           ...(dto.levelTypes !== undefined ? { levelTypes: dto.levelTypes } : {}),
+          ...(dto.address !== undefined ? { address: 'edited' } : {}),
+          ...(dto.city !== undefined ? { city: 'edited' } : {}),
+          ...(dto.phone !== undefined ? { phone: 'edited' } : {}),
+          ...(dto.email !== undefined ? { email: 'edited' } : {}),
         },
       },
     });

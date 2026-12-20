@@ -43,6 +43,11 @@ export default function CampusDetailPage() {
   const [levelTypes, setLevelTypes] = useState<LevelType[]>([]);
   const [faithFormationEnabled, setFaithFormationEnabled] = useState(false);
   const [featureFlags, setFeatureFlags] = useState<Record<string, unknown>>({});
+  // Wave 6 — the public /enroll marketing profile.
+  const [address, setAddress] = useState('');
+  const [city, setCity] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -61,6 +66,10 @@ export default function CampusDetailPage() {
         setLevelTypes((detail.levelTypes ?? []) as LevelType[]);
         setFaithFormationEnabled(detail.faithFormationEnabled);
         setFeatureFlags(detail.featureFlags ?? {});
+        setAddress(detail.address ?? '');
+        setCity(detail.city ?? '');
+        setPhone(detail.phone ?? '');
+        setEmail(detail.email ?? '');
       } catch (e) {
         if (!cancelled) setLoadError((e as Error).message);
       } finally {
@@ -85,7 +94,16 @@ export default function CampusDetailPage() {
     try {
       const updated = await api<CampusDetail>(`/tenancy/campuses/${campusId}`, {
         method: 'PATCH',
-        body: JSON.stringify({ name, levelTypes, faithFormationEnabled, featureFlags }),
+        body: JSON.stringify({
+          name,
+          levelTypes,
+          faithFormationEnabled,
+          featureFlags,
+          address,
+          city,
+          phone,
+          email,
+        }),
       });
       setCampus((prev) => (prev ? { ...prev, ...updated } : updated));
       setName(updated.name);
@@ -214,6 +232,54 @@ export default function CampusDetailPage() {
                 ))}
               </div>
             </Field>
+          </div>
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Public enrollment profile"
+            sub="Published on the /enroll pages — how families find and reach this campus."
+          />
+          <div className="space-y-4 px-5 pb-5">
+            <Field label="Address" hint="Street address shown on the campus page and landing card.">
+              <Input
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                disabled={!isSuperAdmin}
+                placeholder="e.g. 123 Rizal Street"
+              />
+            </Field>
+            <Field label="City / municipality">
+              <Input
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                disabled={!isSuperAdmin}
+                placeholder="e.g. Quezon City"
+              />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Office phone" hint="Tap-to-call on the public page.">
+                <Input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  disabled={!isSuperAdmin}
+                  placeholder="e.g. (02) 8123 4567"
+                />
+              </Field>
+              <Field label="Office email">
+                <Input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  disabled={!isSuperAdmin}
+                  placeholder="e.g. registrar@campus.example"
+                />
+              </Field>
+            </div>
+            <p className="text-[12px] text-ink-3">
+              Leave a line empty to omit it. These are published facts about the
+              school office — never a private person&apos;s contact details.
+            </p>
           </div>
         </Card>
 

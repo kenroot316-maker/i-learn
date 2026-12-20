@@ -1593,7 +1593,16 @@ async function main() {
     // `admissionCode` rides in update as well as create: the code is the thing
     // a family types, so a reseed must restore the printed one — a verify run
     // that rotated it (scripts/verify/admissions.mjs does) is undone here.
-    update: { featureFlags: HR_MAIN_FLAGS, admissionCode: 'HRMAIN' },
+    // Same rule for the /enroll marketing profile (Wave 6): the public pages
+    // read it, so a reseed restores what a verify run may have cleared.
+    update: {
+      featureFlags: HR_MAIN_FLAGS,
+      admissionCode: 'HRMAIN',
+      address: '123 Rosario Drive',
+      city: 'Quezon City',
+      phone: '(02) 8123 4500',
+      email: 'registrar@hrmain.example',
+    },
     create: {
       organizationId: org.id,
       name: 'HR Main Campus',
@@ -1602,12 +1611,23 @@ async function main() {
       faithFormationEnabled: true,
       featureFlags: HR_MAIN_FLAGS,
       admissionCode: 'HRMAIN',
+      address: '123 Rosario Drive',
+      city: 'Quezon City',
+      phone: '(02) 8123 4500',
+      email: 'registrar@hrmain.example',
     },
   });
 
   const north = await prisma.campus.upsert({
     where: { slug: 'hr-north' },
-    update: { featureFlags: HR_NORTH_FLAGS, admissionCode: 'HRNORTH' },
+    update: {
+      featureFlags: HR_NORTH_FLAGS,
+      admissionCode: 'HRNORTH',
+      address: '45 Highlands Road',
+      city: 'Antipolo',
+      phone: '(02) 8123 4600',
+      email: 'registrar@hrnorth.example',
+    },
     create: {
       organizationId: org.id,
       name: 'HR North Campus',
@@ -1616,6 +1636,10 @@ async function main() {
       faithFormationEnabled: false,
       featureFlags: HR_NORTH_FLAGS,
       admissionCode: 'HRNORTH',
+      address: '45 Highlands Road',
+      city: 'Antipolo',
+      phone: '(02) 8123 4600',
+      email: 'registrar@hrnorth.example',
     },
   });
 
@@ -1823,17 +1847,21 @@ async function main() {
     });
 
     // Enrollment season (Wave 6 parity): hr-main's one OPEN season for the
-    // year, so the console's Seasons panel and the new-vs-returning stats read
-    // real data on first visit. hr-north stays season-less on purpose — the
-    // tenancy checks prove a registrar sees only their own campus's seasons.
+    // year, so the console's Seasons panel, the stats, AND the public /enroll
+    // pages read real data on first visit. Dates are re-anchored to NOW (the
+    // same rule the admissions window above runs on): the public pages refuse
+    // a period whose window no longer covers the present, so a fixed-date
+    // seed would go stale and the campus page would honestly say "not open".
+    // hr-north stays season-less on purpose — the tenancy checks prove a
+    // registrar sees only their own campus's seasons.
     await tx.enrollmentPeriod.create({
       data: {
         campusId: catholic.id,
         academicYearId: ay.id,
         name: 'SY 2026-2027 Enrollment',
         status: EnrollmentPeriodStatus.OPEN,
-        opensAt: day('2026-06-01'),
-        closesAt: day('2026-07-31'),
+        opensAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000),
+        closesAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
         createdById: registrar.id,
       },
     });

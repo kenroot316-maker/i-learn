@@ -186,6 +186,11 @@ export interface CampusRow {
   levelTypes: string[];
   faithFormationEnabled: boolean;
   featureFlags?: Record<string, unknown> | null;
+  /** Wave 6 — the public /enroll marketing profile (nullable, published facts). */
+  address?: string | null;
+  city?: string | null;
+  phone?: string | null;
+  email?: string | null;
   createdAt?: string;
 }
 
