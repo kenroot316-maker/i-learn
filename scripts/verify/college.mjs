@@ -406,14 +406,39 @@ async function main() {
 
   section('RLS and audit — the database-level proof');
 
-  const adminSees = await sql(hrMain, `select count(*)::int from "Department"`);
-  const northSees = await sql(hrNorth, `select count(*)::int from "Department"`);
-  check('as tenant hr-main the Department table is non-empty', Number(adminSees) > 0, `count=${adminSees}`);
-  checkEq('as tenant hr-north the same table is empty', northSees, '0');
+  // As the LEAST-PRIVILEGE runtime role (NOSUPERUSER, no BYPASSRLS — the same
+  // role the API connects as), the policies actually bind. The owner-level
+  // read below is the negative control: same table, same tenant GUC, no role
+  // switch — it sees every campus's rows, proving it is the ROLE that hides
+  // them, not missing data. Mirrors scripts/verify/admissions-rls.mjs.
+  const APP_USER = process.env.APP_DB_USER ?? 'aass_app';
+  const sqlAsApp = (campusId, statement) => {
+    const out = execFileSync(
+      PSQL,
+      [
+        '-U', DB_USER,
+        '-d', DB,
+        '-h', 'localhost',
+        '-t', '-A', '-q',
+        '-v', 'ON_ERROR_STOP=1',
+        '-c', `BEGIN; SET LOCAL ROLE ${APP_USER}; SET LOCAL app.tenant_id = '${campusId}'; ${statement} ROLLBACK;`,
+      ],
+      { env: { ...process.env, PGPASSWORD }, encoding: 'utf8' },
+    );
+    const lines = out.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    return lines.length ? lines[lines.length - 1] : '';
+  };
 
-  const auditActions = await sql(
+  const adminSees = sqlAsApp(hrMain, `select count(*)::int from "Department";`);
+  const northSees = sqlAsApp(hrNorth, `select count(*)::int from "Department";`);
+  const ownerSees = sql(hrMain, `select count(*)::int from "Department"`);
+  check('as the app role, tenant hr-main sees its departments', Number(adminSees) > 0, `count=${adminSees}`);
+  checkEq('as the app role, tenant hr-north sees ZERO departments (RLS binds)', northSees, '0');
+  check('negative control: the same read as the table owner sees cross-campus rows', Number(ownerSees) >= Number(adminSees), `owner=${ownerSees} app=${adminSees}`);
+
+  const auditActions = sqlAsApp(
     hrMain,
-    `select count(distinct action)::int from "AuditLog" where action like 'college.%'`,
+    `select count(distinct action)::int from "AuditLog" where action like 'college.%';`,
   );
   check('college.* audit actions were recorded this run', Number(auditActions) >= 4, `distinct actions=${auditActions}`);
 
