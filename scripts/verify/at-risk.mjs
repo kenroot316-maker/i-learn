@@ -91,10 +91,12 @@ async function login(email) {
     method: 'POST',
     body: { email: `${email}@aass.local`, password: PASSWORD },
   });
-  if (status !== 200 && status !== 201) {
+  if ((status !== 200 && status !== 201) || !body?.accessToken) {
     throw new Error(`login failed for ${email}: ${status} ${JSON.stringify(body)}`);
   }
-  return body;
+  // Rename here, like every other matrix does — the callers below say
+  // `registrar.token`, and the login payload carries `accessToken`.
+  return { token: body.accessToken, user: body.user };
 }
 
 /* -------------------------------- main ----------------------------------- */
@@ -117,8 +119,15 @@ async function main() {
 
   section('Fixtures — the seeded section and its term');
   const sectionsResponse = await call(registrar.token, '/academic/sections');
+  if (sectionsResponse.status !== 200 || !Array.isArray(sectionsResponse.body)) {
+    // A failed session here would cascade into confusing TypeErrors below —
+    // stop with the response body printed instead.
+    throw new Error(
+      `registrar cannot list the campus sections: ${sectionsResponse.status} ${errText(sectionsResponse)}`,
+    );
+  }
   checkEq('registrar can list the campus sections', sectionsResponse.status, 200);
-  const amethyst = (sectionsResponse.body ?? []).find((row) => row.name === 'Amethyst');
+  const amethyst = sectionsResponse.body.find((row) => row.name === 'Amethyst');
   check('the seeded G7 section Amethyst exists on hr-main', Boolean(amethyst?.id));
   if (!amethyst) throw new Error('Amethyst fixture missing — reseed before this matrix.');
 
