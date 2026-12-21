@@ -107,6 +107,8 @@ export const ROUTES = [
   ['/student', 'student'],
   ['/student/announcements', 'student'],
   ['/student/attendance', 'student'],
+  // R1 parity (work plan #6 item #2): the student's own excuse-letter desk.
+  ['/student/excuse', 'student'],
   ['/student/faith', 'student'],
   ['/student/fees', 'student'],
   ['/student/grades', 'student'],

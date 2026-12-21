@@ -178,15 +178,78 @@ async function main() {
       },
     })).status === 403);
 
-  check('a student account cannot submit a parent excuse letter',
+  /* ---------------------------------------------------------------------------
+   * Student self-filing (work plan #6 / parity item #2, R1): POST/GET /excuses
+   * now carry the STUDENT role. The server — not the form — is the source of
+   * truth: a STUDENT caller's letter is pinned to their OWN Student record
+   * (a foreign studentId in the body is ignored), and the list is clamped to
+   * the caller's own letters (a query param can never widen the read). The
+   * dates below are fixed past days chosen to avoid EXCUSE_DATE (Luz's pending
+   * letter for Maria on 2026-10-08 would 409 a same-day student filing) and
+   * the seed's own letters (which use daysFromNow offsets on other students).
+   * ------------------------------------------------------------------------ */
+  const STUDENT_EXCUSE_DATE = '2026-09-20';
+  const STUDENT_PIN_PROOF_DATE = '2026-09-21';
+
+  const studentExcuse = requireStatus(
+    'Maria can file an excuse for herself',
+    await call(maria.token, '/excuses', {
+      method: 'POST',
+      body: {
+        studentId: mariaId,
+        date: STUDENT_EXCUSE_DATE,
+        reason: 'CI student self-filing regression: medical absence.',
+      },
+    }),
+    [201],
+  );
+  check('the server pins a student filing to the caller’s own record',
+    studentExcuse.studentId === mariaId &&
+    studentExcuse.studentName === 'Maria Santos' &&
+    studentExcuse.status === 'PENDING' &&
+    studentExcuse.date === STUDENT_EXCUSE_DATE);
+
+  check('the same student cannot create a duplicate pending excuse for the same date',
     (await call(maria.token, '/excuses', {
       method: 'POST',
       body: {
         studentId: mariaId,
-        date: EXCUSE_DATE,
-        reason: 'Student must not impersonate a guardian.',
+        date: STUDENT_EXCUSE_DATE,
+        reason: 'Duplicate CI student excuse.',
       },
-    })).status === 403);
+    })).status === 409);
+
+  const pinnedExcuse = requireStatus(
+    'a student filing that names a foreign student id still succeeds',
+    await call(maria.token, '/excuses', {
+      method: 'POST',
+      body: {
+        studentId: angelId,
+        date: STUDENT_PIN_PROOF_DATE,
+        reason: 'CI student pin proof: the body names another learner.',
+      },
+    }),
+    [201],
+  );
+  check('the foreign studentId in a student filing is ignored — the letter is pinned to the caller',
+    pinnedExcuse.studentId === mariaId && pinnedExcuse.studentId !== angelId);
+
+  const studentLetters = requireStatus(
+    'Maria can list her own excuse letters',
+    await call(maria.token, '/excuses'),
+    [200],
+  );
+  check('the student list is clamped to Maria’s own letters only',
+    studentLetters.items?.length > 0 &&
+    studentLetters.items.every((item) => item.studentId === mariaId));
+
+  const studentFiltered = requireStatus(
+    'Maria’s student filter cannot be widened with a foreign student id',
+    await call(maria.token, `/excuses?studentId=${encodeURIComponent(juanId)}`),
+    [200],
+  );
+  check('supplying Juan’s id yields an empty student list, never Juan’s letters',
+    studentFiltered.total === 0 && studentFiltered.items?.length === 0);
 
   const parentExcuses = requireStatus(
     'Luz’s excuse list includes only her linked children',
@@ -218,8 +281,10 @@ async function main() {
     await call(parent.token, '/excuses/summary'),
     [200],
   );
-  check('Luz’s counts include her two pending letters and one rejected letter',
-    parentSummary.pending === 2 && parentSummary.rejected === 1);
+  check('Luz’s counts include her family’s pending letters and one rejected letter',
+    // 1 seeded (Juan) + Luz's EXCUSE_DATE letter + Maria's two self-filed
+    // letters (both pinned to Maria, so both sit in Luz's family queue).
+    parentSummary.pending === 4 && parentSummary.rejected === 1);
 
   const parent2Summary = requireStatus(
     'Nenita can read her own family excuse summary',

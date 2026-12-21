@@ -251,6 +251,10 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Schedule', href: '/student/schedule', icon: 'calendar' },
         { label: 'Grades', href: '/student/grades', icon: 'chartBar' },
         { label: 'Attendance', href: '/student/attendance', icon: 'checkCircle' },
+        // R1 parity (work plan #6, item #2): the student files excuse letters
+        // for themselves — GET/POST /excuses are clamped to the caller's own
+        // Student record server-side, so this link cannot widen the read.
+        { label: 'Excuse letters', href: '/student/excuse', icon: 'mail' },
         { label: 'Tasks', href: '/student/tasks', icon: 'clipboardCheck', feature: 'tasks' },
       ],
     },
