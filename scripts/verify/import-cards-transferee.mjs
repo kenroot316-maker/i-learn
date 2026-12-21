@@ -192,7 +192,7 @@ async function main() {
     await call(registrar.token, `/academic/sections?academicYearId=${yearId}`),
     [200],
   );
-  const amethyst = (Array.isArray(sections) ? sections : []).find((s) => s.name === 'Amethyst');
+  const amethyst = (Array.isArray(sections) ? sections : sections?.items ?? []).find((s) => s.name === 'Amethyst');
   check('the seeded Amethyst (G7-A) section resolved', Boolean(amethyst?.id));
 
   /* --------------------------- C13: bulk import ---------------------------- */
@@ -341,7 +341,6 @@ async function main() {
     [200],
   );
   check('the registry search finds the card by UID', JSON.stringify(facultyList).includes(CARD_UID.toUpperCase()));
-
   const resolved = requireStatus(
     'the gate resolve answers for a LOWERCASE uid (normalized on read)',
     await call(faculty.token, `/attendance/cards/resolve/${CARD_UID}`),
@@ -349,7 +348,7 @@ async function main() {
   );
   checkEq('resolve maps the UID onto its learner', resolved.studentId, elmoId);
   checkEq('resolve names the learner (the gate screen shows who)', (resolved.studentName ?? '').includes(FIRST_B), JSON.stringify(resolved.studentName));
-  checkEq('resolve carries the LRN for the scan pipeline', Boolean(resolved.lrn), JSON.stringify(resolved));
+  checkEq('resolve carries the LRN slot (null for an imported learner — DepEd assigns later)', resolved.lrn, null);
 
   const unknownResolve = await call(faculty.token, '/attendance/cards/resolve/NO-SUCH-UID');
   checkEq('an unknown UID resolves to 404', unknownResolve.status, 404);

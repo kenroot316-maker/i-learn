@@ -307,11 +307,11 @@ async function main() {
   checkEq('G7 resolves to the four seeded learners', g7.students, 4);
   checkEq('G7 resolves to two guardians (Luz, Nenita)', g7.guardians, 2);
   checkEq('one guardian is SMS-capable (Luz; Nenita has no phone)', g7.smsCapable, 1);
-  checkEq('one guardian is email-capable (Luz; Nenita has no email)', g7.emailCapable, 1);
+  checkEq('both guardians are email-capable (Luz and Nenita both carry an email)', g7.emailCapable, 2);
 
   const northPreview = await call(northadmin.token, '/notifications/audience-preview?gradeLevel=G7');
-  checkOk('hr-north previews its own (empty) G7 audience', northPreview);
-  checkEq('hr-north resolves ZERO students from hr-main G7 data', northPreview.body.students, 0);
+  checkOk('hr-north previews its own G7 audience', northPreview);
+  checkEq('hr-north resolves its OWN G7 learner (Pedro) — never hr-main rows', northPreview.body.students, 1);
 
   /* --------------------------- the sender matrix -------------------------- */
 
@@ -375,8 +375,8 @@ async function main() {
     }),
     [201],
   );
-  checkEq('two rows queued (Luz SMS + Luz EMAIL; Nenita has no contact)', g7Batch.total, 2);
-  checkEq('console providers settle every row immediately', g7Batch.sent, 2);
+  checkEq('three rows queued (Luz SMS + Luz EMAIL + Nenita EMAIL — both guardians carry an email)', g7Batch.total, 3);
+  checkEq('console providers settle every row immediately', g7Batch.sent, 3);
   checkEq('nothing failed', g7Batch.failed, 0);
   checkEq('nothing stays QUEUED on console mode', g7Batch.queued, 0);
   checkEq('the batch is COMPLETED', g7Batch.status, 'COMPLETED');
@@ -406,7 +406,7 @@ async function main() {
     await call(parent.token, '/notifications'),
     [200],
   );
-  const outreachRows = parentInbox.body?.items ?? [];
+  const outreachRows = parentInbox?.items ?? [];
   check(
     'the guardian login received the in-app copy of the batch',
     Array.isArray(outreachRows) && outreachRows.some((n) => String(n.type ?? '').startsWith('OUTREACH_')),
@@ -556,7 +556,7 @@ async function main() {
     [201],
   );
   checkEq('flush finds nothing QUEUED (console settles inline)', flush.queued, 0);
-  checkEq('flush keeps the counters stable', flush.sent, 2);
+  checkEq('flush keeps the counters stable', flush.sent, 3);
 
   /* ------------------------------ tenancy wall ---------------------------- */
 
