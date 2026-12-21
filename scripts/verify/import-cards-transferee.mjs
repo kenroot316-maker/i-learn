@@ -154,8 +154,8 @@ async function signIn() {
 function csvFor(firstA = FIRST_A, firstB = FIRST_B, suffix = '') {
   return [
     'last_name,first_name,sex,birthdate,grade_level,section_name,guardian_name,guardian_phone',
-    `${LAST},${firstA},F,2013-05-14,G7,Amethyst,Gabriela ${LAST},+63 918 555 0201`,
-    `${LAST},${firstB},M,2013-08-02,G7,Amethyst,,`,
+    `${LAST},${firstA},F,2013-05-14,7,Amethyst,Gabriela ${LAST},+63 918 555 0201`,
+    `${LAST},${firstB},M,2013-08-02,7,Amethyst,,`,
   ].join('\n');
 }
 
@@ -199,11 +199,13 @@ async function main() {
 
   section('C13 bulk import — dry-run first, grammar guards, guardians without logins');
 
+  // A header that NAMES last+first (so looksLikeHeader fires) but names no
+  // alias for sex/birthdate/grade_level — the required-column refusal.
   const badHeader = await call(registrar.token, '/enrollment/import', {
     method: 'POST',
-    body: { csv: 'surname,given\nDoe,Jane', dryRun: true, academicYearId: yearId },
+    body: { csv: 'surname,firstname\nDoe,Jane', dryRun: true, academicYearId: yearId },
   });
-  checkEq('a CSV missing a required column is refused (400)', badHeader.status, 400);
+  checkEq('a header missing required columns is refused (400)', badHeader.status, 400);
 
   const noRows = await call(registrar.token, '/enrollment/import', {
     method: 'POST',
@@ -247,7 +249,7 @@ async function main() {
       body: {
         csv: [
           'last_name,first_name,sex,birthdate,grade_level',
-          `${LAST},Tooold,F,1996-01-01,G7`,
+          `${LAST},Tooold,F,1996-01-01,7`,
         ].join('\n'),
         dryRun: true,
         academicYearId: yearId,
