@@ -361,11 +361,21 @@ async function main() {
       method: 'POST',
       body: {
         loadId: gradeLoadId,
-        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 83, baseScore: 100 }],
+        // The pre-lock correction already saved 83. Use a new value here so
+        // this assertion verifies a real post-approval write, not an unchanged no-op.
+        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 84, baseScore: 100 }],
       },
     }), [201]);
   check('post-approval grade edit saves one corrected cell',
     editAfterApproval.saved === 1);
+
+  const sheetAfterApprovedUnlock = requireStatus('gradebook reloads the score saved after approved unlock',
+    await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
+  const mariaAfterApprovedUnlock = sheetAfterApprovedUnlock.rows?.find(
+    (row) => row.enrollmentId === mariaRow.enrollmentId,
+  );
+  check('approved unlock persists the newly corrected component score',
+    mariaAfterApprovedUnlock?.components?.WW?.raw === 84);
 
   // Create/update a synthetic section, subject and faculty schedule to exercise
   // the registrar's production write routes without adding any school records.

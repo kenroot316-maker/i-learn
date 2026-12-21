@@ -12,26 +12,45 @@ permissions:
   contents: read
 
 concurrency:
-  group: ilearn-ci-${{ github.ref }}
+  # Use one normalized source-branch key for push and pull_request events.
+  # A newer validation supersedes stale work instead of competing for the single WSL runner.
+  group: ilearn-ci-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   verify:
     name: Typecheck, API tests, and production builds
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 30
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+      - name: Use runner-installed Node.js 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+          if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+            echo "::error::NVM not found at $NVM_DIR; install Node.js 22 on the self-hosted runner."
+            exit 1
+          fi
+          source "$NVM_DIR/nvm.sh"
+          nvm use --silent 22
+          node --version
+          npm --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 22) throw new Error("Node.js 22 is required");'
+          echo "$NVM_BIN" >> "$GITHUB_PATH"
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
 
       - name: Install locked dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-fund
 
       - name: Report npm security advisories (non-blocking)
         run: |
@@ -60,14 +79,35 @@ jobs:
           }
           NODE
 
-      - name: Preserve the full dependency audit report
+      - name: Publish dependency audit summary
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: npm-audit-report
-          path: npm-audit-report.json
-          if-no-files-found: ignore
-          retention-days: 14
+        shell: bash
+        run: |
+          node <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require('node:fs');
+          console.log('## Dependency audit report');
+          try {
+            const report = JSON.parse(fs.readFileSync('npm-audit-report.json', 'utf8'));
+            const counts = report.metadata?.vulnerabilities ?? {};
+            console.log('| Severity | Count |');
+            console.log('|---|---:|');
+            for (const severity of ['critical', 'high', 'moderate', 'low', 'info']) {
+              console.log(`| ${severity} | ${counts[severity] ?? 0} |`);
+            }
+            const rows = Object.entries(report.vulnerabilities ?? {})
+              .filter(([, item]) => ['critical', 'high'].includes(item.severity))
+              .sort((a, b) => a[1].severity.localeCompare(b[1].severity));
+            if (rows.length) {
+              console.log('');
+              console.log('### High / critical advisories');
+              for (const [name, item] of rows) {
+                console.log(`- **${item.severity.toUpperCase()} ${name}** — direct=${item.isDirect}; range=${item.range}; fix=${JSON.stringify(item.fixAvailable)}`);
+              }
+            }
+          } catch {
+            console.log('Audit JSON was unavailable or invalid; see the preceding audit step log.');
+          }
+          NODE
 
       - name: Block high and critical production dependency advisories
         run: npm audit --omit=dev --audit-level=high
@@ -87,31 +127,16 @@ jobs:
   browser-and-feature-integration:
     name: Seeded PostgreSQL, API feature matrices, and real-browser checks
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
     timeout-minutes: 60
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_DB: ilearn_test
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d ilearn_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
-      PGHOST: localhost
+      PGHOST: 127.0.0.1
       PGPORT: "5432"
       PGDATABASE: ilearn_test
       PGUSER: postgres
       PGPASSWORD: postgres
-      PSQL: /usr/bin/psql
       DB: ilearn_test
       DB_USER: postgres
       DB_HOST: localhost
@@ -125,21 +150,49 @@ jobs:
       UPLOAD_DIR: /tmp/ilearn-ci-uploads
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+      - name: Use runner-installed Node.js 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+          if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+            echo "::error::NVM not found at $NVM_DIR; install Node.js 22 on the self-hosted runner."
+            exit 1
+          fi
+          source "$NVM_DIR/nvm.sh"
+          nvm use --silent 22
+          node --version
+          npm --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 22) throw new Error("Node.js 22 is required");'
+          echo "$NVM_BIN" >> "$GITHUB_PATH"
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
 
       - name: Install locked dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-fund
 
-      - name: Install PostgreSQL client
+      - name: Reuse cached user-space PostgreSQL 17 binaries
+        run: bash scripts/ci/ensure-postgres.sh
+
+      - name: Initialize disposable PostgreSQL 17
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          set -euo pipefail
+          : "${PG_BIN_DIR:?PostgreSQL cache step did not export PG_BIN_DIR}"
+          : "${PG_INSTALL_DIR:?PostgreSQL cache step did not export PG_INSTALL_DIR}"
+          DATA_DIR="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          initdb --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
+          pg_ctl --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
+          createdb --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
+          pg_isready --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
+          echo "PGDATA=$DATA_DIR" >> "$GITHUB_ENV"
 
       - name: Prepare schema in disposable CI database
         run: npm run db:push --workspace apps/api
@@ -228,8 +281,10 @@ jobs:
         id: chrome
         uses: browser-actions/setup-chrome@v2
         with:
-          chrome-version: stable
-          install-dependencies: true
+          chrome-version: 159.0.8154.59
+          # Chrome runtime libraries are installed once on the WSL host; Actions
+          # cannot authenticate to interactive sudo for apt on this self-hosted runner.
+          install-dependencies: false
 
       - name: Ensure browser route coverage list is complete
         run: node scripts/verify/browser-pass/coverage.mjs
@@ -323,17 +378,48 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_test?schema=public
           NODE_ENV: test
 
-      - name: Upload browser screenshots and server logs
+      - name: Print browser and server diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          for file in /tmp/ilearn-api.log /tmp/ilearn-web.log .browser-pass/results.json .browser-pass/browser.log; do
+            if [ -f "$file" ]; then
+              echo "===== $file ====="
+              tail -n 250 "$file" || true
+            fi
+          done
+
+      - name: Stop disposable PostgreSQL
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ilearn-browser-integration
-          path: |
-            .browser-pass/*.png
-            .browser-pass/results.json
-            .browser-pass/browser.log
-            /tmp/ilearn-api.log
-            /tmp/ilearn-web.log
-          if-no-files-found: ignore
-          include-hidden-files: true
-          retention-days: 3
+        shell: bash
+        run: |
+          if [ -n "${PGDATA:-}" ] && command -v pg_ctl >/dev/null 2>&1; then
+            pg_ctl --pgdata="$PGDATA" --mode=fast --wait stop || true
+          fi
+
+      - name: Publish browser integration summary
+        if: always()
+        shell: bash
+        run: |
+          node <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require('node:fs');
+          const path = '.browser-pass/results.json';
+          console.log('## Browser integration results');
+          if (!fs.existsSync(path)) {
+            console.log('No browser result JSON was produced. Inspect the browser/server diagnostics in the job log.');
+            process.exit(0);
+          }
+          try {
+            const results = JSON.parse(fs.readFileSync(path, 'utf8'));
+            console.log('```json');
+            console.log(JSON.stringify(results, null, 2).slice(0, 40000));
+            console.log('```');
+            const files = fs.existsSync('.browser-pass')
+              ? fs.readdirSync('.browser-pass').filter((name) => name.endsWith('.png'))
+              : [];
+            console.log('');
+            console.log(`Screenshots generated on runner: ${files.length} (kept in the job workspace; not uploaded).`);
+          } catch (error) {
+            console.log(`Could not parse browser results: ${error.message}`);
+          }
+          NODE
