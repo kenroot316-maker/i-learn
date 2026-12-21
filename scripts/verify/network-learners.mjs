@@ -434,9 +434,9 @@ async function main() {
   // across campuses under ANY tenant GUC (USING and WITH CHECK both bind).
   // Under the WRONG GUC the row is invisible, so Postgres answers UPDATE 0 —
   // the statement succeeds while moving nothing.
-  const invisibleUpdate = sqlExpectFailure(hrMain, `update "Student" set "campusId" = '${hrNorth}' where "personId" in (select id from "Person" where "lastName" = 'Ramos');`, { asApp: true });
+  const invisibleUpdate = sqlExpectFailure(hrMain, `update "Student" set "campusId" = '${hrNorth}' where id = '${pedroId}';`, { asApp: true });
   check('as the app role under the WRONG tenant GUC, the cross-campus UPDATE matches nothing (UPDATE 0 — USING binds)', !invisibleUpdate.failed && invisibleUpdate.text.includes('UPDATE 0'), invisibleUpdate.text.slice(0, 200));
-  const visibleUpdate = sqlExpectFailure(hrNorth, `update "Student" set "campusId" = '${hrMain}' where "personId" in (select id from "Person" where "lastName" = 'Ramos');`, { asApp: true });
+  const visibleUpdate = sqlExpectFailure(hrNorth, `update "Student" set "campusId" = '${hrMain}' where id = '${pedroId}';`, { asApp: true });
   check('as the app role under the RIGHT tenant GUC, the cross-campus UPDATE fails WITH CHECK (42501)', visibleUpdate.failed && visibleUpdate.text.includes('42501'), visibleUpdate.text.slice(0, 200));
 
   /* ------------------------------- summary --------------------------------- */
