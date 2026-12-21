@@ -106,6 +106,8 @@ export const ROUTES = [
   ['/registrar/college', 'registrar'],
   ['/registrar/department', 'registrar'],
   ['/registrar/enrollment', 'registrar'],
+  // Track A (item #11 H2): the authored parent outreach console.
+  ['/registrar/outreach', 'registrar'],
   ['/registrar/reports', 'registrar'],
   // C5 parity (work plan #6 item #3): the whole-section SF batch print view.
   ['/registrar/reports/print', 'registrar'],

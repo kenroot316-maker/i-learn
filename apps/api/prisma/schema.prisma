@@ -272,6 +272,9 @@ model Campus {
   applications          Application[]          @relation("CampusApplications")
   applicationDocuments  ApplicationDocument[]  @relation("CampusApplicationDocuments")
   admissionEvents       AdmissionEvent[]       @relation("CampusAdmissionEvents")
+  notificationTemplates NotificationTemplate[] @relation("CampusNotificationTemplates")
+  outboundBatches       OutboundBatch[]        @relation("CampusOutboundBatches")
+  outboundMessages      OutboundMessage[]      @relation("CampusOutboundMessages")
 }
 
 model AcademicYear {
@@ -496,6 +499,18 @@ model Guardian {
   campusId   String
   campus     Campus            @relation(fields: [campusId], references: [id])
   occupation String?
+  /// Track A outreach consent (DPA RA 10173 — schools are personal information
+  /// controllers and per-channel opt-out must be honored and recorded). Both
+  /// default to true: a guardian is opted IN until the school (or the guardian
+  /// themselves) records an opt-out. Every SMS/email plan the compose pipeline
+  /// queues is filtered on these flags first.
+  smsConsent   Boolean  @default(true)
+  emailConsent Boolean  @default(true)
+  /// Who last changed either flag and when. Plain strings, no relation — the
+  /// actor may be a staff user or (later) the guardian's own self-service, and
+  /// the audit trail keeps the readable name (same convention as EnrollmentEvent).
+  consentUpdatedAt   DateTime?
+  consentUpdatedById String?
   /// Optional login for the parent portal.
   userId     String?           @unique
   user       User?             @relation("UserGuardian", fields: [userId], references: [id])
@@ -2326,4 +2341,143 @@ model ClassOfficer {
   @@index([courseId, gradeLevel])
   @@index([departmentId])
   @@index([studentId])
+}
+// ---------------------------------------------------------------------------
+// Outbound outreach (Track A, item #11 H2) — authored parent communication
+// beside the in-app inbox above. A batch (compose → audience → send → delivery
+// log) queues one OutboundMessage per student × channel × reachable guardian,
+// emits in-app copies (the inbox is the system of record), then dispatches
+// through the provider adapters (providers/ — console fallback is the honest
+// default until the owner picks a live provider). Per-channel consent flags on
+// Guardian gate every outbound plan (DPA RA 10173).
+// ---------------------------------------------------------------------------
+
+/// What a batch/template is for. AUTOMATED is the system triggers' category
+/// and is refused for authored sends.
+enum NotificationCategory {
+  AUTOMATED
+  OPERATIONAL
+  ANNOUNCEMENT
+  EMERGENCY
+}
+
+/// A paid/external delivery channel for an authored batch. In-app is implicit
+/// (always on) and deliberately not a channel value.
+enum OutboundChannel {
+  SMS
+  EMAIL
+}
+
+/// Per-recipient outbound delivery status.
+enum OutboundStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+/// One campus template body per key per channel — what the compose screen
+/// renders and what future system triggers (absence alerts) send with.
+/// {{placeholder}} tokens render with per-batch vars; a missing var renders as
+/// an empty string, never the raw token.
+model NotificationTemplate {
+  id        String               @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId  String
+  campus    Campus               @relation("CampusNotificationTemplates", fields: [campusId], references: [id])
+  /// e.g. ABSENCE_ALERT — stable machine key the API and triggers reference.
+  key       String
+  /// Human label on the Templates tab, e.g. "Absence alert (SMS)".
+  name      String
+  category  NotificationCategory
+  channel   OutboundChannel
+  /// Email only — SMS has no subject line.
+  subject   String?
+  body      String
+  /// A deactivated template is hidden from compose and skipped by triggers.
+  active    Boolean              @default(true)
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+
+  /// One body per campus per key per channel.
+  @@unique([campusId, key, channel])
+  @@index([campusId, key, active])
+}
+
+/// One outreach send: who composed it, to which audience, through which
+/// channels, and how delivery went. Counts are denormalized for the Log list;
+/// the per-recipient truth lives in OutboundMessage. Template bodies are
+/// SNAPSHOTTED here (templateKey + rendered subject/body) — later template
+/// edits never rewrite history.
+model OutboundBatch {
+  id            String               @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId      String
+  campus        Campus               @relation("CampusOutboundBatches", fields: [campusId], references: [id])
+  /// AUTOMATED for trigger runs; otherwise the authored category.
+  category      NotificationCategory
+  /// The template the bodies came from, when one was used (snapshot key).
+  templateKey   String?
+  /// Email subject (rendered), null for SMS-only batches.
+  subject       String?
+  /// The rendered body every message in this batch carried.
+  body          String
+  /// e.g. ["SMS","EMAIL"] — the channels this batch attempted.
+  channels      Json
+  /// Resolved audience filter snapshot, e.g.
+  /// { "gradeLevel": "G7", "sectionId": null, "studentIds": null } — kept so
+  /// the Log answers "who was this for?" without re-joining live rosters.
+  audience      Json
+  /// Message-row counts. `total` counts QUEUED rows created (guardians with a
+  /// reachable contact + consent); sent/failed advance as sends settle.
+  total         Int
+  sent          Int
+  failed        Int
+  /// PENDING while queued rows remain; otherwise COMPLETED | PARTIAL | FAILED.
+  /// A String, not an enum: the status machine is service-owned and a new
+  /// state never needs a migration.
+  status        String
+  /// The composing account — plain strings, no relation (like EnrollmentEvent
+  /// actor fields), so the record stays readable after the account is gone.
+  createdById   String
+  createdByName String
+  createdAt     DateTime             @default(now())
+  /// Stamped when the last QUEUED row settles; a batch that is still awaiting
+  /// sends carries null.
+  completedAt   DateTime?
+
+  @@index([campusId, createdAt])
+  @@index([campusId, category])
+}
+
+/// One recipient row of one batch. `batchId` is a plain string, NO relation —
+/// mirroring the delivery-log contract where the batch head is the readable
+/// record and the rows are its ledger; keeping the link FK-free means db push
+/// can never cascade a batch-table change into delivery history. `recipient`
+/// is the phone/email snapshot actually used and is MASKED on the way out of
+/// the API (the log is accountability data, not a contact list).
+model OutboundMessage {
+  id                String         @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId          String
+  campus            Campus         @relation("CampusOutboundMessages", fields: [campusId], references: [id])
+  batchId           String
+  studentId         String?
+  studentName       String?
+  guardianId        String?
+  channel           OutboundChannel
+  recipient         String
+  subject           String?
+  body              String
+  status            OutboundStatus @default(QUEUED)
+  /// "semaphore" | "console" — which adapter attempted the send.
+  provider          String?
+  providerMessageId String?
+  /// Provider/network error text when FAILED (never the full payload).
+  error             String?
+  sentAt            DateTime?
+  createdAt         DateTime       @default(now())
+
+  @@index([batchId, status])
+  @@index([campusId, channel, status])
+  @@index([campusId, createdAt])
 }

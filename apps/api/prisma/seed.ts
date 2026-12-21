@@ -1716,6 +1716,14 @@ async function main() {
     await tx.sacramentRecord.deleteMany({ where: { campusId } });
     await tx.paymentAllocation.deleteMany({ where: { campusId } });
     await tx.notification.deleteMany({ where: { campusId } });
+    // Outbound outreach (Track A, item #11 H2). All three carry campusId and
+    // reference nothing the wipe removes (OutboundMessage's batch/guardian/
+    // student ids are plain strings by design), so no ordering constraint —
+    // they sit beside the inbox rows so a reseed never leaves a VERIFY batch
+    // or template behind.
+    await tx.outboundMessage.deleteMany({ where: { campusId } });
+    await tx.outboundBatch.deleteMany({ where: { campusId } });
+    await tx.notificationTemplate.deleteMany({ where: { campusId } });
     await tx.payment.deleteMany({ where: { campusId } });
     await tx.assessmentItem.deleteMany({ where: { assessment: { campusId } } });
     // Installments and discount snapshots cascade from Assessment, but they

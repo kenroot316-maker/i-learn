@@ -67,6 +67,15 @@ BEGIN
     'Department',
     'Course',
     'ClassOfficer',
+    -- Outbound outreach (Track A, item #11 H2): the campus template store and
+    -- the authored-batch delivery log. All three carry campusId and take the
+    -- standard pattern. OutboundMessage's batchId is a PLAIN string (no FK) —
+    -- RLS is the only tenant boundary the delivery ledger has, by the same
+    -- convention as the plain-string governance tables above. OutboundBatch
+    -- keeps the last QUEUED depth of the whole tenant honest per campus.
+    'NotificationTemplate',
+    'OutboundBatch',
+    'OutboundMessage',
     -- Finance plans + discounts (Track B §3, G2/G3). All four carry campusId
     -- and take the standard pattern. PaymentPlan unique is [campusId, code]
     -- and Discount unique is [campusId, name] (no nullable columns in either);
