@@ -305,10 +305,13 @@ async function main() {
       method: 'POST',
       body: { fromCampusId: campus.id },
     }), [201]);
+  // The copy SOURCE is the campus as the PATCH left it (`updated.featureFlags`
+  // — the create response's flags are null and stale). Both sides have been
+  // through the same jsonb round-trip, so key order matches byte for byte.
   check('flags copy REPLACES the target flags verbatim with the source set (never merge)',
-    JSON.stringify(copied.featureFlags) === JSON.stringify(campus.featureFlags ?? null) &&
+    JSON.stringify(copied.featureFlags) === JSON.stringify(updated.featureFlags ?? null) &&
     copied.featureFlags?.elections?.enabled === true,
-    `target=${JSON.stringify(copied.featureFlags)} source=${JSON.stringify(campus.featureFlags)}`);
+    `target=${JSON.stringify(copied.featureFlags)} source=${JSON.stringify(updated.featureFlags)}`);
 
   // hr-main belongs to the seeded organization, the copy target does not —
   // the copy must be refused so configuration cannot leak between orgs.
