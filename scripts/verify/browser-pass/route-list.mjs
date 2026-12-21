@@ -98,6 +98,8 @@ export const ROUTES = [
   ['/registrar/department', 'registrar'],
   ['/registrar/enrollment', 'registrar'],
   ['/registrar/reports', 'registrar'],
+  // C5 parity (work plan #6 item #3): the whole-section SF batch print view.
+  ['/registrar/reports/print', 'registrar'],
   ['/registrar/approvals', 'registrar'],
   ['/registrar/students', 'registrar'],
   ['/parent', 'parent'],
