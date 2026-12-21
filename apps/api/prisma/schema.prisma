@@ -48,6 +48,15 @@ enum EnrollmentStatus {
   GRADUATED
 }
 
+/// Lifecycle of a registrar-controlled enrollment season (Wave 6, C9). DRAFT is
+/// a season being prepared; OPEN is the state the public enroll page and the
+/// console badges read; CLOSED ends intake but keeps the season's history.
+enum EnrollmentPeriodStatus {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
 enum AttendanceStatus {
   PRESENT
   ABSENT
@@ -113,6 +122,21 @@ enum FeeCategory {
   MISC
   LAB
   OTHER
+}
+
+/// How a discount computes (Track B §3, G3). PERCENT is a share of each
+/// targeted item's remaining amount; FIXED is a peso amount subtracted from
+/// targeted items in order (the shape ESC grants and SHS vouchers take).
+enum DiscountKind {
+  PERCENT
+  FIXED
+}
+
+/// Which fee lines a discount may come off (Track B §3, G3). TUITION-only is
+/// the default — misc/lab fees are not discountable without saying so.
+enum DiscountAppliesTo {
+  TUITION
+  ALL
 }
 
 enum PaymentMethod {
@@ -201,6 +225,7 @@ model Campus {
   grades                Grade[]
   feeItems              FeeItem[]
   assessments           Assessment[]
+  paymentPlans          PaymentPlan[]
   payments              Payment[]
   sacramentRecords      SacramentRecord[]
   formationEvents       FormationEvent[]
@@ -224,6 +249,8 @@ model Campus {
   taskSubmissions       TaskSubmission[]       @relation("CampusTaskSubmissions")
   taskAnswers           TaskAnswer[]           @relation("CampusTaskAnswers")
   taskOverrides         TaskStudentOverride[]  @relation("CampusTaskOverrides")
+  learningMaterials     LearningMaterial[]     @relation("CampusLearningMaterials")
+  discounts             Discount[]             @relation("CampusDiscounts")
   attendanceSessions    AttendanceSession[]
   attendanceScans       AttendanceScan[]
   staffAttendance       StaffAttendance[]
@@ -232,6 +259,21 @@ model Campus {
   applications          Application[]          @relation("CampusApplications")
   applicationDocuments  ApplicationDocument[]  @relation("CampusApplicationDocuments")
   admissionEvents       AdmissionEvent[]       @relation("CampusAdmissionEvents")
+  enrollmentPeriods     EnrollmentPeriod[]     @relation("CampusEnrollmentPeriods")
+  enrollmentEvents      EnrollmentEvent[]      @relation("CampusEnrollmentEvents")
+  departments           Department[]           @relation("CampusDepartments")
+  courses               Course[]               @relation("CampusCourses")
+  classOfficers         ClassOfficer[]         @relation("CampusClassOfficers")
+  /// Outreach (Track A, item #11 H2): templates the compose screen renders and
+  /// the per-batch delivery log. All three carry campusId (standard RLS pattern).
+  notificationTemplates NotificationTemplate[] @relation("CampusNotificationTemplates")
+  outboundBatches       OutboundBatch[]        @relation("CampusOutboundBatches")
+  outboundMessages      OutboundMessage[]      @relation("CampusOutboundMessages")
+  /// Item #14: NFC ID cards issued to this campus's learners (C14) and the
+  /// registrar's transferee credit evaluations (C12). Both carry campusId
+  /// and take the standard RLS pattern.
+  idCards               IdCard[]               @relation("CampusIdCards")
+  transfereeEvaluations TransfereeEvaluation[] @relation("CampusTransfereeEvaluations")
 }
 
 model AcademicYear {
@@ -245,6 +287,8 @@ model AcademicYear {
   sections         Section[]
   enrollments      Enrollment[]
   admissionWindows AdmissionWindow[] @relation("AYAdmissionWindows")
+  enrollmentPeriods EnrollmentPeriod[] @relation("AYEnrollmentPeriods")
+  classOfficers     ClassOfficer[]    @relation("OfficerYear")
 
   @@unique([campusId, code])
 }
@@ -252,7 +296,7 @@ model AcademicYear {
 model Term {
   id             String           @id @default(cuid())
   campusId       String
-  campus         Campus           @relation(fields: [campusId], references: [id])
+  campus         Campus           @relation("AYTerms", fields: [campusId], references: [id])
   academicYearId String
   academicYear   AcademicYear     @relation("AYTerms", fields: [academicYearId], references: [id])
   type           TermType
@@ -330,7 +374,7 @@ model MediaAsset {
   mimeType             String
   byteSize             Int
   width                Int?
-  height               Int?
+  height                Int?
   /// sha256 of the bytes. Used to flag the same file uploaded twice.
   checksum             String
   /// Server-generated `<uuid>.<ext>`. Unique, opaque, path-safe.
@@ -393,6 +437,7 @@ model User {
   voterEntries         ElectionVoter[]     @relation("ElectionVoterUser")
   electionReactions    ElectionReaction[]  @relation("ElectionReactionUser")
   createdTasks         Task[]              @relation("TaskCreator")
+  learningMaterials    LearningMaterial[]  @relation("MaterialAuthor")
   gradedSubmissions    TaskSubmission[]    @relation("TaskGrader")
   /// Staff ID — what an attendance scanner reads for a staff member. Unique so a
   /// scan resolves to exactly one person; nullable so nobody is forced to have one.
@@ -407,6 +452,12 @@ model User {
   scansAsStaff         AttendanceScan[]    @relation("StaffScanned")
   operatedScans        AttendanceScan[]    @relation("ScanOperator")
   reviewedApplications Application[]       @relation("ApplicationReviewer")
+  createdEnrollmentPeriods EnrollmentPeriod[] @relation("EnrollmentPeriodCreator")
+  headedDepartments    Department[]        @relation("DepartmentHead")
+  recordedOfficers     ClassOfficer[]      @relation("OfficerRecorder")
+  /// Item #14 (C12): the transferee credit evaluations this user signed off
+  /// (stamped only when the sheet moves to COMPLETED).
+  evaluatedTransfereeRecords TransfereeEvaluation[] @relation("TransfereeEvaluator")
 }
 
 // SIS (M3)
@@ -436,9 +487,15 @@ model Student {
   taskSubmissions      TaskSubmission[]      @relation("StudentTaskSubmissions")
   taskOverrides        TaskStudentOverride[] @relation("StudentTaskOverrides")
   attendanceScans      AttendanceScan[]
+  officerPositions     ClassOfficer[]        @relation("OfficerStudent")
   /// The application that produced this student, when one did. Nullable
   /// unique — NULLs are distinct, so manually created students never collide.
   provisionedFrom      Application?          @relation("ApplicationProvisioned")
+  /// Item #14: NFC cards bound to this learner (C14) and their transferee
+  /// credit evaluation, when one exists (C12 — one sheet per learner, edited
+  /// in place rather than stacked).
+  idCards              IdCard[]
+  transfereeEvaluation TransfereeEvaluation? @relation("TransfereeEvaluationStudent")
 }
 
 model Guardian {
@@ -449,6 +506,18 @@ model Guardian {
   campusId   String
   campus     Campus            @relation(fields: [campusId], references: [id])
   occupation String?
+  /// Track A outreach consent (DPA RA 10173 — schools are personal information
+  /// controllers and per-channel opt-out must be honored and recorded). Both
+  /// default to true: a guardian is opted IN until the school (or the guardian
+  /// themselves) records an opt-out. Every SMS/email plan the compose pipeline
+  /// queues is filtered on these flags first.
+  smsConsent   Boolean  @default(true)
+  emailConsent Boolean  @default(true)
+  /// Who last changed either flag and when. Plain strings, no relation — the
+  /// actor may be a staff user or (later) the guardian's own self-service, and
+  /// the audit trail keeps the readable name (same convention as EnrollmentEvent).
+  consentUpdatedAt   DateTime?
+  consentUpdatedById String?
   /// Optional login for the parent portal.
   userId     String?           @unique
   user       User?             @relation("UserGuardian", fields: [userId], references: [id])
@@ -480,12 +549,19 @@ model Section {
   program            String?
   adviserId          String?
   adviser            User?               @relation("SectionAdviser", fields: [adviserId], references: [id])
+  /// College wire (P39): the course (degree program) a college set belongs to
+  /// (BSIT-1-A → Course('BSIT')). `program` stays as the denormalized display
+  /// code for legacy rows/CSVs. Basic Ed sections keep both NULL.
+  courseId            String?
+  course              Course?             @relation("SectionCourse", fields: [courseId], references: [id], onDelete: SetNull)
+  officerSlates       ClassOfficer[]      @relation("OfficerSection")
   capacity           Int                 @default(40)
   enrollments        Enrollment[]
   loads              SectionSubject[]
   attendanceSessions AttendanceSession[]
 
   @@unique([campusId, academicYearId, gradeLevel, name])
+  @@index([courseId])
 }
 
 model Subject {
@@ -509,11 +585,16 @@ model Subject {
   parentSubjectId   String?
   parentSubject     Subject?              @relation("MapehComponents", fields: [parentSubjectId], references: [id])
   components        Subject[]             @relation("MapehComponents")
+  /// College wire (P39): which department a college subject belongs to.
+  /// Basic Ed subjects stay NULL.
+  departmentId      String?
+  department        Department?           @relation("SubjectDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
   loads             SectionSubject[]
   grades            Grade[]
   attendanceRecords AttendanceRecord[]
 
   @@unique([campusId, code])
+  @@index([departmentId])
 }
 
 /// A subject offered to a section in a term, taught by a faculty member.
@@ -534,6 +615,7 @@ model SectionSubject {
   attendanceRecords  AttendanceRecord[]
   grades             Grade[]
   tasks              Task[]              @relation("LoadTasks")
+  materials          LearningMaterial[]  @relation("LoadMaterials")
   attendanceSessions AttendanceSession[]
 
   @@unique([sectionId, subjectId, termId])
@@ -550,12 +632,160 @@ model Enrollment {
   academicYearId    String
   academicYear      AcademicYear       @relation(fields: [academicYearId], references: [id])
   status            EnrollmentStatus   @default(ENROLLED)
+  /// How this row came to be: REGISTRAR (hand enrollment) | ADMISSION (approved
+  /// application) | IMPORT (CSV bulk) | PROMOTION (returning-student promote).
+  /// A default keeps every pre-existing row honest without a backfill.
+  source            String             @default("REGISTRAR")
+  /// The prior year's enrollment this one continues — set by the promote flow
+  /// so a learner's chain of enrollments is walkable. Nullable: new students
+  /// have no prior year here.
+  previousEnrollmentId String?
+  previousEnrollment Enrollment?        @relation("EnrollmentChain", fields: [previousEnrollmentId], references: [id])
+  nextEnrollments   Enrollment[]       @relation("EnrollmentChain")
+  /// The append-only movement ledger for this enrollment (Wave 6).
+  events            EnrollmentEvent[]
   createdAt         DateTime           @default(now())
   attendanceRecords AttendanceRecord[]
   grades            Grade[]
   taskSubmissions   TaskSubmission[]   @relation("EnrollmentTaskSubmissions")
 
   @@unique([studentId, academicYearId])
+}
+
+/// Registrar-controlled enrollment season per campus per school year (Wave 6,
+/// C9). The console's season banner, stats and the (future) public enroll
+/// funnel all read this table; promotion and the desk flows respect its flags.
+model EnrollmentPeriod {
+  id                 String                 @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId           String
+  campus             Campus                 @relation("CampusEnrollmentPeriods", fields: [campusId], references: [id])
+  academicYearId     String
+  academicYear       AcademicYear           @relation("AYEnrollmentPeriods", fields: [academicYearId], references: [id])
+  /// "SY 2027-2028 Enrollment" — the human label on the public page + console.
+  name               String
+  status             EnrollmentPeriodStatus @default(DRAFT)
+  opensAt            DateTime
+  closesAt           DateTime
+  /// Empty = all campus levels.
+  levelTypes         AcademicLevelType[]
+  /// Empty = all grades within levelTypes.
+  gradeLevels        String[]               @default([])
+  /// Intake of NEW students stays with admissions (M4); these flags are what
+  /// the public page advertises and what the promote/console flows respect.
+  acceptingNew       Boolean                @default(true)
+  acceptingReturning Boolean                @default(true)
+  /// Optional per-grade seat caps override (JSON: { "G7": 120 }); null =
+  /// sections decide. Read but never trusted for capacity math (sections own
+  /// capacity) — this is a planning surface.
+  gradeCaps          Json?
+  createdById        String?
+  createdBy          User?                  @relation("EnrollmentPeriodCreator", fields: [createdById], references: [id])
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  /// Applications filed during this season (the intake-funnel join).
+  applications       Application[]          @relation("EnrollmentPeriodApplications")
+
+  /// One season per campus per school year — the console's duplicate guard.
+  @@unique([campusId, academicYearId])
+  @@index([campusId, status])
+}
+
+/// Append-only enrollment ledger (audit + history, Wave 6 C10). NOT AuditLog:
+/// movements can be recorded before/without any user account (seed, imports),
+/// so the actor is a nullable id plus a denormalized name — the record stays
+/// readable after the actor's account is gone, exactly like AdmissionEvent.
+model EnrollmentEvent {
+  id           String      @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId     String
+  campus       Campus      @relation("CampusEnrollmentEvents", fields: [campusId], references: [id])
+  /// The enrollment this movement concerns — nullable so pre-enrollment
+  /// movements (e.g. a promotion attempt that skipped) can still be logged.
+  enrollmentId String?
+  enrollment   Enrollment? @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  studentId    String
+  /// ENROLLED | SECTION_ASSIGNED | STATUS_CHANGED | PROMOTED | IMPORTED |
+  /// WITHDRAWN | ... A String, not an enum: adding a kind is never a migration.
+  kind         String
+  actorId      String?
+  actorName    String?
+  note         String?
+  /// Small, non-personal detail (ids, from/to pairs). Never learner PII beyond
+  /// what the row already links to.
+  meta         Json?
+  createdAt    DateTime    @default(now())
+
+  @@index([campusId, createdAt])
+  @@index([studentId, createdAt])
+}
+
+// ───────────────────────────────────────────────────────────────────────────────
+// Transferee credit evaluation (item #14, C12) — NET-NEW on both sides: the
+// legacy repo noted the feature absent (WAVE10) and this repo had no code for
+// it either. A registrar records, for a transferee, the subjects presented
+// from a previous school and marks each as credited toward this campus's
+// program or refused (with the reason). One evaluation per student — the
+// sheet is edited in place, not stacked. Both tables carry campusId and take
+// the standard RLS pattern; the credit lines cascade with their sheet.
+// ───────────────────────────────────────────────────────────────────────────────
+
+/// The registrar's credit-evaluation sheet for one transferee. Status is a
+/// String (PENDING | COMPLETED) — the state machine is service-owned and a
+/// new state never needs a migration, the same convention as
+/// OutboundBatch.status. evaluatedBy/evaluatedAt are stamped only on
+/// COMPLETED (the signature); a sheet back in PENDING clears them.
+model TransfereeEvaluation {
+  id             String             @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId       String
+  campus         Campus             @relation("CampusTransfereeEvaluations", fields: [campusId], references: [id])
+  studentId      String
+  student        Student            @relation("TransfereeEvaluationStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  /// The school the credits are presented from (free text, e.g. "St. Mary's Academy").
+  previousSchool String
+  /// PENDING (being worked on) | COMPLETED (signed off).
+  status         String             @default("PENDING")
+  /// The registrar's overall notes on the evaluation.
+  notes          String?
+  evaluatedById  String?
+  evaluatedBy    User?              @relation("TransfereeEvaluator", fields: [evaluatedById], references: [id])
+  evaluatedAt    DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  credits        TransfereeCredit[]
+
+  /// One evaluation per learner per campus — the sheet is edited, not duplicated.
+  @@unique([campusId, studentId])
+  @@index([campusId, status])
+}
+
+/// One subject line on a transferee's evaluation: the subject as named on the
+/// prior school's record, the grade presented (prior schools' scales differ —
+/// free text), college units when applicable, and whether the credit was
+/// granted. `note` carries the registrar's reason when NOT credited.
+model TransfereeCredit {
+  id           String               @id @default(cuid())
+  /// Tenant unit — RLS-scoped (denormalized, same pattern as PaymentAllocation).
+  campusId     String
+  evaluationId String
+  evaluation   TransfereeEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  /// Subject as named on the transferee's prior record.
+  subjectName  String
+  /// Prior grade level the subject was taken at (free text).
+  gradeLevel   String?
+  /// Grade/rating presented (free text — prior scales differ).
+  grade        String?
+  /// College units credited (nullable — Basic Ed credits are unit-less).
+  units        Float?
+  /// Whether the credit was granted toward this campus's program.
+  credited     Boolean              @default(false)
+  /// Registrar's reason when not credited (e.g. "below the 75 bar").
+  note         String?
+  createdAt    DateTime             @default(now())
+
+  @@index([evaluationId])
+  @@index([campusId])
 }
 
 model AttendanceRecord {
@@ -692,6 +922,30 @@ model StaffAttendance {
   @@index([campusId, date])
 }
 
+/// Physical ID-card registry for native NFC gate scanning (item #14, C14 —
+/// the Android app reads the card's hardware UID; the web PWA cannot reach
+/// NFC). `cardUid` is the hex UID, unique per campus; the resolve endpoint
+/// maps it onto a student so the existing dedup'd scan pipeline stays the only
+/// writer of attendance. Cards are campus-scoped and re-issuable: re-reading a
+/// UID UPSERTS (moves the card to the new learner and reactivates it) — the
+/// lost-card flow is a re-issue, not a delete. RLS: standard campus pattern —
+/// every read/write goes through withTenant().
+model IdCard {
+  id        String   @id @default(cuid())
+  campusId  String
+  campus    Campus   @relation("CampusIdCards", fields: [campusId], references: [id])
+  cardUid   String
+  studentId String
+  student   Student  @relation(fields: [studentId], references: [id])
+  label     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([campusId, cardUid])
+  @@index([campusId, studentId])
+}
+
 model Grade {
   id               String          @id @default(cuid())
   campusId         String
@@ -747,9 +1001,17 @@ model Assessment {
   student        Student          @relation(fields: [studentId], references: [id])
   academicYearId String
   total          Float
+  /// The installment scheme the family picked at assessment time (Track B §3).
+  /// Null = no plan chosen; the assessment then carries the single
+  /// "Full payment" installment (and pre-wave assessments carry none at all —
+  /// every reader must tolerate a missing schedule).
+  paymentPlanId  String?
+  paymentPlan    PaymentPlan?     @relation(fields: [paymentPlanId], references: [id])
   createdAt      DateTime         @default(now())
   items          AssessmentItem[]
   payments       Payment[]
+  installments   AssessmentInstallment[]
+  discounts      AssessmentDiscount[]
 
   @@unique([studentId, academicYearId])
 }
@@ -785,7 +1047,7 @@ model Payment {
   paidAt       DateTime      @default(now())
   note         String?
 
-  // ── Void / reissue (Rebuild v2, H5) ──────────────────────────────────────
+  // ── Void / reissue (Rebuild v2, H5) ────────────────────────────────
   /// Who voided this payment and why. Denormalized name, same rationale as the
   /// actor names on the new governance tables: the receipt must stay readable
   /// even if the actor later leaves the system.
@@ -823,6 +1085,104 @@ model PaymentAllocation {
 
   @@index([campusId, paymentId])
   @@index([assessmentItemId])
+}
+
+/// A campus's tuition scheme menu (Track B §3): what the assessment composer's
+/// plan picker lists and what regenerate-plan re-cuts a schedule from. The
+/// installment amounts are NOT stored here — they are generated per assessment
+/// from (installmentCount, gapMonths, dueDay) and frozen on the assessment —
+/// changing the plan later is the explicit regenerate-plan action, which
+/// re-cuts the schedule but never the paid history. RLS-scoped by campusId.
+model PaymentPlan {
+  id               String   @id @default(cuid())
+  campusId         String
+  campus           Campus   @relation(fields: [campusId], references: [id])
+  /// Stable machine key shown to families — ANNUAL | SEMESTRAL | QUARTERLY |
+  /// MONTHLY by convention, but any campus-specific code is legal.
+  code             String
+  name             String
+  /// How many installments the plan splits the assessment into (≥1).
+  installmentCount Int
+  /// Months between installment due dates (0 for a single installment).
+  gapMonths        Int
+  /// Day of month (1–28) later installments fall due. Capped at 28 so no
+  /// month can overflow (February) — the generator still clamps defensively.
+  dueDay           Int
+  description      String?
+  active           Boolean  @default(true)
+  assessments      Assessment[]
+
+  @@unique([campusId, code])
+}
+
+/// One row of an assessment's installment schedule (Track B §3): generated at
+/// assessment time from the picked plan (or the trivial full-payment row) and
+/// frozen there — editing the plan never rewrites issued schedules. Status is
+/// NEVER stored: it is derived per read by the waterfall in
+/// finance.installments.ts from the CONFIRMED payment totals.
+model AssessmentInstallment {
+  id           String     @id @default(cuid())
+  /// Tenant unit — RLS-scoped. Denormalized from the assessment for the
+  /// standard RLS pattern (see PaymentAllocation).
+  campusId     String
+  assessmentId String
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  /// 1-based position in the schedule.
+  seq          Int
+  /// e.g. "Installment 2 — Month 1" / "Full payment".
+  label        String
+  amount       Float
+  /// Date-only (UTC midnight) — the same convention every @db.Date column uses.
+  dueDate      DateTime   @db.Date
+
+  @@unique([assessmentId, seq])
+  @@index([campusId, dueDate])
+}
+
+/// A campus discount definition (Track B §3, G3) — sibling/academic/employee
+/// concessions and DepEd subsidies (an ESC grant or SHS voucher enters as a
+/// FIXED peso amount). Assessments snapshot name + amount at issue time
+/// (AssessmentDiscount), so editing a definition never rewrites issued
+/// charges — the same definitions-vs-snapshots split as payment plans.
+/// PERCENT 0–100 is enforced by the API (assertDiscountValue); the applier
+/// caps at the targeted items anyway, so even bad data cannot flip a line
+/// negative. RLS-scoped by campusId like every tenant row.
+model Discount {
+  id        String             @id @default(cuid())
+  campusId  String
+  campus    Campus             @relation("CampusDiscounts", fields: [campusId], references: [id])
+  name      String
+  kind      DiscountKind
+  /// PERCENT: 0–100. FIXED: pesos.
+  value     Float
+  appliesTo DiscountAppliesTo  @default(TUITION)
+  active    Boolean            @default(true)
+
+  @@unique([campusId, name])
+}
+
+/// One discount's snapshot on one assessment (Track B §3, G3) — name + amount
+/// frozen at issue time, the same denormalized campusId pattern as
+/// PaymentAllocation/AssessmentInstallment. `discountId` is null for ad-hoc
+/// discounts recorded without a catalog row. `amount` is the pesos this
+/// discount ACTUALLY took (0 when earlier discounts already wiped the targeted
+/// lines — the record shows it was considered, not that it vanished).
+model AssessmentDiscount {
+  id           String     @id @default(cuid())
+  /// Tenant unit — RLS-scoped, same denormalized pattern as PaymentAllocation.
+  campusId     String
+  assessmentId String
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  /// The Discount definition applied — null for ad-hoc discounts recorded
+  /// without a catalog row.
+  discountId   String?
+  /// Snapshot of Discount.name at apply time.
+  name         String
+  /// Pesos actually taken off the assessed items by this discount (≥ 0).
+  amount       Float
+  createdAt    DateTime   @default(now())
+
+  @@index([campusId, assessmentId])
 }
 
 // Faith Formation (M11)
@@ -1469,7 +1829,40 @@ model TaskStudentOverride {
   @@index([campusId, taskId])
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
+/// S22 course-page materials (M8-lite) — resources a teacher pins to a class.
+/// Carries campusId and takes the standard RLS pattern (001-rls.sql). The
+/// visibility rules live in the API: archived rows vanish for learners and
+/// `availableFrom` is a schedule, not a suggestion.
+model LearningMaterial {
+  id               String         @id @default(cuid())
+  campusId         String
+  campus           Campus         @relation("CampusLearningMaterials", fields: [campusId], references: [id])
+  sectionSubjectId String
+  /// Named `load` like Task's — the same SectionSubject row, the same word
+  /// everywhere this module talks about a class.
+  load             SectionSubject @relation("LoadMaterials", fields: [sectionSubjectId], references: [id], onDelete: Cascade)
+  createdById      String
+  createdBy        User           @relation("MaterialAuthor", fields: [createdById], references: [id])
+  title            String
+  /// Free-form text (a note, instructions, a reading list). Null = link-only.
+  body             String?
+  /// An href — an uploaded file's URL (media module) or an external link.
+  /// External-only by design: media-module URLs are short-lived signed links,
+  /// so storing one here would rot. File attachments belong to a follow-up
+  /// slice with a real `mediaAssetId` FK that mints a fresh signed URL per read.
+  linkUrl          String?
+  /// When learners may see it. Null = visible immediately.
+  availableFrom    DateTime?
+  /// Soft delete — mirrors Task.archive: history stays, learners stop seeing.
+  archivedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([sectionSubjectId, archivedAt])
+  @@index([campusId, sectionSubjectId])
+}
+
+// ───────────────────────────────────────────────────────────────────────────────
 // Admissions (M4) — the public intake portal for NEW students.
 //
 // The only surface in this product reachable without an account. Three rules
@@ -1490,7 +1883,7 @@ model TaskStudentOverride {
 //
 // Requirement content follows DepEd DO 017, s. 2025 (which repealed DO 3,
 // s. 2018) and DO 54, s. 2016; see the seed for the per-level checklists.
-// ─────────────────────────────────────────────────────────────────────────────
+// ───────────────────────────────────────────────────────────────────────────────
 
 enum AdmissionWindowStatus {
   DRAFT
@@ -1661,7 +2054,7 @@ model Application {
   draftTokenHash String?
   status         AdmissionStatus @default(DRAFT)
 
-  // ── What is being applied for ────────────────────────────────────────────
+  // ── What is being applied for ────────────────────────────────────
   applicantType    ApplicantType
   levelType        AcademicLevelType
   /// Free-form, exactly like `Section.gradeLevel`: "G7".."G10" for JHS,
@@ -1681,7 +2074,7 @@ model Application {
   /// College only: the SHS strand the applicant already finished.
   priorStrand      String?
 
-  // ── The learner (unverified; becomes a Person only on approval) ──────────
+  // ── The learner (unverified; becomes a Person only on approval) ──
   firstName       String
   lastName        String
   middleName      String?
@@ -1700,18 +2093,18 @@ model Application {
   addressCity     String?
   addressProvince String?
 
-  // ── Family ───────────────────────────────────────────────────────────────
+  // ── Family ──────────────────────────────────────────────────────
   guardianName     String?
   guardianRelation String?
   guardianPhone    String?
   guardianEmail    String?
 
-  // ── Prior school (transferee / returning) ────────────────────────────────
+  // ── Prior school (transferee / returning) ──────────────────────
   previousSchool        String?
   previousSchoolAddress String?
   lastGradeCompleted    String?
 
-  // ── Consent (RA 10173) ───────────────────────────────────────────────────
+  // ── Consent (RA 10173) ──────────────────────────────────────────
   /// What was actually agreed to, and when. Recorded on the application so a
   /// later bump of `AdmissionWindow.privacyNoticeVersion` cannot rewrite it.
   consentVersion String?
@@ -1721,7 +2114,7 @@ model Application {
   /// the NPC holds that a minor cannot give the consent the Act requires.
   consentName    String?
 
-  // ── Review ───────────────────────────────────────────────────────────────
+  // ── Review ──────────────────────────────────────────────────────
   submittedAt    DateTime?
   reviewedAt     DateTime?
   reviewedById   String?
@@ -1730,6 +2123,11 @@ model Application {
   /// registrar's UI says so at the point of typing.
   decisionNote   String?
   decisionReason String?
+  /// Wave 6 (C9) — the enrollment season this intake rode in on, when one was
+  /// OPEN for the window's school year at provisioning time. Informational
+  /// (the funnel join); the service stamps it, never the client.
+  enrollmentPeriodId String?
+  enrollmentPeriod   EnrollmentPeriod? @relation("EnrollmentPeriodApplications", fields: [enrollmentPeriodId], references: [id])
 
   /// sha256 of (campus | level | normalised name | birthdate). NOT a constraint
   /// — twins and repeated names are real — just a flag that turns "have we seen
@@ -1854,7 +2252,7 @@ model ClassRecordReview {
   finalizedAt      DateTime?
   finalizedByName  String?
   reviewedById     String?
-  reviewedAt       DateTime?
+  reviewedAt      DateTime?
   reviewedByName   String?
   createdAt        DateTime                @default(now())
   updatedAt        DateTime                @updatedAt
@@ -1948,4 +2346,238 @@ model Notification {
 
   @@index([userId, readAt])
   @@index([campusId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Outbound outreach (Track A, item #11 H2) — authored parent communication
+// beside the in-app inbox above. A batch (compose → audience → send → delivery
+// log) queues one OutboundMessage per student × channel × reachable guardian,
+// emits in-app copies (the inbox is the system of record), then dispatches
+// through the provider adapters (providers/ — console fallback is the honest
+// default until the owner picks a live provider). Per-channel consent flags on
+// Guardian gate every outbound plan (DPA RA 10173).
+// ---------------------------------------------------------------------------
+
+/// What a batch/template is for. AUTOMATED is the system triggers' category
+/// and is refused for authored sends.
+enum NotificationCategory {
+  AUTOMATED
+  OPERATIONAL
+  ANNOUNCEMENT
+  EMERGENCY
+}
+
+/// A paid/external delivery channel for an authored batch. In-app is implicit
+/// (always on) and deliberately not a channel value.
+enum OutboundChannel {
+  SMS
+  EMAIL
+}
+
+/// Per-recipient outbound delivery status.
+enum OutboundStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+/// One campus template body per key per channel — what the compose screen
+/// renders and what future system triggers (absence alerts) send with.
+/// {{placeholder}} tokens render with per-batch vars; a missing var renders as
+/// an empty string, never the raw token.
+model NotificationTemplate {
+  id        String               @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId  String
+  campus    Campus               @relation("CampusNotificationTemplates", fields: [campusId], references: [id])
+  /// e.g. ABSENCE_ALERT — stable machine key the API and triggers reference.
+  key       String
+  /// Human label on the Templates tab, e.g. "Absence alert (SMS)".
+  name      String
+  category  NotificationCategory
+  channel   OutboundChannel
+  /// Email only — SMS has no subject line.
+  subject   String?
+  body      String
+  /// A deactivated template is hidden from compose and skipped by triggers.
+  active    Boolean              @default(true)
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+
+  /// One body per campus per key per channel.
+  @@unique([campusId, key, channel])
+  @@index([campusId, key, active])
+}
+
+/// One outreach send: who composed it, to which audience, through which
+/// channels, and how delivery went. Counts are denormalized for the Log list;
+/// the per-recipient truth lives in OutboundMessage. Template bodies are
+/// SNAPSHOTTED here (templateKey + rendered subject/body) — later template
+/// edits never rewrite history.
+model OutboundBatch {
+  id            String               @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId      String
+  campus        Campus               @relation("CampusOutboundBatches", fields: [campusId], references: [id])
+  /// AUTOMATED for trigger runs; otherwise the authored category.
+  category      NotificationCategory
+  /// The template the bodies came from, when one was used (snapshot key).
+  templateKey   String?
+  /// Email subject (rendered), null for SMS-only batches.
+  subject       String?
+  /// The rendered body every message in this batch carried.
+  body          String
+  /// e.g. ["SMS","EMAIL"] — the channels this batch attempted.
+  channels      Json
+  /// Resolved audience filter snapshot, e.g.
+  /// { "gradeLevel": "G7", "sectionId": null, "studentIds": null } — kept so
+  /// the Log answers "who was this for?" without re-joining live rosters.
+  audience      Json
+  /// Message-row counts. `total` counts QUEUED rows created (guardians with a
+  /// reachable contact + consent); sent/failed advance as sends settle.
+  total         Int
+  sent          Int
+  failed        Int
+  /// PENDING while queued rows remain; otherwise COMPLETED | PARTIAL | FAILED.
+  /// A String, not an enum: the status machine is service-owned and a new
+  /// state never needs a migration.
+  status        String
+  /// The composing account — plain strings, no relation (like EnrollmentEvent
+  /// actor fields), so the record stays readable after the account is gone.
+  createdById   String
+  createdByName String
+  createdAt     DateTime             @default(now())
+  /// Stamped when the last QUEUED row settles; a batch that is still awaiting
+  /// sends carries null.
+  completedAt   DateTime?
+
+  @@index([campusId, createdAt])
+  @@index([campusId, category])
+}
+
+/// One recipient row of one batch. `batchId` is a plain string, NO relation —
+/// mirroring the delivery-log contract where the batch head is the readable
+/// record and the rows are its ledger; keeping the link FK-free means db push
+/// can never cascade a batch-table change into delivery history. `recipient`
+/// is the phone/email snapshot actually used and is MASKED on the way out of
+/// the API (the log is accountability data, not a contact list).
+model OutboundMessage {
+  id                String         @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId          String
+  campus            Campus         @relation("CampusOutboundMessages", fields: [campusId], references: [id])
+  batchId           String
+  studentId         String?
+  studentName       String?
+  guardianId        String?
+  channel           OutboundChannel
+  recipient         String
+  subject           String?
+  body              String
+  status            OutboundStatus @default(QUEUED)
+  /// "semaphore" | "console" — which adapter attempted the send.
+  provider          String?
+  providerMessageId String?
+  /// Provider/network error text when FAILED (never the full payload).
+  error             String?
+  sentAt            DateTime?
+  createdAt         DateTime       @default(now())
+
+  @@index([batchId, status])
+  @@index([campusId, channel, status])
+  @@index([campusId, createdAt])
+}
+
+// ───────────────────────────────────────────────────────────────────────────────
+// College structure (P39, item #8) — departments, degree programs and class
+// officers for the college half of the school. Ported from legacy
+// scripts/db/012-college-structure.sql into the schema so `prisma db push`
+// creates the tables and the generated client types them (legacy shipped the
+// SQL out-of-band with an information_schema degrade probe; this repo's
+// db-push flow keeps schema and tables in lockstep, so the probe is dropped —
+// the degrade contract did not survive the port, everything else did).
+// RLS: all three carry campusId and join the standard tenant-isolation array
+// in scripts/db/001-rls.sql.
+// ───────────────────────────────────────────────────────────────────────────────
+
+/// The unit a ClassOfficer slate belongs to.
+enum OfficerScope {
+  SECTION
+  PROGRAM_LEVEL
+  DEPARTMENT
+}
+
+/// "College of Computer Studies" (CCS) etc., with a department head (a
+/// teacher/dean user) who sees every student in it.
+model Department {
+  id          String    @id @default(cuid())
+  campusId    String
+  campus      Campus    @relation("CampusDepartments", fields: [campusId], references: [id], onDelete: Restrict)
+  /// Short code — 'CCS', 'COEd', 'CBA' (uppercased on save).
+  code        String
+  name        String
+  description String?
+  headUserId  String?
+  headUser    User?     @relation("DepartmentHead", fields: [headUserId], references: [id], onDelete: SetNull)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  courses     Course[]  @relation("DepartmentCourses")
+  subjects    Subject[] @relation("SubjectDepartment")
+  officers    ClassOfficer[] @relation("OfficerDepartment")
+
+  @@unique([campusId, code])
+  @@index([headUserId])
+}
+
+/// A degree program inside a department (BSIT, BSN, …), with its year-level
+/// count. `years` is how many year levels the program runs (college default 4).
+model Course {
+  id           String         @id @default(cuid())
+  campusId     String
+  campus       Campus         @relation("CampusCourses", fields: [campusId], references: [id], onDelete: Restrict)
+  departmentId String
+  department   Department     @relation("DepartmentCourses", fields: [departmentId], references: [id], onDelete: Restrict)
+  code         String
+  name         String
+  years        Int            @default(4)
+  isActive     Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  sections     Section[]      @relation("SectionCourse")
+  officers     ClassOfficer[] @relation("OfficerCourse")
+
+  @@unique([campusId, code])
+  @@index([departmentId])
+}
+
+/// One row per student-per-position-per officer unit. The unit is picked by
+/// `scope`: SECTION → sectionId; PROGRAM_LEVEL → courseId+gradeLevel;
+/// DEPARTMENT → departmentId. Scope-conditioned exactly like the save flow's
+/// replace filter — a DEPARTMENT slate carrying a stale sectionId must not
+/// store rows the next save's deleteMany can never match.
+model ClassOfficer {
+  id             String       @id @default(cuid())
+  campusId       String
+  campus         Campus       @relation("CampusClassOfficers", fields: [campusId], references: [id], onDelete: Restrict)
+  scope          OfficerScope
+  academicYearId String
+  academicYear   AcademicYear @relation("OfficerYear", fields: [academicYearId], references: [id], onDelete: Restrict)
+  sectionId      String?
+  section        Section?     @relation("OfficerSection", fields: [sectionId], references: [id], onDelete: SetNull)
+  courseId       String?
+  course         Course?      @relation("OfficerCourse", fields: [courseId], references: [id], onDelete: SetNull)
+  gradeLevel     String?
+  departmentId   String?
+  department     Department?  @relation("OfficerDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
+  position       String
+  studentId      String
+  student        Student      @relation("OfficerStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  recordedById   String?
+  recordedBy     User?        @relation("OfficerRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+  createdAt      DateTime     @default(now())
+
+  @@index([campusId, academicYearId, scope])
+  @@index([sectionId])
+  @@index([courseId, gradeLevel])
+  @@index([departmentId])
+  @@index([studentId])
 }

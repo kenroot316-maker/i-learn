@@ -4,13 +4,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, ErrorNote, Field, Input, Modal, Select, Tabs } from '@/components/ui';
 import { api } from '@/lib/api';
 import { formatPeso } from '@/lib/format';
-import { feeCategoryLabel } from '@/components/finance/status';
+import { discountValueLabel, feeCategoryLabel, planCodeLabel } from '@/components/finance/status';
 import type {
   BulkAssessmentResult,
   BulkPreview,
+  Discount,
   FeeItem,
   FinanceAcademicYear,
   FinanceSection,
+  PaymentPlan,
   StudentLite,
 } from '@/components/finance/types';
 
@@ -39,6 +41,15 @@ export function AssessmentModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Track B §3 (G2/G3): the optional payment plan and discount set ride on
+  // the create call — single AND bulk. Both loads fail soft: the pre-plan
+  // backend has no such routes and the pickers simply stay hidden rather
+  // than blocking the dialog.
+  const [plans, setPlans] = useState<PaymentPlan[]>([]);
+  const [discounts, setDiscounts] = useState<Discount[]>([]);
+  const [planId, setPlanId] = useState('');
+  const [discountIds, setDiscountIds] = useState<string[]>([]);
+
   // Bulk state (H6)
   const [scope, setScope] = useState<BulkScope>('SECTION');
   const [years, setYears] = useState<FinanceAcademicYear[]>([]);
@@ -64,6 +75,10 @@ export function AssessmentModal({
     setPreview(null);
     setActiveYearId('');
     setSections([]);
+    setPlanId('');
+    setDiscountIds([]);
+    setPlans([]);
+    setDiscounts([]);
     Promise.all([
       api<StudentLite[]>('/students'),
       api<FeeItem[]>('/finance/fee-items?active=true'),
@@ -76,6 +91,15 @@ export function AssessmentModal({
         setActiveYearId(y.activeYearId ?? y.years[0]?.id ?? '');
       })
       .catch((e) => setError((e as Error).message));
+    // Best-effort loads — no query filter: the active-only cut happens
+    // client-side, so the pickers never depend on the routes accepting
+    // ?active= like fee-items does.
+    api<PaymentPlan[]>('/finance/payment-plans')
+      .then((rows) => setPlans(Array.isArray(rows) ? rows : []))
+      .catch(() => setPlans([]));
+    api<Discount[]>('/finance/discounts')
+      .then((rows) => setDiscounts(Array.isArray(rows) ? rows : []))
+      .catch(() => setDiscounts([]));
   }, [open]);
 
   // Sections for the chosen academic year (the bulk scope picker).
@@ -107,9 +131,7 @@ export function AssessmentModal({
   const total = useMemo(
     () =>
       Math.round(
-        feeItems
-          .filter((f) => selected.includes(f.id))
-          .reduce((s, f) => s + f.amount, 0) * 100,
+        feeItems.filter((f) => selected.includes(f.id)).reduce((s, f) => s + f.amount, 0) * 100,
       ) / 100,
     [feeItems, selected],
   );
@@ -119,6 +141,10 @@ export function AssessmentModal({
     () => [...new Set(sections.map((s) => s.gradeLevel))].sort(),
     [sections],
   );
+
+  // Only active plans/discounts belong on a new assessment (fee-items parity).
+  const activePlans = useMemo(() => plans.filter((p) => p.active), [plans]);
+  const activeDiscounts = useMemo(() => discounts.filter((d) => d.active), [discounts]);
 
   const selectedSection = sections.find((s) => s.id === sectionId) ?? null;
   const bulkReady =
@@ -157,6 +183,10 @@ export function AssessmentModal({
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
+  function toggleDiscount(id: string) {
+    setDiscountIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
   async function submit() {
     if (mode === 'single') {
       if (!studentId) {
@@ -172,7 +202,12 @@ export function AssessmentModal({
       try {
         await api('/finance/assessments', {
           method: 'POST',
-          body: JSON.stringify({ studentId, feeItemIds: selected }),
+          body: JSON.stringify({
+            studentId,
+            feeItemIds: selected,
+            ...(planId ? { paymentPlanId: planId } : {}),
+            ...(discountIds.length ? { discountIds } : {}),
+          }),
         });
         onSaved();
         onClose();
@@ -211,6 +246,8 @@ export function AssessmentModal({
           ...(scope === 'SECTION' ? { sectionId } : { gradeLevel }),
           academicYearId: activeYearId,
           feeItemIds: selected,
+          ...(planId ? { paymentPlanId: planId } : {}),
+          ...(discountIds.length ? { discountIds } : {}),
         }),
       });
       setResult(res);
@@ -461,6 +498,60 @@ export function AssessmentModal({
                 {mode === 'bulk' && preview && preview.targets > 0 ? ' per student' : ''}
               </span>
             </div>
+
+            {/* Track B §3 (G2): the family's scheme choice, optional. Hidden
+                entirely when the campus has no plans yet, so the dialog renders
+                unchanged until the office defines one. */}
+            {activePlans.length > 0 && (
+              <Field
+                label="Payment plan"
+                hint="Optional — generates the installment schedule on this charge. Changing a plan later only affects NEW assessments."
+              >
+                <Select value={planId} onChange={(e) => setPlanId(e.target.value)}>
+                  <option value="">No plan — single charge, no schedule</option>
+                  {activePlans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {planCodeLabel(p.code)} · {p.installmentCount} installment
+                      {p.installmentCount === 1 ? '' : 's'}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+
+            {/* Track B §3 (G3): the discount set, optional and multi-select —
+                snapshots freeze name + amount onto the charge at issue time.
+                PERCENT comes off tuition first; FIXED suits ESC / voucher
+                grants. Hidden entirely when the campus has no discounts yet. */}
+            {activeDiscounts.length > 0 && (
+              <Field
+                label="Discounts"
+                hint="Snapshotted onto the charge at issue time. PERCENT comes off tuition first; FIXED suits ESC / voucher grants."
+              >
+                <div className="rounded-xl border border-hairline">
+                  <ul className="divide-y divide-hairline">
+                    {activeDiscounts.map((d) => (
+                      <li key={d.id}>
+                        <label className="flex cursor-pointer items-center gap-3 px-4 py-2.5 hover:bg-surface">
+                          <input
+                            type="checkbox"
+                            checked={discountIds.includes(d.id)}
+                            onChange={() => toggleDiscount(d.id)}
+                            className="h-4 w-4 accent-ink"
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[14px] text-ink">
+                            {d.name}
+                          </span>
+                          <span className="shrink-0 text-[13px] tabular-nums text-ink-2">
+                            {discountValueLabel(d.kind, d.value)}
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </Field>
+            )}
           </>
         )}
 

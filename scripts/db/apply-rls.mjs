@@ -26,7 +26,7 @@
  *
  *   1. install a postgresql client (one package, no server needed);
  *   2. point PSQL_BIN at a psql binary that already exists on disk;
- *   3. run the two SQL files through ANY SQL console (psql elsewhere,
+ *   3. run the three SQL files through ANY SQL console (psql elsewhere,
  *      Neon's SQL editor, pgAdmin, DBeaver) — the files are plain SQL and
  *      idempotent, so "somewhere, somehow, in order" is all that matters.
  *
@@ -44,13 +44,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const files = [
   path.join(root, 'scripts', 'db', '001-rls.sql'),
   path.join(root, 'scripts', 'db', '002-indexes.sql'),
+  // Item #9: the SECURITY DEFINER learner-transfer function — the one
+  // sanctioned cross-campus door through Student's fail-closed RLS. Plain
+  // SQL, idempotent (CREATE OR REPLACE), no policies touched.
+  path.join(root, 'scripts', 'db', '003-network-learner-transfer.sql'),
 ];
 
 const DRY_RUN = process.argv.includes('--dry-run');
 if (process.argv.includes('-h') || process.argv.includes('--help')) {
   console.log(`usage: node scripts/db/apply-rls.mjs [--dry-run]
 
-Applies scripts/db/001-rls.sql then scripts/db/002-indexes.sql to the database
+Applies scripts/db/001-rls.sql, then scripts/db/002-indexes.sql, then
+scripts/db/003-network-learner-transfer.sql to the database
 pointed at by PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD (defaults: localhost,
 5432, aass, aass_owner). psql is found via $PSQL_BIN, then $PATH, then common
 install locations.
@@ -108,8 +113,8 @@ if (DRY_RUN) {
     console.log(summarizeFile(file));
   }
   console.log('');
-  console.log('Files run sequentially with ON_ERROR_STOP=1: 001-rls.sql must succeed before 002-indexes.sql starts.');
-  console.log('No psql on this machine? See the three options printed by a real (non-dry) run, or paste both files into any SQL console, in order.');
+  console.log('Files run sequentially with ON_ERROR_STOP=1: 001-rls.sql must succeed before 002-indexes.sql, and 002 before 003-network-learner-transfer.sql.');
+  console.log('No psql on this machine? See the three options printed by a real (non-dry) run, or paste all three files into any SQL console, in order.');
   process.exit(0);
 }
 
@@ -145,9 +150,9 @@ function findPsql() {
 const psql = findPsql();
 if (!psql) {
   console.error(
-    'apply-rls: psql not found — cannot apply 001-rls.sql / 002-indexes.sql.\n' +
+    'apply-rls: psql not found — cannot apply 001-rls.sql / 002-indexes.sql / 003-network-learner-transfer.sql.\n' +
       '\n' +
-      'Tenant isolation (RLS) is NOT armed until these two files run. Pick ONE option:\n' +
+      'Tenant isolation (RLS) is NOT armed until these three files run. Pick ONE option:\n' +
       '\n' +
       '  1. Install the Postgres CLIENT (no server needed), then re-run `npm run db:rls`:\n' +
       '       Debian/Ubuntu:  sudo apt-get install -y postgresql-client\n' +
@@ -158,11 +163,12 @@ if (!psql) {
       '       PSQL_BIN=/usr/lib/postgresql/17/bin/psql npm run db:rls\n' +
       '       PSQL_BIN="C:/Program Files/PostgreSQL/17/bin/psql.exe" npm run db:rls\n' +
       '\n' +
-      '  3. Run the two files through ANY SQL console — another machine\'s psql,\n' +
+      '  3. Run the three files through ANY SQL console — another machine\'s psql,\n' +
       '     the Neon console (Console → SQL Editor), pgAdmin, DBeaver — IN THIS ORDER:\n' +
       `       ${files[0]}   (RLS policies)\n` +
       `       ${files[1]}   (partial unique indexes)\n` +
-      '     Both are idempotent and plain SQL; run them against the SAME database\n' +
+      `       ${files[2]}   (learner-transfer SECURITY DEFINER function)\n` +
+      '     All three are idempotent and plain SQL; run them against the SAME database\n' +
       '     the API uses (PGDATABASE/PGDATABASE url), as its owner, and stop on the\n' +
       '     first error. Preview exactly what would run with:\n' +
       '       node scripts/db/apply-rls.mjs --dry-run\n',
@@ -174,7 +180,7 @@ console.log(`apply-rls: ${psql} ${connArgs.join(' ')} ${files.join(' ')}`);
 // One psql invocation per file — several psql builds accept only a single -f
 // and, worse, silently fall back to reading STDIN (a hang) when a second -f is
 // present. Sequential files with ON_ERROR_STOP keep the documented order:
-// 001-rls.sql must succeed before 002-indexes.sql runs.
+// 001-rls.sql must succeed before 002-indexes.sql, and 002 before 003.
 for (const file of files) {
   const res = spawnSync(psql, [...connArgs, '-f', file], {
     stdio: 'inherit',

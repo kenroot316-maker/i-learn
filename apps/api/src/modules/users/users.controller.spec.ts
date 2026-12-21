@@ -34,6 +34,9 @@ describe('UsersController session generation', () => {
     },
   };
   const audit = { write: jest.fn() };
+  /** Item #9 added NotificationsService (the transfer fan-out); the session-
+   *  generation paths under test never call it, but the constructor wants it. */
+  const notifications = { emit: jest.fn() };
   let controller: UsersController;
 
   beforeEach(() => {
@@ -47,7 +50,7 @@ describe('UsersController session generation', () => {
       campus: { name: 'Main Campus' },
     });
     audit.write.mockResolvedValue(undefined);
-    controller = new UsersController(prisma as never, audit as never);
+    controller = new UsersController(prisma as never, audit as never, notifications as never);
   });
 
   it('increments the session generation when an administrator deactivates an account', async () => {

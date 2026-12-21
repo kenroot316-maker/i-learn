@@ -6,6 +6,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import {
+  AtRiskQueryDto,
   Sf9CsvQueryDto,
   Sf9BatchCsvQueryDto,
   Sf9BatchQueryDto,
@@ -25,6 +26,7 @@ import {
   Sf9Report,
   HonorsReport,
 } from './reports.service';
+import { AtRiskContext, AtRiskReport, AtRiskService } from './reports.atrisk';
 
 /**
  * Registrar + read-only academic leadership. Network admins may read too —
@@ -44,6 +46,20 @@ const REPORTS_ROLES: Role[] = [
  * read over the learner's own section rows, so FACULTY may call it.
  */
 const REMARKS_ROLES: Role[] = [...REPORTS_ROLES, Role.FACULTY];
+
+/**
+ * The at-risk watchlist audience — registrar-grade roles PLUS PRINCIPAL: the
+ * watchlist legitimately sits on the registrar desk and the principal's
+ * early-warning duty, so both read it (legacy's AT_RISK_ROLES verbatim; no
+ * @Roles() ring beyond this — the service does the tenant scoping).
+ */
+const AT_RISK_ROLES: Role[] = [
+  Role.SUPER_ADMIN,
+  Role.PRINCIPAL,
+  Role.REGISTRAR,
+  Role.DEAN,
+  Role.CAMPUS_ADMIN,
+];
 
 /**
  * DepEd report forms — Report card (SF9), Promotion report (SF5), Promotion
@@ -433,6 +449,95 @@ export class ReportsController {
         .map(escape)
         .join(','),
     );
+    return lines.join('\n');
+  }
+}
+
+/**
+ * Track C C-b early-warning routes — the at-risk watchlist (JSON + CSV).
+ *
+ * A second controller class in this file (not more routes on
+ * ReportsController) because ReportsController is pinned to
+ * 'academic/reports' and the frozen C-b contract paths are
+ * `/v1/academic/at-risk` + `/v1/academic/at-risk.csv` — the same prefix
+ * AcademicController serves. Same conventions as the SF routes above: query
+ * params on the CSV route, passthrough `res`, one builder per report so JSON
+ * and CSV cannot disagree.
+ *
+ * PORT SCOPE (named): legacy's EarlyWarningController also serves
+ * `/academic/faculty-loads` (the teaching-load table). That surface is not
+ * part of workplan item #13 and lands as its own follow-up if the owner
+ * wants it — this controller carries the at-risk half only.
+ */
+@Controller('academic')
+@UseGuards(JwtAuthGuard, RolesGuard)
+export class EarlyWarningController {
+  constructor(private readonly atRiskReports: AtRiskService) {}
+
+  /**
+   * At-risk watchlist — grade and/or attendance flags for one section's
+   * enrolled learners, most-severe first. `termId` optionally overrides the
+   * basis term; the `basis` flag stays honest either way.
+   */
+  @Get('at-risk')
+  @Roles(...AT_RISK_ROLES)
+  atRisk(@Query() query: AtRiskQueryDto): Promise<AtRiskReport> {
+    return this.atRiskReports.report(requireTenantCampusId(), query.sectionId, query.termId);
+  }
+
+  /** The same rows as a spreadsheet download (apiText()/downloadText() shape). */
+  @Get('at-risk.csv')
+  @Roles(...AT_RISK_ROLES)
+  async atRiskCsv(@Query() query: AtRiskQueryDto, @Res({ passthrough: true }) res: Response) {
+    const context = await this.atRiskReports.csv(
+      requireTenantCampusId(),
+      query.sectionId,
+      query.termId,
+    );
+    const filename = `AtRisk_${fileSafe(context.sectionName)}_${context.termCode ?? 'term'}.csv`;
+    res.set({
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    });
+    return this.atRiskCsvBody(context);
+  }
+
+  private atRiskCsvBody(context: AtRiskContext): string {
+    const escape = csvEscape();
+    const report = context.report;
+    const lines: string[] = [
+      `At-risk watchlist - ${context.school.name} (${context.school.code})`,
+      `Section,${context.sectionName}`,
+      `Grade level,${context.gradeLevel}`,
+      `Term,${context.termCode ?? ''}`,
+      // 'locked' | 'current' — the honesty flag travels with the download.
+      `Basis,${context.basis}`,
+      '',
+      ['No', 'LRN', 'Learner', 'Failing subjects', 'Attendance %', 'Absences', 'Reasons']
+        .map(escape)
+        .join(','),
+    ];
+    report.rows.forEach((row, index) => {
+      lines.push(
+        [
+          index + 1,
+          row.lrn,
+          row.name,
+          row.gradeFlags.map((flag) => `${flag.subjectCode} ${flag.final}`).join('; '),
+          // rate is already the shared percent figure (66.7-style) — print
+          // it as-is with one decimal, never ×100 again.
+          row.attendance?.rate === null || row.attendance?.rate === undefined
+            ? ''
+            : row.attendance.rate.toFixed(1),
+          row.attendance?.absences ?? '',
+          row.reasons.join('; '),
+        ]
+          .map(escape)
+          .join(','),
+      );
+    });
+    lines.push('');
+    lines.push(`${report.rows.length} at-risk learners`);
     return lines.join('\n');
   }
 }

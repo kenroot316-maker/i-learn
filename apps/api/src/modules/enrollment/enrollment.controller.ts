@@ -19,12 +19,19 @@ import { Roles } from '../auth/roles.decorator';
 import {
   BatchEnrollDto,
   CandidatesDto,
+  CreateEnrollmentPeriodDto,
   EnrollStudentDto,
+  ImportStudentsDto,
   ListDirectoryDto,
   ListEnrollmentsDto,
+  MasterlistQueryDto,
+  PromoteDto,
   Sf1QueryDto,
+  SaveTransfereeEvaluationDto,
   UpdateEnrollmentDto,
+  UpdateEnrollmentPeriodDto,
 } from './enrollment.dto';
+import { EnrollmentPeriodsService } from './enrollment.periods.service';
 import { EnrollmentService } from './enrollment.service';
 
 const ENROLLMENT_READ: Role[] = [
@@ -38,13 +45,137 @@ const ENROLLMENT_READ: Role[] = [
 const ENROLLMENT_WRITE: Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR];
 
 /**
- * Registrar enrollment workspace + the 360° learner profile + DepEd SF1.
+ * Registrar enrollment workspace + the 360° learner profile + DepEd SF1
+ * + Wave 6 seasons (periods / stats / masterlist / promote) + bulk import
+ * + the transferee credit evaluation — C9/C10/C12/C13.
  * Tenant-scoped through withTenant() — see apps/api/src/common/with-tenant.ts.
  */
 @Controller('enrollment')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class EnrollmentController {
-  constructor(private readonly enrollment: EnrollmentService) {}
+  constructor(
+    private readonly enrollment: EnrollmentService,
+    private readonly periods: EnrollmentPeriodsService,
+  ) {}
+
+  /* --------------------------- Wave 6: seasons ----------------------------- */
+
+  /** All enrollment seasons of the campus, newest first. */
+  @Get('periods')
+  @Roles(...ENROLLMENT_READ)
+  listPeriods() {
+    return this.periods.listPeriods(requireTenantCampusId());
+  }
+
+  /** Create a season (DRAFT by default; one per campus per school year). */
+  @Post('periods')
+  @Roles(...ENROLLMENT_WRITE)
+  createPeriod(@Body() dto: CreateEnrollmentPeriodDto, @Req() req: { user: AuthUser }) {
+    return this.periods.createPeriod(requireTenantCampusId(), dto, req.user);
+  }
+
+  /** Edit a season / move its status (DRAFT|OPEN|CLOSED — transitions free). */
+  @Patch('periods/:id')
+  @Roles(...ENROLLMENT_WRITE)
+  updatePeriod(
+    @Param('id') id: string,
+    @Body() dto: UpdateEnrollmentPeriodDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.periods.updatePeriod(requireTenantCampusId(), id, dto, req.user);
+  }
+
+  /** The Stats tab of one season: per-grade fill, funnel, new vs returning. */
+  @Get('periods/:id/stats')
+  @Roles(...ENROLLMENT_READ)
+  periodStats(@Param('id') id: string) {
+    return this.periods.periodStats(requireTenantCampusId(), id);
+  }
+
+  /** Campus-wide enrollment statistics (defaults to the active year). */
+  @Get('stats')
+  @Roles(...ENROLLMENT_READ)
+  stats(@Query('academicYearId') academicYearId?: string) {
+    return this.periods.campusStats(requireTenantCampusId(), academicYearId);
+  }
+
+  /** The school-wide SF1-style masterlist (JSON). */
+  @Get('masterlist')
+  @Roles(...ENROLLMENT_READ)
+  masterlist(@Query() query: MasterlistQueryDto) {
+    return this.periods.masterlist(requireTenantCampusId(), query);
+  }
+
+  /**
+   * The school-wide masterlist as a CSV download — same feed and filters as
+   * `masterlist()`, audited (enrollment.masterlist_exported) and capped at
+   * 5000 rows like every PII export.
+   */
+  @Get('masterlist.csv')
+  @Roles(...ENROLLMENT_READ)
+  async masterlistCsv(
+    @Query() query: MasterlistQueryDto,
+    @Req() req: { user: AuthUser },
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<string> {
+    const report = await this.periods.masterlistExport(requireTenantCampusId(), query, req.user);
+    const escape = (value: unknown): string => {
+      const text = value === null || value === undefined ? '' : String(value);
+      return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    const header = [
+      'No',
+      'LRN',
+      'Name',
+      'Sex',
+      'Birth Date',
+      'Age',
+      'Grade Level',
+      'Section',
+      'Guardian',
+      'Guardian Phone',
+      'Status',
+    ];
+    const lines = [header.join(',')];
+    report.rows.forEach((row, index) => {
+      lines.push(
+        [
+          index + 1,
+          row.lrn,
+          row.name,
+          row.sex,
+          row.birthDate,
+          row.age,
+          row.gradeLevel,
+          row.sectionName,
+          row.guardianName,
+          row.guardianPhone,
+          row.status,
+        ]
+          .map(escape)
+          .join(','),
+      );
+    });
+    lines.push('');
+    lines.push(
+      `Summary: ${report.summary.male} male, ${report.summary.female} female, ${report.summary.total} total`,
+    );
+
+    res.set({
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="masterlist-${report.academicYear.code}.csv"`,
+    });
+    return lines.join('\n');
+  }
+
+  /** Promote returning learners into the next school year (dry-run first). */
+  @Post('promote')
+  @Roles(...ENROLLMENT_WRITE)
+  promote(@Body() dto: PromoteDto, @Req() req: { user: AuthUser }) {
+    return this.periods.promote(requireTenantCampusId(), dto, req.user);
+  }
+
+  /* ------------------------- existing workspace ---------------------------- */
 
   @Get()
   @Roles(...ENROLLMENT_READ)
@@ -66,6 +197,34 @@ export class EnrollmentController {
     return this.enrollment.profile(requireTenantCampusId(), id);
   }
 
+  /**
+   * The registrar's transferee credit-evaluation sheet for one learner
+   * (item #14, C12 — NET-NEW: absent on both sides; see the service for the
+   * design rationale). Read rides the same ring as the 360° profile.
+   */
+  @Get('students/:id/transferee-evaluation')
+  @Roles(...ENROLLMENT_READ)
+  transfereeEvaluation(@Param('id') id: string) {
+    return this.enrollment.transfereeEvaluation(requireTenantCampusId(), id);
+  }
+
+  /** Save (upsert) the whole evaluation sheet — ENROLLMENT_WRITE, like every
+   * other enrollment mutation; the sheet is one document per learner. */
+  @Post('students/:id/transferee-evaluation')
+  @Roles(...ENROLLMENT_WRITE)
+  saveTransfereeEvaluation(
+    @Param('id') id: string,
+    @Body() dto: SaveTransfereeEvaluationDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.enrollment.saveTransfereeEvaluation(
+      requireTenantCampusId(),
+      id,
+      dto,
+      req.user,
+    );
+  }
+
   /** Learners with no enrollment yet for the target school year. */
   @Get('candidates')
   @Roles(...ENROLLMENT_READ)
@@ -84,8 +243,7 @@ export class EnrollmentController {
    * DepEd SF1 as a CSV download — the same payload as `sf1()` above, rendered
    * for a spreadsheet. The web keeps a JSON renderer for the on-screen table;
    * this route exists because the registrar's actual deliverable is a file the
-   * division office can open, and `apiText()` + `downloadText()` in the client
-   * already know how to save one once the API offers it.
+   * division office can open.
    */
   @Get('sf1.csv')
   @Roles(...ENROLLMENT_READ)
@@ -160,6 +318,18 @@ export class EnrollmentController {
   @Roles(...ENROLLMENT_WRITE)
   batch(@Body() dto: BatchEnrollDto, @Req() req: { user: AuthUser }) {
     return this.enrollment.batch(requireTenantCampusId(), dto, req.user);
+  }
+
+  /**
+   * Bulk import (WP-E, item #14 C13) — paste a CSV of new learners, dry-run
+   * first. The API owns every rule (grammar, age sanity, section resolution,
+   * duplicate guards); the wizard renders its report, so the preview a
+   * registrar approves is the same data the commit re-validates server-side.
+   */
+  @Post('import')
+  @Roles(...ENROLLMENT_WRITE)
+  import(@Body() dto: ImportStudentsDto, @Req() req: { user: AuthUser }) {
+    return this.enrollment.importStudents(requireTenantCampusId(), dto, req.user);
   }
 
   /** Status movement (drop / transfer out / graduate) or section re-assignment. */

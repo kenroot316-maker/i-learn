@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   Get,
@@ -21,6 +22,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { AuditService } from '../audit/audit.service';
 import { CreateCampusDto, CreateOrganizationDto } from './tenancy.dto';
+import { assertFlagsCopySource, flagsCopyPayload } from './tenancy.rules';
 
 const LEVEL_TYPES = ['JHS', 'SHS', 'COLLEGE'] as const;
 
@@ -45,6 +47,16 @@ export class UpdateCampusDto {
   levelTypes?: string[];
 }
 
+export class CopyFlagsDto {
+  @IsString()
+  fromCampusId!: string;
+}
+
+export class UpdateOrganizationDto {
+  @IsString()
+  name!: string;
+}
+
 @Controller('tenancy')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class TenancyController {
@@ -55,14 +67,70 @@ export class TenancyController {
 
   @Post('organizations')
   @Roles(Role.SUPER_ADMIN)
-  createOrganization(@Body() dto: CreateOrganizationDto) {
-    return this.prisma.organization.create({ data: dto });
+  async createOrganization(@Body() dto: CreateOrganizationDto) {
+    // Name and slug both read as identity in the admin console: a near-
+    // duplicate organization name renders as a data bug to every campus user,
+    // and a duplicate slug used to surface as a raw Prisma 500 (P2002 on the
+    // unique index). Refuse both with an honest 409 — ported with item #10
+    // from legacy's P21 E2E hardening (legacy accidentally minted a
+    // duplicate-name org through this gap before it).
+    const nameClash = await this.prisma.organization.findFirst({
+      where: { name: { equals: dto.name.trim(), mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (nameClash) throw new ConflictException('An organization with that name already exists.');
+    const slugClash = await this.prisma.organization.findUnique({
+      where: { slug: dto.slug },
+      select: { id: true },
+    });
+    if (slugClash) throw new ConflictException('An organization with that slug already exists.');
+    try {
+      return await this.prisma.organization.create({ data: dto });
+    } catch (e) {
+      // Backstop for the find-then-create race: two super-admins submitting
+      // the same slug at once.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException('An organization with that slug already exists.');
+      }
+      throw e;
+    }
   }
 
   @Get('organizations')
   @Roles(Role.SUPER_ADMIN)
   listOrganizations() {
     return this.prisma.organization.findMany({ include: { campuses: true } });
+  }
+
+  /**
+   * N3 — rename an organization. SUPER_ADMIN-only like the rest of tenancy
+   * CRUD; audited as a network row (campusId null) with the before/after pair
+   * the audit drawer renders as a diff. The slug is identity and never
+   * changes here — campuses attach to it by organization, not by name.
+   */
+  @Patch('organizations/:id')
+  @Roles(Role.SUPER_ADMIN)
+  async renameOrganization(
+    @Param('id') id: string,
+    @Body() dto: UpdateOrganizationDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    const org = await this.prisma.organization.findUnique({ where: { id } });
+    if (!org) throw new NotFoundException('Organization not found');
+    const updated = await this.prisma.organization.update({
+      where: { id },
+      data: { name: dto.name },
+    });
+    await this.audit.write({
+      campusId: null,
+      userId: req.user.sub,
+      actorName: req.user.name ?? req.user.email,
+      action: 'organization.renamed',
+      entity: 'Organization',
+      entityId: id,
+      meta: { before: { name: org.name }, after: { name: dto.name } },
+    });
+    return updated;
   }
 
   @Post('campuses')
@@ -154,5 +222,41 @@ export class TenancyController {
       },
     });
     return updated;
+  }
+
+  /**
+   * N5 — copy another campus's featureFlags onto this one, verbatim (replace,
+   * never merge — see flagsCopyPayload). The source must be a same-org campus
+   * (assertFlagsCopySource); the write is one update, nothing else is touched,
+   * and the copy is audited with both ids. Returns the target's NEW flags.
+   */
+  @Post('campuses/:id/flags/copy')
+  @Roles(Role.SUPER_ADMIN)
+  async copyFlags(
+    @Param('id') id: string,
+    @Body() dto: CopyFlagsDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    const [target, source] = await Promise.all([
+      this.prisma.campus.findUnique({ where: { id } }),
+      this.prisma.campus.findUnique({ where: { id: dto.fromCampusId } }),
+    ]);
+    if (!target) throw new NotFoundException('Campus not found');
+    assertFlagsCopySource(source, target);
+
+    const updated = await this.prisma.campus.update({
+      where: { id },
+      data: { featureFlags: flagsCopyPayload(source.featureFlags) },
+    });
+    await this.audit.write({
+      campusId: id,
+      userId: req.user.sub,
+      actorName: req.user.name ?? req.user.email,
+      action: 'campus.flags.copied',
+      entity: 'Campus',
+      entityId: id,
+      meta: { fromCampusId: dto.fromCampusId, toCampusId: id },
+    });
+    return { featureFlags: updated.featureFlags };
   }
 }

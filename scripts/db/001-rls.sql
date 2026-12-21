@@ -53,6 +53,9 @@ BEGIN
     'TaskSubmission',
     'TaskAnswer',
     'TaskStudentOverride',
+    -- S22 course-page materials. Carries campusId; the author gate is
+    -- resolveLoad in tasks.service.ts, RLS is the tenant wall behind it.
+    'LearningMaterial',
     -- Attendance 2.0 (Phase 2). All three carry campusId and take the standard
     -- pattern. AttendanceScan is an append-only ledger but is scoped like
     -- everything else — the operator of one campus must not read another's scans.
@@ -90,8 +93,52 @@ BEGIN
     -- campusId (AssessmentItem has none) so it takes the standard pattern;
     -- Notification is campus-scoped and per-user.
     'PaymentAllocation',
+    -- Track B §3 (G2 slice): the campus plan menu and the per-assessment
+    -- installment schedule. Both carry campusId and take the standard
+    -- pattern; installment status is derived per read (never stored), so RLS
+    -- is the only tenant boundary they need.
+    'PaymentPlan',
+    'AssessmentInstallment',
+    -- Track B §3 (G3 slice): the campus discount menu and the per-assessment
+    -- discount snapshots. Both carry campusId and take the standard pattern;
+    -- the snapshot rows are the money record of what a discount ACTUALLY took,
+    -- so RLS is the only tenant boundary they need.
+    'Discount',
+    'AssessmentDiscount',
+    -- Wave 6 (C9/C10 slice, item #7): the registrar-controlled enrollment
+    -- season and the append-only enrollment movement ledger. Both carry
+    -- campusId and take the standard pattern; ledger rows are written inside
+    -- the same tenant transaction as the movement they record, so RLS is the
+    -- only tenant boundary they need.
+    'EnrollmentPeriod',
+    'EnrollmentEvent',
+    -- P39 college structure (item #8): departments, degree programs and class
+    -- officers. All three carry campusId and take the standard pattern; RLS is
+    -- the only tenant boundary they need — the service-level ownership facts
+    -- (registrar-grade roles run the structure, teachers record only their own
+    -- class's slate) sit behind it, never instead of it.
+    'Department',
+    'Course',
+    'ClassOfficer',
+    -- Outbound outreach (Track A, item #11 H2): the campus template store and
+    -- the authored-batch delivery log. All three carry campusId and take the
+    -- standard pattern. OutboundMessage's batchId is a PLAIN string (no FK) —
+    -- RLS is the only tenant boundary the delivery ledger has, by the same
+    -- convention as the plain-string governance tables above. OutboundBatch
+    -- keeps the last QUEUED depth of the whole tenant honest per campus.
+    'NotificationTemplate',
+    'OutboundBatch',
+    'OutboundMessage',
+    -- Item #14 (C14/C12): the NFC card registry behind gate scanning (C14)
+    -- and the registrar's transferee credit evaluation (C12). All three carry
+    -- campusId and take the standard pattern; RLS is the only tenant boundary
+    -- they need — the service-level facts (oversight-ring writes on cards,
+    -- one sheet per learner on evaluations) sit behind it, never instead of it.
+    'IdCard',
+    'TransfereeEvaluation',
+    'TransfereeCredit',
     'Notification'
-  ]LOOP
+  ] LOOP
     EXECUTE format('ALTER TABLE "%s" ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE "%s" FORCE ROW LEVEL SECURITY', t);
     EXECUTE format('DROP POLICY IF EXISTS %I ON "%s"', t || '_tenant_isolation', t);
