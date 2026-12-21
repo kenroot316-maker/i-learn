@@ -142,10 +142,9 @@ function sqlExpectFailure(campusId, statement, { asApp = false, quiet = true } =
       '-h', process.env.PGHOST ?? 'localhost',
       '-p', String(process.env.PGPORT ?? 5432),
       '-t', '-A',
-      '-v', 'ON_ERROR_STOP=1',
-      '-c', `${prefix} ${statement} ${asApp ? 'ROLLBACK;' : ''}`,
     ];
-    if (quiet) args.splice(5, 0, '-q');
+    if (quiet) args.push('-q');
+    args.push('-v', 'ON_ERROR_STOP=1', '-c', `${prefix} ${statement} ${asApp ? 'ROLLBACK;' : ''}`);
     const out = execFileSync(PSQL, args, {
       env: { ...process.env, PGPASSWORD },
       encoding: 'utf8',
