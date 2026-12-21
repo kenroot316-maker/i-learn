@@ -13,6 +13,7 @@ import {
   ErrorNote,
   Field,
   Input,
+  Select,
   Skeleton,
   StatCard,
   Toggle,
@@ -28,7 +29,14 @@ import {
   type LevelType,
 } from '@/components/admin/shared';
 
-/** /admin/campuses/[id] — campus detail + feature-flag editor (M11 toggle). */
+/** The copy-picker candidates come off the plain campus rows. */
+type CampusListRow = {
+  id: string;
+  name: string;
+  slug: string;
+};
+
+/** /admin/campuses/[id] — campus detail + feature-flag editor (M11 toggle) + the N5 flags copy. */
 export default function CampusDetailPage() {
   const params = useParams<{ id: string }>();
   const campusId = params.id;
@@ -53,6 +61,14 @@ export default function CampusDetailPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
+  // N5 — copy feature flags from another campus (item #10).
+  const [otherCampuses, setOtherCampuses] = useState<CampusListRow[]>([]);
+  const [copyFrom, setCopyFrom] = useState('');
+  const [copying, setCopying] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  /** Bumped after a copy/save lands so the editor re-seeds from the saved JSON. */
+  const [flagsVersion, setFlagsVersion] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -70,6 +86,15 @@ export default function CampusDetailPage() {
         setCity(detail.city ?? '');
         setPhone(detail.phone ?? '');
         setEmail(detail.email ?? '');
+        if (isSuperAdmin) {
+          // Copy-picker candidates — the plain campus list, self excluded.
+          // A cross-org source is refused by the API (assertFlagsCopySource);
+          // same-org-only here would need the org on each row, and the
+          // refusals stay honest either way.
+          const rows = await api<CampusListRow[]>('/tenancy/campuses');
+          if (cancelled) return;
+          setOtherCampuses(rows.filter((c) => c.id !== campusId));
+        }
       } catch (e) {
         if (!cancelled) setLoadError((e as Error).message);
       } finally {
@@ -79,7 +104,7 @@ export default function CampusDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [campusId]);
+  }, [campusId, isSuperAdmin]);
 
   function toggleLevel(level: LevelType) {
     setLevelTypes((prev) =>
@@ -112,6 +137,27 @@ export default function CampusDetailPage() {
       setSaveError((err as Error).message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function onCopyFlags() {
+    if (!copyFrom) return;
+    setCopying(true);
+    setCopyError(null);
+    try {
+      const res = await api<{ featureFlags: Record<string, unknown> | null }>(
+        `/tenancy/campuses/${campusId}/flags/copy`,
+        { method: 'POST', body: JSON.stringify({ fromCampusId: copyFrom }) },
+      );
+      const flags = res.featureFlags ?? {};
+      setCampus((prev) => (prev ? { ...prev, featureFlags: res.featureFlags } : prev));
+      setFeatureFlags(flags);
+      setFlagsVersion((v) => v + 1); // remount the editor so it re-seeds from the copied JSON
+      setSavedAt(Date.now());
+    } catch (err) {
+      setCopyError((err as Error).message);
+    } finally {
+      setCopying(false);
     }
   }
 
@@ -187,7 +233,12 @@ export default function CampusDetailPage() {
           <ErrorNote>{saveError}</ErrorNote>
         </div>
       )}
-      {savedAt && !saving && !saveError && (
+      {copyError && (
+        <div className="mb-6">
+          <ErrorNote>{copyError}</ErrorNote>
+        </div>
+      )}
+      {savedAt && !saving && !saveError && !copying && !copyError && (
         <p className="mb-6 flex items-center gap-1.5 text-[13px] text-ink-2">
           <Icon name="checkCircle" className="h-4 w-4 text-success" />
           Changes saved.
@@ -314,8 +365,41 @@ export default function CampusDetailPage() {
           sub="Runtime configuration resolved per campus (config-over-fork)."
         />
         <div className="px-5 pb-5">
+          {isSuperAdmin && otherCampuses.length > 0 && (
+            <div className="mb-4 flex flex-wrap items-end gap-2 rounded-xl border border-hairline px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <Field
+                  label="Copy feature flags from…"
+                  hint="Replaces this campus's flags with the chosen campus's set immediately — edit and save if you want to tweak it after."
+                >
+                  <Select
+                    value={copyFrom}
+                    onChange={(e) => setCopyFrom(e.target.value)}
+                    aria-label="Copy feature flags from campus"
+                  >
+                    <option value="">Choose a campus…</option>
+                    {otherCampuses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!copyFrom}
+                loading={copying}
+                onClick={onCopyFlags}
+              >
+                <Icon name="clipboard" className="h-4 w-4" />
+                Copy flags
+              </Button>
+            </div>
+          )}
           <FeatureFlagsEditor
-            key={campus.id}
+            key={`${campus.id}:${flagsVersion}`}
             flags={campus.featureFlags}
             onChange={setFeatureFlags}
             disabled={!isSuperAdmin}

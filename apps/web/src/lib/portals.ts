@@ -102,6 +102,12 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
         { label: 'Campuses & features', href: '/admin/campuses', icon: 'mapPin' },
         { label: 'Users', href: '/admin/users', icon: 'users' },
         {
+          label: 'Organizations',
+          href: '/admin/organizations',
+          icon: 'briefcase',
+          roles: ['SUPER_ADMIN'], // multi-org management is a network-owner view (item #10)
+        },
+        {
           label: 'Network',
           href: '/admin/network',
           icon: 'building',
