@@ -1799,9 +1799,28 @@ async function main() {
     await tx.section.deleteMany({ where: { campusId } });
     await tx.term.deleteMany({ where: { campusId } });
     await tx.academicYear.deleteMany({ where: { campusId } });
-    await tx.guardianStudent.deleteMany({ where: { student: { campusId } } });
+    // Guardian links + students. The transfer fixture (network-learners.mjs)
+    // MOVES a student row to the other campus, so the wipe reaches rows by
+    // BOTH sides: links whose guardian OR student belongs here, and students
+    // whose person is one of this campus's fixture emails even if the row now
+    // sits on another campus. Without the person-email leg, a moved student
+    // keeps its GuardianStudent link alive past the guardian delete and the
+    // reseed dies on the foreign key instead of quietly reseeding.
+    await tx.guardianStudent.deleteMany({
+      where: {
+        OR: [
+          { guardian: { campusId } },
+          { student: { campusId } },
+          { student: { person: { email: { in: personEmails } } } },
+        ],
+      },
+    });
     await tx.guardian.deleteMany({ where: { campusId } });
-    await tx.student.deleteMany({ where: { campusId } });
+    await tx.student.deleteMany({
+      where: {
+        OR: [{ campusId }, { person: { email: { in: personEmails } } }],
+      },
+    });
 
     // Elections (M16). Children before parents: a candidate's photo and an
     // election's banner are FKs INTO MediaAsset, so the media wipe must come

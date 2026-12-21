@@ -279,25 +279,48 @@ async function main() {
   checkStatus('an unknown target campus is refused (400)', await call(superadmin.token, `/users/network/learners/${mariaRow?.id}/transfer`, { method: 'POST', body: { targetCampusId: 'nonexistent-campus' } }), 400);
 
   // The cross-organization wall needs a REAL foreign campus: one synthetic org
-  // + campus, created through the same SUPER_ADMIN-gated tenancy endpoints.
-  const org2 = await call(superadmin.token, '/admin/organizations', {
-    method: 'POST',
-    body: { name: 'Verify Org 2', slug: 'verify-org-2' },
-  });
-  if (!(org2.status === 200 || org2.status === 201)) {
-    no('synthetic organization created for the cross-org wall', `${org2.status}: ${errText(org2)}`);
+  // + campus, created through the same SUPER_ADMIN-gated tenancy endpoints
+  // (the routes live under /tenancy, not /admin). Idempotent: a persistent
+  // dev database may already carry the fixtures from a previous run, so reuse
+  // by slug before creating.
+  const orgList = await call(superadmin.token, '/tenancy/organizations');
+  const org2Id = (Array.isArray(orgList.body) ? orgList.body : []).find(
+    (o) => o?.slug === 'verify-org-2',
+  )?.id;
+  if (org2Id) {
+    ok('synthetic organization reused from a previous run (verify-org-2)');
   } else {
-    ok('synthetic organization created for the cross-org wall');
+    const org2 = await call(superadmin.token, '/tenancy/organizations', {
+      method: 'POST',
+      body: { name: 'Verify Org 2', slug: 'verify-org-2' },
+    });
+    if (!(org2.status === 200 || org2.status === 201)) {
+      no('synthetic organization created for the cross-org wall', `${org2.status}: ${errText(org2)}`);
+    } else {
+      ok('synthetic organization created for the cross-org wall');
+    }
   }
-  const org2Id = org2.body?.id;
-  const campus2 = await call(superadmin.token, '/admin/campuses', {
-    method: 'POST',
-    body: { organizationId: org2Id, name: 'Verify Campus East', slug: 'verify-east' },
-  });
-  checkOk('synthetic campus created in the foreign organization', campus2);
-  const campus2Id = campus2.body?.id;
-  checkStatus('transferring across organizations is refused (403)', await call(superadmin.token, `/users/network/learners/${mariaRow?.id}/transfer`, { method: 'POST', body: { targetCampusId: campus2Id } }), 403);
-  const foreignFilter = await call(superadmin.token, `/users/network/learners?campusId=${campus2Id}`);
+  const org2Resolved =
+    org2Id ??
+    (await call(superadmin.token, '/tenancy/organizations')).body?.find?.((o) => o?.slug === 'verify-org-2')?.id;
+  const campusList = await call(superadmin.token, '/tenancy/campuses');
+  const campus2Id = (Array.isArray(campusList.body) ? campusList.body : []).find(
+    (c) => c?.slug === 'verify-east',
+  )?.id;
+  if (campus2Id) {
+    ok('synthetic campus reused from a previous run (verify-east)');
+  } else {
+    const campus2 = await call(superadmin.token, '/tenancy/campuses', {
+      method: 'POST',
+      body: { organizationId: org2Resolved, name: 'Verify Campus East', slug: 'verify-east' },
+    });
+    checkOk('synthetic campus created in the foreign organization', campus2);
+  }
+  const campus2Resolved =
+    campus2Id ??
+    (await call(superadmin.token, '/tenancy/campuses')).body?.find?.((c) => c?.slug === 'verify-east')?.id;
+  checkStatus('transferring across organizations is refused (403)', await call(superadmin.token, `/users/network/learners/${mariaRow?.id}/transfer`, { method: 'POST', body: { targetCampusId: campus2Resolved } }), 403);
+  const foreignFilter = await call(superadmin.token, `/users/network/learners?campusId=${campus2Resolved}`);
   checkEq('a foreign-campus directory filter answers honestly empty (no leak)', (foreignFilter.body ?? []).length, 0);
 
   /* --------------------------- the real transfer --------------------------- */
@@ -311,12 +334,21 @@ async function main() {
   checkOk('SUPER_ADMIN transfers the learner (201)', transfer);
   checkEq('the result row now names hr-north', transfer.body?.learner?.campusId, hrNorth);
   checkEq('exactly the seeded active enrollment was closed', transfer.body?.closedEnrollments, 1);
-  const mariaId = mariaRow?.id;
 
   const dirAfter = await call(superadmin.token, `/users/network/learners?q=${MARIA_LRN}`);
   const rowAfter = (dirAfter.body ?? []).find((r) => r.lrn === MARIA_LRN);
   checkEq('the directory now lists Maria under hr-north', rowAfter?.campusId, hrNorth);
-  checkEq('her folded enrollment reads the closed row (TRANSFERRED_OUT — seated on hr-north is the next enrollment decision)', rowAfter?.enrollmentStatus, 'TRANSFERRED_OUT');
+  // The directory reads each campus INSIDE that campus's tenant, so the
+  // destination-tenant row honestly folds NO enrollment — the closed
+  // TRANSFERRED_OUT row belongs to the source tenant, and "seated on
+  // hr-north" is the next enrollment decision. The closed row itself is
+  // proven against the SOURCE tenant right below.
+  checkEq('the destination-tenant directory row folds no enrollment yet', rowAfter?.enrollmentStatus, null);
+  const closedRow = sql(
+    hrMain,
+    `select status from "Enrollment" where "studentId" = '${mariaRow?.id}' order by "createdAt" desc limit 1`,
+  );
+  checkEq('the SOURCE tenant keeps the closed row (TRANSFERRED_OUT)', closedRow, 'TRANSFERRED_OUT');
 
   const northEnrollments = await call(northadmin.token, '/enrollment/students');
   checkOk('hr-north admin reads its own enrollment roster', northEnrollments);
@@ -326,19 +358,27 @@ async function main() {
   const mainStillCountsMaria = JSON.stringify(mainSees.body ?? {}).includes(MARIA_LRN);
   check('hr-main no longer lists Maria in its active roster view', !mainStillCountsMaria, 'the source campus still seeing the learner would mean the move never happened');
 
-  const meAfter = await call(maria.token, '/auth/me');
+  // The transfer bumped the learner's auth version (campusId feeds the
+  // version hash), so the pre-move token is REFUSED — that refusal is the
+  // claim, and the fresh login is the proof the account followed the move.
+  const staleRead = await call(maria.token, '/auth/me');
+  checkEq('the stale pre-move session is refused after the move (401)', staleRead.status, 401);
+  const mariaAfter = await login('maria');
+  const meAfter = await call(mariaAfter.accessToken, '/auth/me');
   checkEq("the learner's own login followed the move (fresh account read)", meAfter.body?.campusId, hrNorth);
 
   const parentMe = await call(parent.token, '/auth/me');
   checkEq('the guardian login deliberately stayed on hr-main', parentMe.body?.campusId, hrMain);
 
-  const notifications = await call(maria.token, '/notifications');
-  checkOk('the learner reads notifications', notifications);
-  const transferNote = (notifications.body ?? []).find((n) => n.type === 'ACCOUNT_TRANSFERRED');
+  const notifications = await call(mariaAfter.accessToken, '/notifications');
+  checkOk('the learner reads notifications on the destination campus', notifications);
+  const transferNote = (notifications.body?.items ?? []).find((n) => n.type === 'ACCOUNT_TRANSFERRED');
   check('the destination-campus fan-out reached the learner', Boolean(transferNote) && String(transferNote?.title ?? '').includes('HR North Campus'), JSON.stringify(transferNote?.title));
   check('the fan-out body tells the learner to re-sign-in', Boolean(transferNote) && String(transferNote?.body ?? '').includes('Sign'), JSON.stringify(transferNote?.body));
 
   /* ----------------------------- audit + RLS proof ------------------------- */
+
+  const mariaId = mariaRow?.id;
 
   section('Audit + RLS — the database-level proof');
 
@@ -384,7 +424,7 @@ async function main() {
   const pedroId = sqlAsApp(hrNorth, `select id from "Student" where "lastName" = 'Ramos' limit 1;`);
   const sameCampusDb = sqlExpectFailure(hrNorth, `select aass_network_transfer_student('${pedroId}', '${hrNorth}');`);
   check('the SQL function itself refuses a same-campus move', sameCampusDb.failed && sameCampusDb.text.includes('same_campus'), sameCampusDb.text.slice(0, 200));
-  const crossOrgDb = sqlExpectFailure(hrNorth, `select aass_network_transfer_student('${pedroId}', '${campus2Id}');`);
+  const crossOrgDb = sqlExpectFailure(hrNorth, `select aass_network_transfer_student('${pedroId}', '${campus2Resolved}');`);
   check('the SQL function itself refuses a cross-organization move', crossOrgDb.failed && crossOrgDb.text.includes('cross_organization'), crossOrgDb.text.slice(0, 200));
   const unknownDb = sqlExpectFailure(hrNorth, `select aass_network_transfer_student('no-such-student', '${hrNorth}');`);
   check('the SQL function itself refuses an unknown learner', unknownDb.failed && unknownDb.text.includes('learner_not_found'), unknownDb.text.slice(0, 200));
