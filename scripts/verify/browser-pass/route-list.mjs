@@ -105,6 +105,8 @@ export const ROUTES = [
   ['/parent', 'parent'],
   ['/parent/announcements', 'parent'],
   ['/parent/children', 'parent'],
+  // G5/R2 parity (work plan #6 item #4): the per-child statement-of-account desk.
+  ['/parent/fees', 'parent'],
   ['/parent/payments', 'parent'],
   ['/student', 'student'],
   ['/student/announcements', 'student'],

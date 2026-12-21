@@ -282,6 +282,10 @@ export const PORTAL_NAV: Record<PortalKey, NavSection[]> = {
       items: [
         { label: 'Overview', href: '/parent', icon: 'grid' },
         { label: 'My children', href: '/parent/children', icon: 'users' },
+        // G5/R2 parity (work plan #6, item #4): the statement-of-account desk —
+        // one FeeStatement per linked child; the server pins PARENT callers to
+        // GuardianStudent-linked children.
+        { label: 'Fees', href: '/parent/fees', icon: 'docText' },
         { label: 'Payments', href: '/parent/payments', icon: 'creditCard' },
       ],
     },
