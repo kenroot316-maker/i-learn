@@ -17,16 +17,22 @@
  *
  * READ-ONLY by design — the watchlist mutates nothing, so this script leaves
  * the demo data exactly as it found it. The fixtures it reads are the seed's
- * own deliberate at-risk learners:
+ * own deliberate at-risk learners (the LIVE contract, proven against the
+ * running system in CI):
  *
  *   · Carlo Mendoza (Amethyst, G7)  — Math 7 FINAL transmuted 74 (failing),
- *     no attendance rows → GRADES only.
+ *     no attendance rows → GRADES only. Most-severe first.
+ *   · Bianca Torres (Amethyst, G7)  — the attendance-scan demo learner: ONE
+ *     LATE scan mark dated today (the only in-window mark) → the shared
+ *     EXCUSED-aware window formula answers rate 0.0 with absences 0 →
+ *     ATTENDANCE only. A single un-excused mark IS the early-warning line's
+ *     honest verdict — that is the formula the spec pins, not a bug.
  *   · Bea Reyes (Amethyst, G7)      — passing grades, attendance marks dated
  *     RELATIVE to seed time (2 PRESENT / 1 ABSENT / 2 EXCUSED in the window)
  *     → rate 50.0 on the shared percent scale → ATTENDANCE only.
- *   · Maria Santos (Amethyst, G7)   — passing grades; her attendance rows are
- *     FIXED October dates that age out of the Manila month window → never
- *     flagged. (This aging is the fixture's design, not an accident.)
+ *   · Maria Santos (Amethyst, G7)   — passing grades; her October attendance
+ *     rows age out of the Manila month window and her scan mark is PRESENT
+ *     (rate 100) → never flagged. (The aging is the fixture's design.)
  *
  * If a future seed change locks grades, the two basis assertions below are
  * the ones to revisit — they pin 'current' because the seed locks nothing.
@@ -152,9 +158,9 @@ async function main() {
   checkEq('sectionId echoes the request', report.body?.sectionId, amethyst.id);
   checkEq('basis is honest for unlocked seed data', report.body?.basis, 'current');
   checkEq('termId resolves to the latest graded term (Q1)', report.body?.termId, q1?.id ?? null);
-  checkEq('exactly the two seeded at-risk learners appear', report.body?.rows?.length, 2);
+  checkEq('exactly the three seeded at-risk learners appear', report.body?.rows?.length, 3);
 
-  const [first, second] = report.body?.rows ?? [];
+  const [first, second, third] = report.body?.rows ?? [];
   checkEq('rows are sorted most-severe first (failing grades lead)', first?.name, 'Mendoza, Carlo');
   checkEq('Carlo carries his LRN', first?.lrn, '136501234571');
   checkEq('Carlo rides the section grade level', first?.gradeLevel, 'G7');
@@ -166,11 +172,20 @@ async function main() {
   checkEq('Carlo has no attendance marks in the window', first?.attendance, null);
   checkEq('Carlo flags GRADES only', first?.reasons?.join(','), 'GRADES');
 
-  checkEq('Bea follows with the attendance-only case', second?.name, 'Reyes, Bea');
-  checkEq('Bea passes everything — no grade flags', second?.gradeFlags?.length, 0);
-  checkEq('Bea rides the shared percent scale (EXCUSED rows neutral)', second?.attendance?.rate, 50);
-  checkEq('Bea reports only the ABSENT rows as absences', second?.attendance?.absences, 1);
-  checkEq('Bea flags ATTENDANCE only', second?.reasons?.join(','), 'ATTENDANCE');
+  checkEq('Bea follows the scan-marked learner', third?.name, 'Reyes, Bea');
+  checkEq('Bea passes everything — no grade flags', third?.gradeFlags?.length, 0);
+  checkEq('Bea rides the shared percent scale (EXCUSED rows neutral)', third?.attendance?.rate, 50);
+  checkEq('Bea reports only the ABSENT rows as absences', third?.attendance?.absences, 1);
+  checkEq('Bea flags ATTENDANCE only', third?.reasons?.join(','), 'ATTENDANCE');
+
+  // Bianca — the scan demo's own fixture: one LATE mark in the window, so the
+  // shared formula answers 0.0 (0 PRESENT over 1 counted). The early-warning
+  // line judges the window it was given; a lone un-excused mark flags.
+  checkEq('the scan-demo learner sits between the two by severity', second?.name, 'Torres, Bianca');
+  checkEq('Bianca passes everything — no grade flags', second?.gradeFlags?.length, 0);
+  checkEq('Bianca\'s single LATE mark rates 0 on the shared percent scale', second?.attendance?.rate, 0);
+  checkEq('a LATE mark is not an absence', second?.attendance?.absences, 0);
+  checkEq('Bianca flags ATTENDANCE only', second?.reasons?.join(','), 'ATTENDANCE');
 
   check('no row ever shows a passing FINAL as failing',
     (report.body?.rows ?? []).every((row) =>
@@ -216,10 +231,12 @@ async function main() {
     lines.some((line) => line.startsWith('Basis,current')));
   check('Carlo prints his failing subject and grade',
     lines.some((line) => line.includes('Mendoza, Carlo') && line.includes('MAT-G7 74')));
+  check('Bianca prints her scan-window rate and the ATTENDANCE reason',
+    lines.some((line) => line.includes('Torres, Bianca') && line.includes('0.0') && line.includes('ATTENDANCE')));
   check('Bea prints the shared percent rate with one decimal and her absence count',
     lines.some((line) => line.includes('Reyes, Bea') && line.includes('50.0') && line.includes('ATTENDANCE')));
   check('the CSV foots the same row count the JSON shipped',
-    lines.some((line) => line.trim() === '2 at-risk learners'));
+    lines.some((line) => line.trim() === '3 at-risk learners'));
   check('the CSV carries the frozen column header',
     lines.some((line) => line.startsWith('No,LRN,Learner,Failing subjects,Attendance %,Absences,Reasons')));
 
