@@ -131,23 +131,25 @@ function sql(campusId, statement) {
   return lines.length ? lines[lines.length - 1] : '';
 }
 
-/** SQL that is EXPECTED to fail — returns {failed, text} instead of throwing. */
-function sqlExpectFailure(campusId, statement, { asApp = false } = {}) {
+/** SQL that is EXPECTED to fail — returns {failed, text} instead of throwing.
+ *  `quiet: false` keeps psql's command tags (UPDATE 0) in the output. */
+function sqlExpectFailure(campusId, statement, { asApp = false, quiet = true } = {}) {
   try {
     const prefix = asApp ? `BEGIN; SET LOCAL ROLE ${APP_USER}; SET LOCAL app.tenant_id = '${campusId}';` : `SET app.tenant_id = '${campusId}';`;
-    const out = execFileSync(
-      PSQL,
-      [
-        '-U', DB_USER,
-        '-d', DB,
-        '-h', process.env.PGHOST ?? 'localhost',
-        '-p', String(process.env.PGPORT ?? 5432),
-        '-t', '-A', '-q',
-        '-v', 'ON_ERROR_STOP=1',
-        '-c', `${prefix} ${statement} ${asApp ? 'ROLLBACK;' : ''}`,
-      ],
-      { env: { ...process.env, PGPASSWORD }, encoding: 'utf8' },
-    );
+    const args = [
+      '-U', DB_USER,
+      '-d', DB,
+      '-h', process.env.PGHOST ?? 'localhost',
+      '-p', String(process.env.PGPORT ?? 5432),
+      '-t', '-A',
+      '-v', 'ON_ERROR_STOP=1',
+      '-c', `${prefix} ${statement} ${asApp ? 'ROLLBACK;' : ''}`,
+    ];
+    if (quiet) args.splice(5, 0, '-q');
+    const out = execFileSync(PSQL, args, {
+      env: { ...process.env, PGPASSWORD },
+      encoding: 'utf8',
+    });
     return { failed: false, text: out.trim() };
   } catch (e) {
     return { failed: true, text: String(e.stderr ?? e.message ?? '') };
@@ -434,10 +436,13 @@ async function main() {
   // across campuses under ANY tenant GUC (USING and WITH CHECK both bind).
   // Under the WRONG GUC the row is invisible, so Postgres answers UPDATE 0 —
   // the statement succeeds while moving nothing.
-  const invisibleUpdate = sqlExpectFailure(hrMain, `update "Student" set "campusId" = '${hrNorth}' where id = '${pedroId}';`, { asApp: true });
-  check('as the app role under the WRONG tenant GUC, the cross-campus UPDATE matches nothing (UPDATE 0 — USING binds)', !invisibleUpdate.failed && invisibleUpdate.text.includes('UPDATE 0'), invisibleUpdate.text.slice(0, 200));
+  const invisibleUpdate = sqlExpectFailure(hrMain, `update "Student" set "campusId" = '${hrNorth}' where id = '${pedroId}';`, { asApp: true, quiet: false });
+  check('as the app role under the WRONG tenant GUC, the cross-campus UPDATE matches nothing (UPDATE 0 — USING binds)', !invisibleUpdate.failed && invisibleUpdate.text.includes('UPDATE 0'), invisibleUpdate.text.slice(0, 200) || '(empty output — command tag suppressed)');
   const visibleUpdate = sqlExpectFailure(hrNorth, `update "Student" set "campusId" = '${hrMain}' where id = '${pedroId}';`, { asApp: true });
-  check('as the app role under the RIGHT tenant GUC, the cross-campus UPDATE fails WITH CHECK (42501)', visibleUpdate.failed && visibleUpdate.text.includes('42501'), visibleUpdate.text.slice(0, 200));
+  // psql prints the error MESSAGE, not the SQLSTATE — the row-level-security
+  // message IS the WITH CHECK rejection (SQLSTATE 42501) and nothing else
+  // produces it.
+  check('as the app role under the RIGHT tenant GUC, the cross-campus UPDATE fails WITH CHECK (row-level security policy)', visibleUpdate.failed && visibleUpdate.text.includes('row-level security policy'), visibleUpdate.text.slice(0, 200));
 
   /* ------------------------------- summary --------------------------------- */
 
