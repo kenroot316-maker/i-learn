@@ -36,6 +36,8 @@ const DB = process.env.DB ?? process.env.PGDATABASE ?? 'aass';
 const DB_USER = process.env.DB_USER ?? 'postgres';
 const PGPASSWORD = process.env.PGPASSWORD ?? 'postgres';
 const PASSWORD = process.env.AASS_PASSWORD ?? 'ChangeMe_123';
+/** The least-privilege runtime role the RLS proofs switch into. */
+const APP_USER = process.env.APP_DB_USER ?? 'aass_app';
 
 /* ------------------------------- harness -------------------------------- */
 
@@ -382,7 +384,6 @@ async function main() {
 
   section('Audit + RLS — the database-level proof');
 
-  const APP_USER = process.env.APP_DB_USER ?? 'aass_app';
   const sqlAsApp = (campusId, statement) => {
     const out = execFileSync(
       PSQL,
