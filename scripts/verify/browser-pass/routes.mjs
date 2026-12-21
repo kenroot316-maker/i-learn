@@ -73,14 +73,15 @@ const proc = spawn(
   exe,
   [
     '--headless=new',
-    // GitHub-hosted Linux runners may restrict user namespaces/shared memory.
-    '--no-sandbox',
-    '--disable-dev-shm-usage',
     `--remote-debugging-port=${PORT}`,
     `--user-data-dir=${join(OUT, '_p')}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-gpu',
+    // Same constrained-container hardening as shots.mjs: a 64M /dev/shm
+    // OOM-crashes the renderer and the sweep dies before printing anything.
+    '--disable-dev-shm-usage',
+    '--no-sandbox',
     'about:blank',
   ],
   { stdio: 'ignore' },
