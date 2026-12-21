@@ -430,7 +430,6 @@ model Student {
   grades               Grade[]
   assessments          Assessment[]
   payments             Payment[]
-  sacramentRecords     SacramentRecord[]
   formationAttendances RetreatAttendance[]
   serviceHourLogs      ServiceHourLog[]
   taskSubmissions      TaskSubmission[]      @relation("StudentTaskSubmissions")
@@ -827,17 +826,23 @@ model PaymentAllocation {
 
 // Faith Formation (M11)
 model SacramentRecord {
-  id         String        @id @default(cuid())
-  campusId   String
-  campus     Campus        @relation(fields: [campusId], references: [id])
-  studentId  String
-  student    Student       @relation(fields: [studentId], references: [id])
-  type       SacramentType
-  churchName String?
-  date       DateTime?
-  officiant  String?
-  notes      String?
-  createdAt  DateTime      @default(now())
+  id                String        @id @default(cuid())
+  campusId          String
+  campus            Campus        @relation(fields: [campusId], references: [id])
+  /// Legacy plaintext FK retained only for the staged backfill; new writes set it to NULL.
+  legacyStudentId   String?       @map("studentId")
+  /// Key-versioned HMAC blind index; the student identity stays inside encryptedData.
+  studentLookupHash String?
+  encryptedData     String?       @db.Text
+  /// Legacy details remain nullable only until the controlled backfill completes.
+  type              SacramentType?
+  churchName        String?
+  date              DateTime?
+  officiant         String?
+  notes             String?
+  createdAt         DateTime      @default(now())
+
+  @@index([campusId, studentLookupHash])
 }
 
 model FormationEvent {

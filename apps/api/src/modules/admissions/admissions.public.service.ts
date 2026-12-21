@@ -8,6 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { campusAdmissionsIntakeControl } from '@aass/shared';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { PrismaService } from '../../common/prisma.service';
@@ -222,9 +223,10 @@ export class AdmissionsPublicService {
     // property that lets an anonymous family resolve a code at all.
     const campus = await this.prisma.campus.findUnique({
       where: { admissionCode: dto.code },
-      select: { id: true, name: true, slug: true, levelTypes: true },
+      select: { id: true, name: true, slug: true, levelTypes: true, featureFlags: true },
     });
     if (!campus) this.notFound();
+    const intakeControl = campusAdmissionsIntakeControl(campus.featureFlags);
 
     const { window, nextWindow, requirements } = await withTenant(this.prisma, campus.id, async (tx) => {
       const now = new Date();
@@ -311,6 +313,8 @@ export class AdmissionsPublicService {
       window,
       nextWindow,
       requirements,
+      intakePaused: intakeControl.paused,
+      intakePauseMessage: intakeControl.message,
     };
   }
 
@@ -320,6 +324,12 @@ export class AdmissionsPublicService {
     const campus = await this.resolveCampus(dto.code);
 
     return withTenant(this.prisma, campus.id, async (tx) => {
+      const settings = await tx.campus.findUnique({
+        where: { id: campus.id },
+        select: { featureFlags: true },
+      });
+      this.assertAdmissionsIntakeOpen(settings?.featureFlags);
+
       const window = await this.openWindow(tx, campus.id);
       if (!window) this.notFound();
 
@@ -1405,6 +1415,12 @@ export class AdmissionsPublicService {
     if (!located) this.notFound();
 
     return withTenant(this.prisma, located.campusId, async (tx) => {
+      const settings = await tx.campus.findUnique({
+        where: { id: located.campusId },
+        select: { featureFlags: true },
+      });
+      this.assertAdmissionsIntakeOpen(settings?.featureFlags);
+
       const window = await this.openWindow(tx, located.campusId);
       if (!window) this.notFound();
 
@@ -1467,6 +1483,16 @@ export class AdmissionsPublicService {
     });
     if (!campus) this.notFound();
     return campus;
+  }
+
+  /** Existing application review and tracking remain available during the intake pause. */
+  private assertAdmissionsIntakeOpen(featureFlags: unknown): void {
+    const control = campusAdmissionsIntakeControl(featureFlags);
+    if (!control.paused) return;
+    throw new ConflictException(
+      control.message ??
+        'New applications are temporarily paused by the school office. Please check back later. Existing application status checks remain available.',
+    );
   }
 
   /** The one window that is open right now. Effective openness is status AND dates. */

@@ -1,0 +1,196 @@
+name: Sacramental Data Privacy QA
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sacramental-privacy-${{ github.ref }}
+  # Keep the self-hosted laptop runner focused on the newest PR revision.
+  cancel-in-progress: true
+
+jobs:
+  sacramental-privacy:
+    name: Student portal disclosure and Faith Formation authorization
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
+    timeout-minutes: 45
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_faith_privacy?schema=public
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGDATABASE: ilearn_faith_privacy
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      API_BASE: http://127.0.0.1:4000/v1
+      UPLOAD_DIR: /tmp/ilearn-faith-privacy-uploads
+      # Synthetic disposable-CI key only; never reuse in Preview or production.
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+
+      - name: Use runner-installed Node.js 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+          if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+            echo "::error::NVM not found at $NVM_DIR; install Node.js 22 on the self-hosted runner."
+            exit 1
+          fi
+          source "$NVM_DIR/nvm.sh"
+          nvm use --silent 22
+          node --version
+          npm --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 22) throw new Error("Node.js 22 is required");'
+          echo "$NVM_BIN" >> "$GITHUB_PATH"
+
+      - name: Generate an ephemeral sacramental encryption key for this CI run
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const { appendFileSync } = require('node:fs');
+          const { randomBytes } = require('node:crypto');
+          const keyId = `ci-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+          const key = randomBytes(32).toString('base64');
+          appendFileSync(process.env.GITHUB_ENV, `SACRAMENT_DATA_ENCRYPTION_KEYS=${JSON.stringify({ [keyId]: key })}\n`);
+          appendFileSync(process.env.GITHUB_ENV, `SACRAMENT_DATA_ENCRYPTION_ACTIVE_KEY_ID=${keyId}\n`);
+          NODE
+      - name: Use persistent runner-local npm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          NPM_CACHE_DIR="$(npm config get cache)"
+          mkdir -p "$NPM_CACHE_DIR"
+          echo "Using persistent runner-local npm cache: $NPM_CACHE_DIR"
+      - name: Install locked dependencies
+        run: npm ci --prefer-offline --no-fund
+
+      - name: Build shared workspace
+        run: node scripts/build-shared.js
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Run API unit tests
+        run: npm run test --workspace apps/api -- --runInBand
+
+      - name: Build shared package, API, and web app
+        run: npm run build
+
+      - name: Reuse cached user-space PostgreSQL 17 binaries
+        run: bash scripts/ci/ensure-postgres.sh
+
+      - name: Initialize disposable PostgreSQL 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${PG_BIN_DIR:?PostgreSQL cache step did not export PG_BIN_DIR}"
+          : "${PG_INSTALL_DIR:?PostgreSQL cache step did not export PG_INSTALL_DIR}"
+          DATA_DIR="$RUNNER_TEMP/ilearn-faith-privacy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          initdb --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
+          pg_ctl --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-faith-privacy-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
+          createdb --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
+          pg_isready --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
+          echo "PGDATA=$DATA_DIR" >> "$GITHUB_ENV"
+
+      - name: Prepare isolated database schema
+        run: npm run db:push --workspace apps/api
+
+      - name: Seed synthetic campus and role identities
+        run: npm run db:seed --workspace apps/api
+
+      - name: Create least-privilege runtime database role
+        run: |
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
+              CREATE ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            END IF;
+          END $$;
+          ALTER ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE ilearn_faith_privacy TO aass_app;
+          GRANT USAGE ON SCHEMA public TO aass_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO aass_app;
+          GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
+          -- Keep AuditLog owned by the separate migration/database-owner role.
+          -- Runtime DML/TRUNCATE probes are granted, but the API role must not
+          -- have table ownership or DDL privileges that could disable triggers.
+          GRANT TRUNCATE ON TABLE "AuditLog" TO aass_app;
+          SQL
+
+      - name: Apply tenant RLS policies
+        run: node scripts/db/apply-rls.mjs --dry-run --include-sacrament-security && node scripts/db/apply-rls.mjs --include-sacrament-security
+
+      - name: Start API with non-owner RLS enforcement
+        env:
+          NODE_ENV: production
+          PORT: "4000"
+          DATABASE_URL: postgresql://aass_app:aass_app_pw@127.0.0.1:5432/ilearn_faith_privacy?schema=public
+          JWT_SECRET: ci-only-faith-privacy-secret-never-used-in-deployments
+          MEDIA_SIGNING_SECRET: ci-only-faith-privacy-media-secret-never-used-in-deployments
+          ADMISSIONS_IP_SECRET: ci-only-faith-privacy-admissions-secret-never-used-in-deployments
+          CORS_ORIGIN: http://localhost:3000
+          PAYMENTS_MOCK: "true"
+          STORAGE_DRIVER: disk
+          UPLOAD_DIR: /tmp/ilearn-faith-privacy-uploads
+        run: |
+          set -euo pipefail
+          mkdir -p "$UPLOAD_DIR"
+          npm run start --workspace apps/api > /tmp/ilearn-faith-privacy-api.log 2>&1 &
+          echo $! > /tmp/ilearn-faith-privacy-api.pid
+          API_PID="$(cat /tmp/ilearn-faith-privacy-api.pid)"
+          for attempt in $(seq 1 45); do
+            if curl --connect-timeout 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:4000/v1/health/ready; then
+              echo
+              echo "API readiness succeeded on attempt $attempt."
+              exit 0
+            fi
+            if ! kill -0 "$API_PID" 2>/dev/null; then
+              echo "API process exited before readiness became healthy."
+              break
+            fi
+            sleep 2
+          done
+          echo "API readiness did not succeed within the bounded startup window."
+          tail -n 300 /tmp/ilearn-faith-privacy-api.log || true
+          exit 1
+
+      - name: Verify student sacramental omission and authorized Faith Formation access
+        run: node scripts/verify/faith.mjs
+
+      - name: Print API and PostgreSQL diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          for file in /tmp/ilearn-faith-privacy-api.log "$RUNNER_TEMP/ilearn-faith-privacy-postgres-$GITHUB_RUN_ID.log"; do
+            if [ -f "$file" ]; then
+              echo "===== $file ====="
+              tail -n 300 "$file" || true
+            fi
+          done
+
+      - name: Stop API and disposable PostgreSQL
+        if: always()
+        shell: bash
+        run: |
+          if [ -f /tmp/ilearn-faith-privacy-api.pid ]; then
+            kill "$(cat /tmp/ilearn-faith-privacy-api.pid)" 2>/dev/null || true
+          fi
+          if [ -n "${PGDATA:-}" ] && command -v pg_ctl >/dev/null 2>&1; then
+            pg_ctl --pgdata="$PGDATA" --mode=fast --wait stop || true
+          fi

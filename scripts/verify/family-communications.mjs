@@ -71,6 +71,13 @@ function childByName(children, firstName, lastName) {
   return children.find((child) => child.firstName === firstName && child.lastName === lastName);
 }
 
+function containsSacramentalField(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.some(containsSacramentalField);
+  return Object.entries(value).some(([key, nested]) =>
+    /sacrament/i.test(key) || containsSacramentalField(nested));
+}
+
 async function main() {
   console.log('\nI-LEARN family portal, excuses and notifications integration matrix');
 
@@ -121,6 +128,11 @@ async function main() {
     Array.isArray(mariaDetail.grades?.terms) &&
     Boolean(mariaDetail.attendance?.summary) &&
     Boolean(mariaDetail.finance));
+
+  check('parent child-detail payload contains no sacramental disclosure fields',
+    !containsSacramentalField(mariaDetail));
+  check('parent role is denied the individual sacrament register',
+    (await call(parent.token, '/faith/sacraments')).status === 403);
 
   check('Luz cannot open Nenita’s child by guessing the student id',
     (await call(parent.token, `/portal/children/${encodeURIComponent(angelId)}`)).status === 404);

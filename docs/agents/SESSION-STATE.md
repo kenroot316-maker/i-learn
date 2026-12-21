@@ -1,10 +1,61 @@
+## 2026-11-30 — CI runner trust checkpoint (read before release)
+
+- Full CI #1499 and focused role/tenant QA #58 completed successfully on application commit `f3314a8f0666be62726e1e0d7bcba65d17401cb6`.
+- The job logs identify the runner as `i-learn-wsl-laptop`, machine `WIN-64P48Q7CKGJ`, running Linux/WSL.
+- Both I-LEARN workflows currently target the self-hosted label `sfc-laptop-backend`.
+- This file's **Known risks** section below records a NetSupport RAT discovered on the laptop on 2026-10-13 and says it had not been cleaned. I found no later remediation/clearance record in the repository. Treat that host as **not release-trusted until its owner confirms it has been rebuilt or independently cleaned and credential exposure has been addressed**.
+- Therefore, the green results above are recorded functional test evidence from that runner; they are **not clean-host or supply-chain attestation**. Do not use artifacts, build outputs, or credentials from that host for a production release.
+- No production deployment, production database access, or secret rotation was performed during this checkpoint. Do not attempt a secret rotation from a potentially compromised host.
+- Next release-safety action: verify the runner host's integrity from a separate trusted device, or rerun the same commit on a clean isolated runner whose cost and access are approved. Preserve the current self-hosted runner registration until its owner decides how to handle it.
+
+---
+
 # AASS — Session State (cross-terminal resume file)
 
 **Purpose:** if the Claude Code terminal is closed, a fresh session reads THIS
 file first to resume without rebuilding context. Update the "Last checkpoint"
 block on every stop. Keep it short and factual.
 
-## Last checkpoint
+## Last checkpoint — 2026-12-12
+
+### Current exact validation target
+
+- Repository: `kenroot316-maker/i-learn`.
+- Primary security PR: [#62](https://github.com/kenroot316-maker/i-learn/pull/62), branch `feat/sacrament-encryption-disclosure-2026-12-08`, base `main`, head `c98bb7c2080d8dd657b8232468a38e4457a06f87`. PR remains **open and draft**, not merged.
+- Full CI: [run #1835](https://github.com/kenroot316-maker/i-learn/actions/runs/48987487827) completed successfully on that exact head. Both jobs passed.
+  - Typecheck/API/build job: 35 API test suites, 521 tests; all workspace typechecks and shared/API/web production builds passed.
+  - Dependency audit: 19 advisories in the full dependency tree (1 low, 18 moderate, 0 high, 0 critical). `npm audit --omit=dev --audit-level=high` passed with zero production high/critical advisories.
+  - Database safety regression: the default `apply-rls.mjs --dry-run` plan contains only `001-rls.sql` and `002-indexes.sql`; the explicit `--include-sacrament-security` dry-run includes `003-sacrament-security.sql`.
+  - Seeded PostgreSQL/browser/feature job: **998 assertions passed, 0 failed** — admission RLS 47; Elections 57; Tasks 132; Attendance 111; Admissions 72; Finance 59; Academic/grading 101; Faith Formation 67; Family communications 63; Account/profile security 65; Network/tenancy 42; 11-role/tenant/JHS/SHS/College 182.
+  - Browser checks: 57 static routes inventoried (57 present, 0 missing/stale); 39/39 authenticated route renders clean; 8/8 modal checks usable; 73/73 phone-width route visits without horizontal overflow at 400px.
+- Focused [role/tenant QA #167](https://github.com/kenroot316-maker/i-learn/actions/runs/48987487812): 182 passed, 0 failed.
+- Focused [sacramental privacy QA #27](https://github.com/kenroot316-maker/i-learn/actions/runs/48987487857): 67 passed, 0 failed; its job also passed 35 API suites / 521 tests, typechecks, builds, disposable PostgreSQL and least-privilege RLS checks.
+- The self-hosted runner completed the above runs. Preserve its existing registration; do not restart or replace it merely to improve status reporting. The historical host-security and owner-authorization notes below remain applicable; successful CI is functional test evidence, not independent forensic or supply-chain attestation.
+
+### Durable code changes on PR #62
+
+- Routine `npm run db:rls` now applies only tenant RLS policies and indexes.
+- Sacramental schema/security SQL `003-sacrament-security.sql` requires explicit `--include-sacrament-security` or `npm run db:rls:sacramental`.
+- The broad CI, role/tenant QA and sacramental privacy workflows explicitly opt in on disposable PostgreSQL.
+- Production backfill remains dry-run by default. Apply requires `--allow-production`, `NODE_ENV=production`, and exact expected host + database + port values matching the direct Postgres URL. The test suite covers mismatch/missing-value cases.
+- Encryption uses AES-256-GCM with record/campus-bound authenticated data and a campus-bound HMAC student lookup index. Student/parent self-service omits sacramental details; FFC is the only role for the individual register and sacramental summary. Student and guardian disclosure policy is still a school decision.
+
+### Related PR and branch boundary
+
+- [PR #60](https://github.com/kenroot316-maker/i-learn/pull/60) remains open and unmerged, targeting `test/11-role-tenant-qa`, head `2dfe49daf109a0ed158a0ef739be9874511a5de6`. Its exact-head broad CI and focused grading/privacy suites passed previously.
+- All 13 paths changed by PR #60 are also changed by PR #62, but the grading service and academic verifier differ between the branch heads. The branches have diverged; do not retarget PR #62 to PR #60's QA branch or cherry-pick the complete branch without a fresh conflict-aware review.
+- Do not merge either PR, deploy, alter production Neon schema/data, backfill production rows, change credentials, or rotate secrets without separate explicit authorization.
+
+### Remaining release and completion work
+
+- Sacramental production release is **BLOCKED**: choose/approve KMS or equivalent key custody, recovery/escrow, rotation and compromise response; decide environment-wide versus per-campus cryptographic keys; approve student/guardian disclosure and retention policies; implement restricted certificate/document storage; separate and independently protect audit retention; prove production runtime DB role separation; rehearse backup/restore, migration and rollback on an isolated production-like Neon branch; obtain written go/no-go approval.
+- The feature catalog contains 176 detailed entries while its own summary reports 174 (82 vs 84 Must); preserve all entries until the source owner resolves the discrepancy. The traceability matrix says implementation-level verification is not complete. Passing CI covers the listed workflows only; it does not establish completion of all 176 requirements or all 160+ interfaces.
+- Next engineering review should prioritize unresolved P1 Must authentication/authorization gaps in the traceability matrix, especially MFA and configurable role templates. Do not select an OTP/email/SMS provider or claim a production MFA rollout until the recovery and provider decisions are reviewed.
+- No production deployment, production database migration/backfill, real payment action, or production secret change was performed in this checkpoint.
+
+---
+
+## Historical checkpoint archive (October 2026)
 
 - **2026-10-14 — the phone-overflow check was vacuous, and the corrected check then
   found two real overflows.** Both `shots.mjs` and `overflow.mjs` set the phone
@@ -987,11 +1038,16 @@ requires the class **adviser** for homeroom attendance.
 
 ## Known risks
 
-- **Machine compromise — the reason not to release from here.** An active
-  NetSupport RAT was found on this laptop 2026-10-13 and is *not* cleaned. Build
-  artifacts produced here are not trustworthy for release; move the build to a
-  clean host before shipping. Credentials entered on this machine since
-  2026-09-28 must be treated as disclosed.
+- **Historical host-security warning and current owner direction (2026-11-30).**
+  A NetSupport RAT was reported on this laptop on 2026-10-13; this file contains
+  no independent forensic cleanup/rebuild report. On 2026-11-30, the repository
+  owner explicitly confirmed that the current I-LEARN self-hosted runner is
+  trusted and authorized continued use for development and functional
+  verification. Follow that direction for routine work, avoid repeating the
+  lengthy full test/build cycle when targeted checks are sufficient, and do not
+  re-register or replace the runner. This records the owner's assurance; it is
+  not a claim that a new forensic scan or rebuild was performed. No credential
+  rotation is claimed by this entry.
 - **Local Postgres is development-grade.** `trust` for `aass_owner` on loopback,
   `JWT_SECRET=dev-secret-change-me`, and the seeded `ChangeMe_123` password are
   all fine locally and must not survive to production.
@@ -1039,3 +1095,15 @@ requires the class **adviser** for homeroom attendance.
 2. `docs/agents/SHARED-MEMORY.md` — protocol + per-agent scope
 3. `docs/agents/DESIGN-SYSTEM.md` — binding visual contract
 4. `README.md` — repo layout + conventions
+
+## Current runner operating state — November 30, 2026
+
+The older laptop/WSL handoff notes above describe an earlier setup stage and are
+superseded by the observed current run: I-LEARN CI #1499 completed on the
+self-hosted runner `i-learn-wsl-laptop` (host `WIN-64P48Q7CKGJ`) using the
+`sfc-laptop-backend` label. The repository owner explicitly confirmed on
+2026-11-30 that this current runner is trusted and authorized continued use for
+development and functional verification. Keep its existing registration;
+do not re-register or replace it. Use targeted verification when appropriate
+and avoid repeating the full lengthy test/build cycle without a meaningful
+code change. This is an owner assurance, not an independent forensic scan.

@@ -151,6 +151,7 @@ async function main() {
   const roles = {};
   for (const [name, email] of [
     ['admin', 'campusadmin@aass.local'],
+    ['ffc', 'ffc@aass.local'],
     ['superadmin', 'superadmin@aass.local'],
     ['faculty', 'faculty@aass.local'],
     ['student', 'juan@aass.local'],
@@ -212,6 +213,21 @@ async function main() {
     console.log(`elections visible to student: ${list.length} [${list.map((e) => e.status).join(',')}]`);
   }
   {
+    // Use the campus ID already bound to the seeded campus-admin account.
+    // A network Super Admin must explicitly select this real tenant in the
+    // browser session; the synthetic "hr-main" fallback is not a campus ID.
+    const campusId = roles.admin.user.campusId;
+    if (!campusId) {
+      throw new Error('the seeded campus administrator has no campus ID for the campus-detail browser route');
+    }
+    const detail = await api(`/tenancy/campuses/${campusId}`, roles.superadmin.token, campusId);
+    if (detail.status !== 200 || detail.body?.id !== campusId) {
+      throw new Error(`Super Admin cannot load the seeded campus detail API (HTTP ${detail.status})`);
+    }
+    ids.campus = campusId;
+    console.log(`campus detail browser target: ${detail.body.name} ${ids.campus}`);
+  }
+  {
     // A parent sees only their own children, so the id has to come from their
     // own /portal/children — the admin-visible student list is not the same set.
     const p = roles.parent;
@@ -232,6 +248,71 @@ async function main() {
 
   // 3. route plan ----------------------------------------------------------
   const plan = [
+    {
+      role: 'admin',
+      path: '/admin',
+      label: 'campus-admin-faith-navigation',
+      expect: /Faith Formation/,
+    },
+    {
+      role: 'admin',
+      path: '/faith',
+      label: 'campus-admin-faith-overview-privacy',
+      notExpect: /Sacraments recorded|Sacraments by type|Sacramental Records|No sacraments recorded/i,
+    },
+    {
+      role: 'admin',
+      path: '/faith/reports',
+      label: 'campus-admin-faith-reports-privacy',
+      notExpect: /Sacraments recorded|Sacraments by type|Sacramental Records|No sacraments recorded/i,
+    },
+    {
+      role: 'admin',
+      path: '/faith/sacraments',
+      label: 'campus-admin-direct-register-denied',
+      expectPath: '/admin',
+      notExpect: /Record sacrament|Search name, LRN or church|No sacraments recorded/i,
+    },
+    {
+      role: 'superadmin',
+      tenant: ids.campus,
+      path: '/faith/sacraments',
+      label: 'network-admin-direct-register-denied',
+      expectPath: '/admin',
+      notExpect: /Record sacrament|Search name, LRN or church|No sacraments recorded/i,
+    },
+    {
+      role: 'superadmin',
+      tenant: ids.campus,
+      path: '/faith',
+      label: 'network-admin-faith-overview-privacy',
+      notExpect: /Sacraments recorded|Sacraments by type|Sacramental Records|No sacraments recorded/i,
+    },
+    {
+      role: 'superadmin',
+      tenant: ids.campus,
+      path: '/faith/reports',
+      label: 'network-admin-faith-reports-privacy',
+      notExpect: /Sacraments recorded|Sacraments by type|Sacramental Records|No sacraments recorded/i,
+    },
+    {
+      role: 'ffc',
+      path: '/faith',
+      label: 'ffc-faith-overview-disclosure',
+      expect: /Sacraments recorded[\s\S]*Sacraments by type/,
+    },
+    {
+      role: 'ffc',
+      path: '/faith/reports',
+      label: 'ffc-faith-reports-disclosure',
+      expect: /Sacraments recorded[\s\S]*Sacraments by type/,
+    },
+    {
+      role: 'ffc',
+      path: '/faith/sacraments',
+      label: 'ffc-sacramental-register',
+      expect: /Sacramental Records|Sacramental record/i,
+    },
     {
       role: 'superadmin',
       path: '/admin',
@@ -261,6 +342,13 @@ async function main() {
       path: '/admin/network',
       label: 'superadmin-network-control',
       expect: /Network Overview/,
+    },
+    {
+      role: 'superadmin',
+      tenant: ids.campus,
+      path: '/admin/campuses/' + ids.campus,
+      label: 'superadmin-campus-operational-controls',
+      expect: /Operational controls[\s\S]*Pause new public admissions/,
     },
     {
       role: 'superadmin',
@@ -461,7 +549,10 @@ async function main() {
   const results = [];
 
   for (const step of plan) {
-    const { token, tenant } = roles[step.role];
+    const { token } = roles[step.role];
+    // Network roles have no own campus. Campus detail routes must select the
+    // same real tenant whose ID appears in the route, not a placeholder.
+    const tenant = step.tenant ?? roles[step.role].tenant;
     await nav(`${WEB}/`);
     await evaluate(
       `localStorage.setItem('aass.token', ${JSON.stringify(token)});
@@ -473,9 +564,14 @@ async function main() {
     const info = await probe();
     // A route may declare the one thing it exists to prove; a page can render
     // cleanly and still be missing the panel under test.
-    if (step.expect) {
+    if (step.expect || step.notExpect || step.expectPath) {
       const text = await evaluate('document.body ? document.body.innerText : ""');
-      if (!step.expect.test(text)) info.missing = step.expect.source;
+      if (step.expect && !step.expect.test(text)) info.missing = step.expect.source;
+      if (step.notExpect && step.notExpect.test(text)) info.unexpected = step.notExpect.source;
+      if (step.expectPath) {
+        const actualPath = await evaluate('window.location.pathname');
+        if (actualPath !== step.expectPath) info.unexpectedPath = actualPath;
+      }
     }
     const h = await shoot(`${step.label}.png`);
 
@@ -516,6 +612,8 @@ async function main() {
     if (row.errorBoundary) flags.push('ERROR-BOUNDARY');
     if (row.exceptions.length) flags.push('EXCEPTION');
     if (row.missing) flags.push(`MISSING /${row.missing}/`);
+    if (row.unexpected) flags.push(`UNEXPECTED /${row.unexpected}/`);
+    if (row.unexpectedPath) flags.push(`UNEXPECTED PATH ${row.unexpectedPath}`);
     if (row.brokenImages) flags.push('BROKEN-IMG');
     if (row.phoneOverflowPx > 0) flags.push(`PHONE-OVERFLOW ${row.phoneOverflowPx}px`);
     if (row.overflowPx > 0) flags.push(`DESKTOP-OVERFLOW ${row.overflowPx}px`);
@@ -533,6 +631,8 @@ async function main() {
       r.errorBoundary ||
       r.exceptions.length ||
       r.missing ||
+      r.unexpected ||
+      r.unexpectedPath ||
       r.brokenImages ||
       r.consoleErrors.length ||
       r.phoneOverflowPx > 0 ||
@@ -541,11 +641,15 @@ async function main() {
   );
   console.log(`\n${results.length - bad.length}/${results.length} routes clean`);
   if (bad.length) {
+    // A printed FAIL is not a passing test. Make route errors fail CI.
+    process.exitCode = 1;
     console.log('\nfailing routes:');
     for (const r of bad) {
       console.log(`\n--- ${r.label} (${r.path}) ---`);
       if (r.status >= 400) console.log(`  http ${r.status}`);
       if (r.exceptions.length) console.log(`  exceptions: ${r.exceptions.join(' | ')}`);
+      if (r.unexpected) console.log(`  unexpected protected content: /${r.unexpected}/`);
+      if (r.unexpectedPath) console.log(`  route was not redirected; current path: ${r.unexpectedPath}`);
       if (r.brokenImages) console.log(`  broken images: ${r.brokenImages}`);
       if (r.consoleErrors.length) console.log(`  console errors: ${r.consoleErrors.join(' | ')}`);
       if (r.phoneOverflowPx > 0) console.log(`  phone overflow: ${r.phoneOverflowPx}px`);

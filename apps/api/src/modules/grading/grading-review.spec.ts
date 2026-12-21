@@ -3,6 +3,7 @@ import {
   lockBlocker,
   reviewBlocker,
   statusAfterFinalize,
+  statusAfterGradeChange,
 } from './grading-review';
 
 /**
@@ -14,6 +15,14 @@ import {
 describe('statusAfterFinalize', () => {
   it('always lands on FINALIZED — including a re-finalize after unlock', () => {
     expect(statusAfterFinalize()).toBe('FINALIZED');
+  });
+});
+
+describe('statusAfterGradeChange', () => {
+  it('invalidates prior finalization and reviewer approval after any score mutation', () => {
+    expect(statusAfterGradeChange()).toBe('DRAFT');
+    expect(reviewBlocker(statusAfterGradeChange())).toContain('finalized');
+    expect(lockBlocker(statusAfterGradeChange())).toContain('review');
   });
 });
 

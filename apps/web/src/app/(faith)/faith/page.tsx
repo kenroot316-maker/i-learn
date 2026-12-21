@@ -22,9 +22,11 @@ import { sacramentLabel } from '@/components/faith/status';
 import type { FaithOverview } from '@/components/faith/types';
 
 export default function FaithOverviewPage() {
-  const { faithEnabled, activeCampus } = useSession();
+  const { faithEnabled, activeCampus, user } = useSession();
+  const canViewSacraments = user?.role === 'FFC';
   const overview = useApi<FaithOverview>(faithEnabled ? '/faith/overview' : null);
   const data = overview.data;
+  const sacramentsByType = data?.sacramentsByType ?? [];
 
   if (!faithEnabled) {
     return (
@@ -47,13 +49,15 @@ export default function FaithOverviewPage() {
 
       <LoadError message={overview.error} onRetry={overview.reload} />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={canViewSacraments ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-4" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"}>
+        {canViewSacraments && (
         <StatCard
           label="Sacraments recorded"
           value={overview.loading ? '—' : (data?.sacraments ?? 0)}
           icon="cross"
           hint="All types, all time"
         />
+        )}
         <StatCard
           label="Upcoming events"
           value={overview.loading ? '—' : (data?.upcomingEvents ?? 0)}
@@ -74,7 +78,8 @@ export default function FaithOverviewPage() {
         />
       </div>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-2">
+      <div className={canViewSacraments ? "mt-8 grid gap-6 lg:grid-cols-2" : "mt-8 grid gap-6 lg:grid-cols-1"}>
+        {canViewSacraments && (
         <Card>
           <CardHeader
             title="Sacraments by type"
@@ -89,11 +94,11 @@ export default function FaithOverviewPage() {
             <div className="px-5 pb-5">
               <Skeleton className="h-40 rounded-xl" />
             </div>
-          ) : data && data.sacramentsByType.length ? (
+          ) : sacramentsByType.length ? (
             <div className="px-5 pb-5">
               <Table>
                 <TBody>
-                  {data.sacramentsByType.map((s) => (
+                  {sacramentsByType.map((s) => (
                     <TR key={s.type}>
                       <TD>{sacramentLabel(s.type)}</TD>
                       <TD align="right">{s.count}</TD>
@@ -116,14 +121,18 @@ export default function FaithOverviewPage() {
           )}
         </Card>
 
+        )}
+
         <Card>
           <CardHeader title="Module areas" sub="Where to go next" />
           <div className="grid gap-3 px-5 pb-5 sm:grid-cols-2">
+            {canViewSacraments && (
             <QuickLink
               href="/faith/sacraments"
               title="Sacraments"
               body="Record and edit sacramental milestones"
             />
+            )}
             <QuickLink
               href="/faith/retreats"
               title="Retreats & events"
@@ -137,7 +146,7 @@ export default function FaithOverviewPage() {
             <QuickLink
               href="/faith/reports"
               title="Reports"
-              body="Service totals, sacraments, attendance"
+              body={canViewSacraments ? 'Service totals, sacraments, attendance' : 'Service totals and attendance'}
             />
           </div>
         </Card>

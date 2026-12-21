@@ -173,7 +173,12 @@ function ApplyLanding() {
         <div className="space-y-6">
           <CampusCard payload={payload} />
           <WindowPanel payload={payload} />
-          <Doors code={code} open={payload.window?.state === 'OPEN'} known />
+          <Doors
+            code={code}
+            open={payload.window?.state === 'OPEN' && payload.intakePaused !== true}
+            paused={payload.intakePaused === true}
+            known
+          />
           {payload.campus.contact?.phone || payload.campus.contact?.email ? (
             <ContactCard
               contact={payload.campus.contact}
@@ -248,6 +253,28 @@ function CampusCard({ payload }: { payload: PublicCampusPayload }) {
 
 function WindowPanel({ payload }: { payload: PublicCampusPayload }) {
   const window = payload.window;
+
+  if (payload.intakePaused) {
+    return (
+      <Card>
+        <CardHeader
+          title={window?.name ?? 'Admissions intake'}
+          sub="New applications are temporarily paused by the school office."
+          action={<Badge tone="amber">Paused</Badge>}
+        />
+        <div className="space-y-4 px-5 pb-5">
+          <Notice tone="warning">
+            {payload.intakePauseMessage?.trim() ||
+              'The school office has temporarily paused new applications. Please check back later.'}
+          </Notice>
+          <InfoLine icon="search">
+            Applications already submitted can still be checked using the reference number and
+            tracking code you received.
+          </InfoLine>
+        </div>
+      </Card>
+    );
+  }
 
   if (!window) {
     return (
@@ -327,7 +354,17 @@ function WindowPanel({ payload }: { payload: PublicCampusPayload }) {
 
 /* ---------------------------------- doors --------------------------------- */
 
-function Doors({ code, open, known }: { code: string; open: boolean; known?: boolean }) {
+function Doors({
+  code,
+  open,
+  known,
+  paused = false,
+}: {
+  code: string;
+  open: boolean;
+  known?: boolean;
+  paused?: boolean;
+}) {
   const startHref = code
     ? `/apply/new?code=${encodeURIComponent(code)}`
     : '/apply';
@@ -351,9 +388,11 @@ function Doors({ code, open, known }: { code: string; open: boolean; known?: boo
               {/* Only claim "closed" once a campus window was actually resolved.
                   Before that, closed-ness is unknown and the message would read
                   as if applications were shut everywhere. */}
-              {known && !open
-                ? 'Starting is closed right now'
-                : 'Enter your campus code above to begin'}
+              {paused
+                ? 'New applications are temporarily paused by the school office'
+                : known && !open
+                  ? 'Starting is closed right now'
+                  : 'Enter your campus code above to begin'}
             </span>
           </div>
         )}

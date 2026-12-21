@@ -77,9 +77,12 @@ function query(params) {
 async function main() {
   console.log('\nI-LEARN academic, enrollment and gradebook integration verification');
 
-  const [registrar, faculty] = await Promise.all([
+  const [registrar, faculty, mariaPortal, parentPortal, campusAdmin] = await Promise.all([
     login('registrar'),
     login('faculty'),
+    login('maria'),
+    login('parent'),
+    login('campusadmin'),
   ]);
 
   // Read model smoke: every major academic/registrar directory is served from
@@ -180,6 +183,20 @@ async function main() {
   const gradeLoadId = gradeLoad.id;
   const termId = gradeLoad.term?.id;
   if (!termId) throw new Error('MAT-G7 load did not include a term id.');
+
+  // M7.9 publication boundary: finalized/reviewed/locked is the only
+  // permitted path from teacher gradebook data to student and guardian APIs.
+  const [studentGradesBefore, parentChildBefore] = await Promise.all([
+    call(mariaPortal.token, '/portal/me/grades'),
+    call(parentPortal.token, `/portal/children/${maria.id}`),
+  ]);
+  const studentBefore = requireStatus('student grade portal remains available before publication', studentGradesBefore, [200]);
+  const parentBefore = requireStatus('guardian child-detail portal remains available before publication', parentChildBefore, [200]);
+  const containsMatG7 = (payload) => payload?.terms?.some((row) =>
+    row.subjects?.some((subject) => subject.code === 'MAT-G7'));
+  check('student portal hides MAT-G7 before class-record review and lock', !containsMatG7(studentBefore));
+  check('guardian portal hides MAT-G7 before class-record review and lock', !containsMatG7(parentBefore.grades));
+
   const sheetBefore = requireStatus('faculty can open the MAT-G7 gradebook sheet',
     await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
   const mariaRow = sheetBefore.rows?.find((row) => row.studentId === maria.id);
@@ -274,45 +291,6 @@ async function main() {
   check('review queue includes the MAT-G7 class record',
     reviewQueue.items?.some((row) => row.sectionSubjectId === gradeLoadId));
 
-  // A post-review score correction must invalidate the sign-off before lock.
-  const postReviewEdit = requireStatus('faculty can correct a score before locking',
-    await call(faculty.token, '/grading/scores', {
-      method: 'POST',
-      body: {
-        loadId: gradeLoadId,
-        entries: [{ enrollmentId: mariaRow.enrollmentId, component: 'WW', rawScore: 83, baseScore: 100 }],
-      },
-    }), [201]);
-  check('post-review score edit invalidates the previous registrar approval',
-    postReviewEdit.saved === 1);
-
-  const staleReviewLock = await call(faculty.token, '/grading/lock', {
-    method: 'POST',
-    body: { loadId: gradeLoadId },
-  });
-  check('a class record cannot be locked using a review invalidated by score edits',
-    staleReviewLock.status === 409);
-
-  const refinalized = requireStatus('faculty must re-finalize the corrected class record',
-    await call(faculty.token, '/grading/finalize', {
-      method: 'POST',
-      body: { loadId: gradeLoadId },
-    }), [201]);
-  check('re-finalization restores FINALIZED status after the score correction',
-    refinalized.summary?.reviewStatus === 'FINALIZED');
-
-  const refreshedReview = requireStatus('registrar must review the corrected class record again',
-    await call(registrar.token, '/grading/review/reviewed', {
-      method: 'POST',
-      body: {
-        sectionSubjectId: gradeLoadId,
-        termId,
-        note: 'Re-review after a score correction.',
-      },
-    }), [201]);
-  check('re-review restores REVIEWED status after the score correction',
-    refreshedReview.status === 'REVIEWED');
-
   const lockResult = requireStatus('faculty can lock the registrar-reviewed class record',
     await call(faculty.token, '/grading/lock', {
       method: 'POST',
@@ -320,6 +298,15 @@ async function main() {
     }), [201]);
   check('grade lock stamps at least one saved grade row',
     Number(lockResult.locked) > 0);
+
+  const [studentGradesAfter, parentChildAfter] = await Promise.all([
+    call(mariaPortal.token, '/portal/me/grades'),
+    call(parentPortal.token, `/portal/children/${maria.id}`),
+  ]);
+  const studentAfter = requireStatus('student can read the published class record', studentGradesAfter, [200]);
+  const parentAfter = requireStatus('guardian can read the published child class record', parentChildAfter, [200]);
+  check('student portal reveals MAT-G7 only after review and complete load lock', containsMatG7(studentAfter));
+  check('guardian portal reveals MAT-G7 only after review and complete load lock', containsMatG7(parentAfter.grades));
 
   const deniedWhileLocked = await call(faculty.token, '/grading/scores', {
     method: 'POST',
@@ -356,6 +343,41 @@ async function main() {
   check('approval opens the class record and updates request state',
     decision.status === 'APPROVED' && Number(decision.unlocked) > 0);
 
+  const sheetAfterApproval = requireStatus(
+    'gradebook reloads after the approved unlock',
+    await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
+  check('approved unlock clears the old finalized and reviewer approval stamps',
+    sheetAfterApproval.reviewState === 'DRAFT' && sheetAfterApproval.review?.status === 'DRAFT');
+
+  const relockBeforeReFinalize = await call(faculty.token, '/grading/lock', {
+    method: 'POST',
+    body: { loadId: gradeLoadId },
+  });
+  check('approved unlock cannot be followed by a lock without fresh finalization and review',
+    relockBeforeReFinalize.status === 409);
+
+  const reviewBeforeReFinalize = await call(registrar.token, '/grading/review/reviewed', {
+    method: 'POST',
+    body: { sectionSubjectId: gradeLoadId, termId, note: 'Must not approve stale grades.' },
+  });
+  check('registrar cannot re-approve a class record until it is finalized again',
+    reviewBeforeReFinalize.status === 409);
+
+  const [studentGradesAfterUnlock, parentChildAfterUnlock] = await Promise.all([
+    call(mariaPortal.token, '/portal/me/grades'),
+    call(parentPortal.token, `/portal/children/${maria.id}`),
+  ]);
+  const studentAfterUnlock = requireStatus(
+    'student grade portal remains available after an approved unlock',
+    studentGradesAfterUnlock, [200]);
+  const parentAfterUnlock = requireStatus(
+    'guardian child-detail portal remains available after an approved unlock',
+    parentChildAfterUnlock, [200]);
+  check('student portal hides MAT-G7 again after approved unlock',
+    !containsMatG7(studentAfterUnlock));
+  check('guardian portal hides MAT-G7 again after approved unlock',
+    !containsMatG7(parentAfterUnlock.grades));
+
   const editAfterApproval = requireStatus('faculty can edit the gradebook after approved unlock',
     await call(faculty.token, '/grading/scores', {
       method: 'POST',
@@ -366,6 +388,114 @@ async function main() {
     }), [201]);
   check('post-approval grade edit saves one corrected cell',
     editAfterApproval.saved === 1);
+
+  const sheetAfterEdit = requireStatus(
+    'gradebook reloads after the corrected component score',
+    await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
+  check('a changed grade remains DRAFT and cannot reuse stale reviewer approval',
+    sheetAfterEdit.reviewState === 'DRAFT' && sheetAfterEdit.review?.status === 'DRAFT');
+
+  const relockAfterEdit = await call(faculty.token, '/grading/lock', {
+    method: 'POST',
+    body: { loadId: gradeLoadId },
+  });
+  check('changed grades cannot be locked until fresh finalization and review',
+    relockAfterEdit.status === 409);
+
+  const reReviewBeforeFinalize = await call(registrar.token, '/grading/review/reviewed', {
+    method: 'POST',
+    body: { sectionSubjectId: gradeLoadId, termId, note: 'Fresh review is required.' },
+  });
+  check('changed grades cannot be reviewed before a new finalization',
+    reReviewBeforeFinalize.status === 409);
+
+  const reFinalized = requireStatus('faculty can re-finalize the corrected class record',
+    await call(faculty.token, '/grading/finalize', {
+      method: 'POST',
+      body: { loadId: gradeLoadId },
+    }), [201]);
+  check('re-finalization returns the corrected class record to FINALIZED',
+    reFinalized.summary?.reviewStatus === 'FINALIZED');
+
+  const reReviewed = requireStatus('registrar can review the corrected class record',
+    await call(registrar.token, '/grading/review/reviewed', {
+      method: 'POST',
+      body: {
+        sectionSubjectId: gradeLoadId,
+        termId,
+        note: 'Automated isolated CI re-review after correction.',
+      },
+    }), [201]);
+  check('fresh reviewer approval returns the corrected record to REVIEWED',
+    reReviewed.status === 'REVIEWED');
+
+  const reLocked = requireStatus('faculty can lock the freshly reviewed corrected record',
+    await call(faculty.token, '/grading/lock', {
+      method: 'POST',
+      body: { loadId: gradeLoadId },
+    }), [201]);
+  check('the corrected record is locked only after the fresh review',
+    Number(reLocked.locked) > 0);
+
+  const [studentGradesAfterRePublication, parentChildAfterRePublication] = await Promise.all([
+    call(mariaPortal.token, '/portal/me/grades'),
+    call(parentPortal.token, `/portal/children/${maria.id}`),
+  ]);
+  const studentRePublished = requireStatus(
+    'student portal reloads after corrected grade re-publication',
+    studentGradesAfterRePublication, [200]);
+  const parentRePublished = requireStatus(
+    'guardian portal reloads after corrected grade re-publication',
+    parentChildAfterRePublication, [200]);
+  check('student sees the corrected class record only after fresh re-review and lock',
+    containsMatG7(studentRePublished));
+  check('guardian sees the corrected class record only after fresh re-review and lock',
+    containsMatG7(parentRePublished.grades));
+
+  const breakGlass = requireStatus('campus admin can use the audited break-glass unlock',
+    await call(campusAdmin.token, '/grading/unlock', {
+      method: 'POST',
+      body: { loadId: gradeLoadId },
+    }), [201]);
+  check('break-glass unlock reopens the locked load',
+    Number(breakGlass.unlocked) > 0);
+
+  const sheetAfterBreakGlass = requireStatus(
+    'gradebook reloads after the break-glass unlock',
+    await call(faculty.token, `/grading/sheet?${query({ loadId: gradeLoadId })}`), [200]);
+  check('break-glass unlock also revokes stale finalization and reviewer stamps',
+    sheetAfterBreakGlass.reviewState === 'DRAFT' && sheetAfterBreakGlass.review?.status === 'DRAFT');
+
+  const relockAfterBreakGlass = await call(faculty.token, '/grading/lock', {
+    method: 'POST',
+    body: { loadId: gradeLoadId },
+  });
+  check('break-glass unlock cannot be re-locked using stale review approval',
+    relockAfterBreakGlass.status === 409);
+
+  const breakGlassReFinalize = requireStatus('faculty can re-finalize after break-glass unlock',
+    await call(faculty.token, '/grading/finalize', {
+      method: 'POST',
+      body: { loadId: gradeLoadId },
+    }), [201]);
+  const breakGlassReReview = requireStatus('registrar can re-review after break-glass unlock',
+    await call(registrar.token, '/grading/review/reviewed', {
+      method: 'POST',
+      body: {
+        sectionSubjectId: gradeLoadId,
+        termId,
+        note: 'Fresh approval after break-glass recovery.',
+      },
+    }), [201]);
+  const breakGlassReLock = requireStatus('faculty can re-lock after fresh break-glass review',
+    await call(faculty.token, '/grading/lock', {
+      method: 'POST',
+      body: { loadId: gradeLoadId },
+    }), [201]);
+  check('break-glass recovery returns the record through FINALIZED → REVIEWED → LOCKED',
+    breakGlassReFinalize.summary?.reviewStatus === 'FINALIZED' &&
+    breakGlassReReview.status === 'REVIEWED' &&
+    Number(breakGlassReLock.locked) > 0);
 
   // Create/update a synthetic section, subject and faculty schedule to exercise
   // the registrar's production write routes without adding any school records.
