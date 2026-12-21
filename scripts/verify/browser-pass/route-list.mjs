@@ -46,6 +46,9 @@ export const ROUTES = [
   // covered by shots.mjs like every other detail route.
   ['/enroll', 'public'],
   ['/account', 'admin'],
+  // Item #12 parity: account preferences — one page for every role (the
+  // (account) group's gate wears each role's own portal shell).
+  ['/settings', 'admin'],
   // The notification inbox lives outside any single portal and must render
   // under each role's own AppShell; the bell is visible in every portal.
   ['/notifications', 'admin'],
@@ -60,6 +63,8 @@ export const ROUTES = [
   ['/admin/audit', 'admin'],
   ['/admin/network', 'admin'],
   ['/admin/network', 'superadmin'],
+  // Item #10 parity: the multi-org console is a network-owner view.
+  ['/admin/organizations', 'superadmin'],
   ['/admin/campuses', 'admin'],
   ['/admin/elections', 'admin'],
   ['/admin/elections', 'superadmin'],

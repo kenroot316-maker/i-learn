@@ -264,6 +264,93 @@ async function main() {
       body: { name: 'Unauthorized HR Change' },
     })).status === 403);
 
+  /* --------------- organization rename + flags copy (item #10) -------------- */
+
+  const renamedOrg = expectStatus('SUPER_ADMIN can rename an organization (PATCH organizations/:id)',
+    await call(superadmin.token, `/tenancy/organizations/${encodeURIComponent(organization.id)}`, {
+      method: 'PATCH',
+      body: { name: `CI Network Isolation — Renamed ${unique}` },
+    }), [200]);
+  check('organization rename persists and keeps the slug untouched',
+    renamedOrg.name === `CI Network Isolation — Renamed ${unique}` &&
+    renamedOrg.slug === organizationSlug);
+
+  check('CAMPUS_ADMIN cannot rename an organization',
+    (await call(campusAdmin.token, `/tenancy/organizations/${encodeURIComponent(organization.id)}`, {
+      method: 'PATCH',
+      body: { name: 'Forbidden Org Rename' },
+    })).status === 403);
+  check('renaming a missing organization answers 404',
+    (await call(superadmin.token, '/tenancy/organizations/ci-no-such-org', {
+      method: 'PATCH',
+      body: { name: 'Nothing' },
+    })).status === 404);
+
+  // A second campus in the SAME synthetic organization — the same-org pair
+  // the N5 copy needs, so the seeded campuses' flags are never mutated.
+  const copyTarget = expectStatus('SUPER_ADMIN can create the same-org copy target',
+    await call(superadmin.token, '/tenancy/campuses', {
+      method: 'POST',
+      body: {
+        organizationId: organization.id,
+        name: 'CI Copy Target Campus',
+        slug: `ci-copy-target-${unique}`,
+        levelTypes: ['JHS'],
+        faithFormationEnabled: false,
+      },
+    }), [201]);
+
+  const copied = expectStatus('SUPER_ADMIN can copy feature flags between same-organization campuses',
+    await call(superadmin.token, `/tenancy/campuses/${encodeURIComponent(copyTarget.id)}/flags/copy`, {
+      method: 'POST',
+      body: { fromCampusId: campus.id },
+    }), [201]);
+  check('flags copy REPLACES the target flags verbatim with the source set (never merge)',
+    JSON.stringify(copied.featureFlags) === JSON.stringify(campus.featureFlags ?? null) &&
+    copied.featureFlags?.elections?.enabled === true,
+    `target=${JSON.stringify(copied.featureFlags)} source=${JSON.stringify(campus.featureFlags)}`);
+
+  // hr-main belongs to the seeded organization, the copy target does not —
+  // the copy must be refused so configuration cannot leak between orgs.
+  const hrMainCampus = campusList.find((row) => row.slug === 'hr-main');
+  check('cross-organization flag copies are refused (400, configuration must not leak)',
+    (await call(superadmin.token, `/tenancy/campuses/${encodeURIComponent(copyTarget.id)}/flags/copy`, {
+      method: 'POST',
+      body: { fromCampusId: hrMainCampus.id },
+    })).status === 400);
+
+  check('copying from a missing source campus answers 404',
+    (await call(superadmin.token, `/tenancy/campuses/${encodeURIComponent(copyTarget.id)}/flags/copy`, {
+      method: 'POST',
+      body: { fromCampusId: 'ci-no-such-campus' },
+    })).status === 404);
+
+  check('CAMPUS_ADMIN cannot copy feature flags',
+    (await call(campusAdmin.token, `/tenancy/campuses/${encodeURIComponent(copyTarget.id)}/flags/copy`, {
+      method: 'POST',
+      body: { fromCampusId: campus.id },
+    })).status === 403);
+
+  const renameAudit = expectStatus('the audit trail carries the organization rename',
+    await call(superadmin.token,
+      `/audit?action=${encodeURIComponent('organization.renamed')}&limit=50`), [200]);
+  check('organization.renamed audit row references the renamed org with the before/after pair',
+    (renameAudit.items ?? renameAudit ?? []).some((row) =>
+      row.action === 'organization.renamed' &&
+      row.entityId === organization.id &&
+      row.meta?.before?.name === organizationName &&
+      row.meta?.after?.name === renamedOrg.name));
+
+  const copyAudit = expectStatus('the audit trail carries the flags copy',
+    await call(superadmin.token,
+      `/audit?action=${encodeURIComponent('campus.flags.copied')}&limit=50`), [200]);
+  check('campus.flags.copied audit row carries both campus ids',
+    (copyAudit.items ?? copyAudit ?? []).some((row) =>
+      row.action === 'campus.flags.copied' &&
+      row.entityId === copyTarget.id &&
+      row.meta?.fromCampusId === campus.id &&
+      row.meta?.toCampusId === copyTarget.id));
+
   /* ----------------------- organization-bound summary ----------------------- */
 
   const afterForeignOrg = expectStatus('network summary remains available after creating another organization',
