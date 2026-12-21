@@ -21,11 +21,13 @@ import {
   CandidatesDto,
   CreateEnrollmentPeriodDto,
   EnrollStudentDto,
+  ImportStudentsDto,
   ListDirectoryDto,
   ListEnrollmentsDto,
   MasterlistQueryDto,
   PromoteDto,
   Sf1QueryDto,
+  SaveTransfereeEvaluationDto,
   UpdateEnrollmentDto,
   UpdateEnrollmentPeriodDto,
 } from './enrollment.dto';
@@ -43,8 +45,9 @@ const ENROLLMENT_READ: Role[] = [
 const ENROLLMENT_WRITE: Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGISTRAR];
 
 /**
- * Registrar enrollment workspace + the 360° learner profile + DepEd SF1 +
- * Wave 6 seasons (periods / stats / masterlist / promote).
+ * Registrar enrollment workspace + the 360° learner profile + DepEd SF1
+ * + Wave 6 seasons (periods / stats / masterlist / promote) + bulk import
+ * + the transferee credit evaluation — C9/C10/C12/C13.
  * Tenant-scoped through withTenant() — see apps/api/src/common/with-tenant.ts.
  */
 @Controller('enrollment')
@@ -194,6 +197,34 @@ export class EnrollmentController {
     return this.enrollment.profile(requireTenantCampusId(), id);
   }
 
+  /**
+   * The registrar's transferee credit-evaluation sheet for one learner
+   * (item #14, C12 — NET-NEW: absent on both sides; see the service for the
+   * design rationale). Read rides the same ring as the 360° profile.
+   */
+  @Get('students/:id/transferee-evaluation')
+  @Roles(...ENROLLMENT_READ)
+  transfereeEvaluation(@Param('id') id: string) {
+    return this.enrollment.transfereeEvaluation(requireTenantCampusId(), id);
+  }
+
+  /** Save (upsert) the whole evaluation sheet — ENROLLMENT_WRITE, like every
+   * other enrollment mutation; the sheet is one document per learner. */
+  @Post('students/:id/transferee-evaluation')
+  @Roles(...ENROLLMENT_WRITE)
+  saveTransfereeEvaluation(
+    @Param('id') id: string,
+    @Body() dto: SaveTransfereeEvaluationDto,
+    @Req() req: { user: AuthUser },
+  ) {
+    return this.enrollment.saveTransfereeEvaluation(
+      requireTenantCampusId(),
+      id,
+      dto,
+      req.user,
+    );
+  }
+
   /** Learners with no enrollment yet for the target school year. */
   @Get('candidates')
   @Roles(...ENROLLMENT_READ)
@@ -212,8 +243,7 @@ export class EnrollmentController {
    * DepEd SF1 as a CSV download — the same payload as `sf1()` above, rendered
    * for a spreadsheet. The web keeps a JSON renderer for the on-screen table;
    * this route exists because the registrar's actual deliverable is a file the
-   * division office can open, and `apiText()` + `downloadText()` in the client
-   * already know how to save one once the API offers it.
+   * division office can open.
    */
   @Get('sf1.csv')
   @Roles(...ENROLLMENT_READ)
@@ -288,6 +318,18 @@ export class EnrollmentController {
   @Roles(...ENROLLMENT_WRITE)
   batch(@Body() dto: BatchEnrollDto, @Req() req: { user: AuthUser }) {
     return this.enrollment.batch(requireTenantCampusId(), dto, req.user);
+  }
+
+  /**
+   * Bulk import (WP-E, item #14 C13) — paste a CSV of new learners, dry-run
+   * first. The API owns every rule (grammar, age sanity, section resolution,
+   * duplicate guards); the wizard renders its report, so the preview a
+   * registrar approves is the same data the commit re-validates server-side.
+   */
+  @Post('import')
+  @Roles(...ENROLLMENT_WRITE)
+  import(@Body() dto: ImportStudentsDto, @Req() req: { user: AuthUser }) {
+    return this.enrollment.importStudents(requireTenantCampusId(), dto, req.user);
   }
 
   /** Status movement (drop / transfer out / graduate) or section re-assignment. */

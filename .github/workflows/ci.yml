@@ -341,6 +341,15 @@ jobs:
       - name: Run outreach templates, consent-first batches, and tenant matrix
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/outreach.mjs
 
+      # Item #14: the import/C12/C14 matrix moves fixture-free rows (it imports
+      # two VERIFY learners and issues one VERIFY card), so it reseeds first
+      # and gets its own throttle window like every other matrix.
+      - name: Let the shared login rate-limit window reset
+        run: sleep 65
+
+      - name: Run bulk import, ID-card registry, and transferee evaluation matrix
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/import-cards-transferee.mjs
+
       # Clear the per-IP login budget before exercising temporary users and
       # deliberate failed-password assertions in the account lifecycle matrix.
       - name: Let the shared login rate-limit window reset

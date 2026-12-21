@@ -116,3 +116,16 @@ export function withPlannedPicks(
   }
   return merged;
 }
+
+/**
+ * Split a free-text guardian name ("Juan dela Cruz") into Person fields the
+ * same way the rest of the codebase reads names: the last word is the family
+ * name, everything before it is the given name(s). Single-word names fill the
+ * last-name slot — Person.lastName is non-nullable.
+ */
+export function splitPersonName(fullName: string): { firstName: string; lastName: string } {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: '-', lastName: '-' };
+  if (parts.length === 1) return { firstName: '-', lastName: parts[0] };
+  return { firstName: parts.slice(0, -1).join(' '), lastName: parts[parts.length - 1] };
+}

@@ -213,3 +213,29 @@ export class ScanLogQueryDto {
   @Max(200)
   limit?: number;
 }
+
+/* --------------------------- NFC ID cards (C14) ------------------------------ */
+
+/**
+ * Register or re-issue a physical card onto a learner. POST /attendance/cards
+ * is an UPSERT on (campusId, cardUid): re-reading a known UID moves the card
+ * to the new learner and reactivates it — "it already exists" is the expected
+ * outcome there, not an error. Ported verbatim from the legacy RegisterCardDto.
+ */
+export class RegisterCardDto {
+  /** Hardware UID as read by the Android scanner — stored uppercase. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  cardUid!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  studentId!: string;
+
+  /** Free-text, e.g. "G7 - Sofia Reyes" or "replacement for L-0042". */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  label?: string;
+}

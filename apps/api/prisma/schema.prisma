@@ -275,6 +275,11 @@ model Campus {
   notificationTemplates NotificationTemplate[] @relation("CampusNotificationTemplates")
   outboundBatches       OutboundBatch[]        @relation("CampusOutboundBatches")
   outboundMessages      OutboundMessage[]      @relation("CampusOutboundMessages")
+  /// Item #14: NFC ID cards issued to this campus's learners (C14) and the
+  /// registrar's transferee credit evaluations (C12). Both carry campusId
+  /// and take the standard RLS pattern.
+  idCards               IdCard[]               @relation("CampusIdCards")
+  transfereeEvaluations TransfereeEvaluation[] @relation("CampusTransfereeEvaluations")
 }
 
 model AcademicYear {
@@ -456,6 +461,9 @@ model User {
   headedDepartments        Department[]        @relation("DepartmentHead")
   recordedOfficers         ClassOfficer[]      @relation("OfficerRecorder")
   createdEnrollmentPeriods EnrollmentPeriod[]  @relation("EnrollmentPeriodCreator")
+  /// Item #14 (C12): the transferee credit evaluations this user signed off
+  /// (stamped only when the sheet moves to COMPLETED).
+  evaluatedTransfereeRecords TransfereeEvaluation[] @relation("TransfereeEvaluator")
 }
 
 // SIS (M3)
@@ -489,6 +497,11 @@ model Student {
   /// unique — NULLs are distinct, so manually created students never collide.
   provisionedFrom      Application?          @relation("ApplicationProvisioned")
   officerRoles         ClassOfficer[]        @relation("OfficerStudent")
+  /// Item #14: NFC cards bound to this learner (C14) and their transferee
+  /// credit evaluation, when one exists (C12 — one sheet per learner, edited
+  /// in place rather than stacked).
+  idCards              IdCard[]
+  transfereeEvaluation TransfereeEvaluation? @relation("TransfereeEvaluationStudent")
 }
 
 model Guardian {
@@ -718,6 +731,76 @@ model EnrollmentEvent {
   @@index([studentId, createdAt])
 }
 
+// ───────────────────────────────────────────────────────────────────────────────
+// Transferee credit evaluation (item #14, C12) — NET-NEW on both sides: the
+// legacy repo noted the feature absent (WAVE10) and this repo had no code for
+// it either. A registrar records, for a transferee, the subjects presented
+// from a previous school and marks each as credited toward this campus's
+// program or refused (with the reason). One evaluation per student — the
+// sheet is edited in place, not stacked. Both tables carry campusId and take
+// the standard RLS pattern; the credit lines cascade with their sheet.
+// ───────────────────────────────────────────────────────────────────────────────
+
+/// The registrar's credit-evaluation sheet for one transferee. Status is a
+/// String (PENDING | COMPLETED) — the state machine is service-owned and a
+/// new state never needs a migration, the same convention as
+/// OutboundBatch.status. evaluatedBy/evaluatedAt are stamped only on
+/// COMPLETED (the signature); a sheet back in PENDING clears them.
+model TransfereeEvaluation {
+  id             String             @id @default(cuid())
+  /// Tenant unit — RLS-scoped.
+  campusId       String
+  campus         Campus             @relation("CampusTransfereeEvaluations", fields: [campusId], references: [id])
+  /// @unique backs the one-to-one from Student — a learner has at most one
+  /// sheet, and campusId_studentId (below) stays the service's upsert key.
+  studentId      String             @unique
+  student        Student            @relation("TransfereeEvaluationStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  /// The school the credits are presented from (free text, e.g. "St. Mary's Academy").
+  previousSchool String
+  /// PENDING (being worked on) | COMPLETED (signed off).
+  status         String             @default("PENDING")
+  /// The registrar's overall notes on the evaluation.
+  notes          String?
+  evaluatedById  String?
+  evaluatedBy    User?              @relation("TransfereeEvaluator", fields: [evaluatedById], references: [id])
+  evaluatedAt    DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  credits        TransfereeCredit[]
+
+  /// One evaluation per learner per campus — the sheet is edited, not duplicated.
+  @@unique([campusId, studentId])
+  @@index([campusId, status])
+}
+
+/// One subject line on a transferee's evaluation: the subject as named on the
+/// prior school's record, the grade presented (prior schools' scales differ —
+/// free text), college units when applicable, and whether the credit was
+/// granted. `note` carries the registrar's reason when NOT credited.
+model TransfereeCredit {
+  id           String               @id @default(cuid())
+  /// Tenant unit — RLS-scoped (denormalized, same pattern as PaymentAllocation).
+  campusId     String
+  evaluationId String
+  evaluation   TransfereeEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  /// Subject as named on the transferee's prior record.
+  subjectName  String
+  /// Prior grade level the subject was taken at (free text).
+  gradeLevel   String?
+  /// Grade/rating presented (free text — prior scales differ).
+  grade        String?
+  /// College units credited (nullable — Basic Ed credits are unit-less).
+  units        Float?
+  /// Whether the credit was granted toward this campus's program.
+  credited     Boolean              @default(false)
+  /// Registrar's reason when not credited (e.g. "below the 75 bar").
+  note         String?
+  createdAt    DateTime             @default(now())
+
+  @@index([evaluationId])
+  @@index([campusId])
+}
+
 model AttendanceRecord {
   id           String             @id @default(cuid())
   campusId     String
@@ -850,6 +933,30 @@ model StaffAttendance {
 
   @@unique([userId, date])
   @@index([campusId, date])
+}
+
+/// Physical ID-card registry for native NFC gate scanning (item #14, C14 —
+/// the Android app reads the card's hardware UID; the web PWA cannot reach
+/// NFC). `cardUid` is the hex UID, unique per campus; the resolve endpoint
+/// maps it onto a student so the existing dedup'd scan pipeline stays the only
+/// writer of attendance. Cards are campus-scoped and re-issuable: re-reading a
+/// UID UPSERTS (moves the card to the new learner and reactivates it) — the
+/// lost-card flow is a re-issue, not a delete. RLS: standard campus pattern —
+/// every read/write goes through withTenant().
+model IdCard {
+  id        String   @id @default(cuid())
+  campusId  String
+  campus    Campus   @relation("CampusIdCards", fields: [campusId], references: [id])
+  cardUid   String
+  studentId String
+  student   Student  @relation(fields: [studentId], references: [id])
+  label     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([campusId, cardUid])
+  @@index([campusId, studentId])
 }
 
 model Grade {

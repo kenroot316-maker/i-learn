@@ -1816,6 +1816,13 @@ async function main() {
       },
     });
     await tx.guardian.deleteMany({ where: { campusId } });
+    // Item #14: the NFC card registry (IdCard→Student is Restrict, so cards
+    // go before any student delete) and the transferee evaluation sheet with
+    // its credit lines (both campus-scoped; explicit deletes keep the wipe
+    // self-evident even though Student cascades the sheet).
+    await tx.transfereeCredit.deleteMany({ where: { campusId } });
+    await tx.transfereeEvaluation.deleteMany({ where: { campusId } });
+    await tx.idCard.deleteMany({ where: { campusId } });
     await tx.student.deleteMany({
       where: {
         OR: [{ campusId }, { person: { email: { in: personEmails } } }],

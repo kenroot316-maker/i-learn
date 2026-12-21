@@ -76,6 +76,14 @@ BEGIN
     'NotificationTemplate',
     'OutboundBatch',
     'OutboundMessage',
+    -- Item #14 (C14/C12): the NFC card registry behind gate scanning (C14)
+    -- and the registrar's transferee credit evaluation (C12). All three carry
+    -- campusId and take the standard pattern; RLS is the only tenant boundary
+    -- they need — the service-level facts (oversight-ring writes on cards,
+    -- one sheet per learner on evaluations) sit behind it, never instead of it.
+    'IdCard',
+    'TransfereeEvaluation',
+    'TransfereeCredit',
     -- Finance plans + discounts (Track B §3, G2/G3). All four carry campusId
     -- and take the standard pattern. PaymentPlan unique is [campusId, code]
     -- and Discount unique is [campusId, name] (no nullable columns in either);

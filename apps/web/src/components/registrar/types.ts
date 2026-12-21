@@ -604,3 +604,21 @@ export const GRADE_LEVELS: Record<string, string[]> = {
 
 /** Basic Ed subjects live on WW/PT/QA (30/50/20); College on the final grade. */
 export const BASIC_ED_WEIGHTS = { WW: 30, PT: 50, QA: 20 } as const;
+
+/**
+ * Who may WRITE the registrar domain (item #14 C13/C12 — import, transferee
+ * evaluation; also 2A): enrollment movement, student import, academic setup.
+ * Mirrors the API's ENROLLMENT_WRITE / ACADEMIC_WRITE on
+ * apps/api/src/modules/{enrollment,academic}/*.controller.ts — PRINCIPAL and
+ * DEAN are read-only leadership there, so the UI must never offer them a
+ * mutation button that can only end in a 403.
+ */
+export const REGISTRAR_WRITE_ROLES: ReadonlyArray<string> = [
+  'SUPER_ADMIN',
+  'CAMPUS_ADMIN',
+  'REGISTRAR',
+];
+
+export function canWriteRegistrar(role: string | null | undefined): boolean {
+  return !!role && (REGISTRAR_WRITE_ROLES as ReadonlyArray<string>).includes(role);
+}

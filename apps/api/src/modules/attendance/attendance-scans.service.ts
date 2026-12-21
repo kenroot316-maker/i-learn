@@ -13,7 +13,7 @@ import { assertFeatureEnabled } from '../../common/feature-flags';
 import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
 import { scheduleEntries, today } from '../academic/academic.util';
-import { ScanDto, StaffScanDto } from './attendance.dto';
+import { RegisterCardDto, ScanDto, StaffScanDto } from './attendance.dto';
 import { ScanWindow, dedupKeyFor, judgeScan, windowFor } from './attendance-scan.util';
 
 type Tx = Prisma.TransactionClient;
@@ -104,6 +104,106 @@ class DedupRaceLost extends Error {
 export class AttendanceScansService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /* ------------------------------- NFC cards -------------------------------- */
+  /*
+   * The physical ID-card registry behind native NFC gate scanning (the
+   * Android app reads the card's hardware UID; browsers cannot reach NFC).
+   * Deliberately a LOOKUP layer only: resolve maps a UID onto a student and
+   * the caller submits it through the existing scan pipeline, so dedup,
+   * scan-windows, feature-flags and audit remain the single writers of
+   * attendance. cardUid is normalized uppercase on both write and read.
+   * Ported verbatim from the legacy attendance-scans.service.ts (item #14,
+   * C14) — same routes, same shapes, same honesty rules.
+   */
+
+  /**
+   * POST /attendance/cards — register or re-issue a card onto a student.
+   * Re-registering the same UID moves it to the new student (lost-card flow).
+   */
+  async registerCard(campusId: string, dto: RegisterCardDto) {
+    const cardUid = dto.cardUid.toUpperCase();
+    return withTenant(this.prisma, campusId, (tx) =>
+      tx.idCard.upsert({
+        where: { campusId_cardUid: { campusId, cardUid } },
+        create: {
+          campusId,
+          cardUid,
+          studentId: dto.studentId,
+          label: dto.label ?? null,
+        },
+        update: { studentId: dto.studentId, label: dto.label ?? null, active: true },
+        select: { id: true, cardUid: true, studentId: true, label: true, active: true },
+      }),
+    );
+  }
+
+  /** DELETE /attendance/cards/:id — revoke a lost card (the gate stops resolving it). */
+  async revokeCard(campusId: string, id: string) {
+    const result = await withTenant(this.prisma, campusId, (tx) =>
+      tx.idCard.updateMany({ where: { id, campusId }, data: { active: false } }),
+    );
+    if (result.count === 0) throw new NotFoundException('Card not found');
+    return { revoked: result.count };
+  }
+
+  /** GET /attendance/cards?query= — the registry, newest first, names joined. */
+  async listCards(campusId: string, query?: string) {
+    return withTenant(this.prisma, campusId, (tx) =>
+      tx.idCard.findMany({
+        where: query
+          ? {
+              OR: [
+                { cardUid: { contains: query, mode: 'insensitive' } },
+                { student: { person: { firstName: { contains: query, mode: 'insensitive' } } } },
+                { student: { person: { lastName: { contains: query, mode: 'insensitive' } } } },
+              ],
+            }
+          : undefined,
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+        select: {
+          id: true,
+          cardUid: true,
+          label: true,
+          active: true,
+          createdAt: true,
+          studentId: true,
+          student: { select: { person: { select: { firstName: true, lastName: true } } } },
+        },
+      }),
+    );
+  }
+
+  /**
+   * GET /attendance/cards/resolve/:cardUid — the gate lookup the native
+   * scanner calls after reading a card. Returns the identifiers the existing
+   * scan submission already accepts (studentName for the confirmation flash,
+   * lrn as the idValue). Unknown/revoked = 404, same honesty as the web.
+   */
+  async resolveCard(campusId: string, cardUid: string) {
+    const card = await withTenant(this.prisma, campusId, (tx) =>
+      tx.idCard.findFirst({
+        where: { cardUid: cardUid.toUpperCase(), campusId, active: true },
+        select: {
+          id: true,
+          studentId: true,
+          label: true,
+          student: {
+            select: { person: { select: { firstName: true, lastName: true } }, lrn: true },
+          },
+        },
+      }),
+    );
+    if (!card) throw new NotFoundException('Unknown card');
+    return {
+      cardId: card.id,
+      studentId: card.studentId,
+      studentName: `${card.student.person.firstName} ${card.student.person.lastName}`.trim(),
+      lrn: card.student.lrn,
+      label: card.label ?? null,
+    };
+  }
+
   /* ------------------------------ student + staff --------------------------- */
 
   /** POST /attendance/scan — one read of an ID at a station. */
@@ -136,8 +236,7 @@ export class AttendanceScansService {
         };
 
         // A closed session is a real answer, not an error: the operator needs
-        // to see why the badge was refused, and the refusal belongs in the
-        // ledger.
+        // to see why the badge was refused, and the refusal belongs in the ledger.
         if (session.status === SessionStatus.CLOSED) {
           return this.refuse(tx, campusId, ScanResult.CLOSED, base, common, dto.idValue, {});
         }

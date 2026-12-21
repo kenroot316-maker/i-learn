@@ -19,10 +19,24 @@ import {
   BatchEnrollDto,
   CandidatesDto,
   EnrollStudentDto,
+  ImportStudentsDto,
   ListDirectoryDto,
   ListEnrollmentsDto,
+  SaveTransfereeEvaluationDto,
   UpdateEnrollmentDto,
 } from './enrollment.dto';
+import { splitPersonName } from './enrollment.promote';
+import {
+  chunkImportRows,
+  describeImportStudent,
+  importDuplicateKey,
+  isImportRowError,
+  matchSectionByName,
+  MAX_IMPORT_ROWS,
+  parseStudentImportCsv,
+  validateStudentImportRow,
+  type ValidatedImportStudent,
+} from './enrollment.import-parser';
 
 type Tx = Prisma.TransactionClient;
 
@@ -36,10 +50,26 @@ interface SectionRow {
   academicYearId: string;
 }
 
+/** One import row as the report (and the wizard preview) sees it. */
+interface ImportReportRow {
+  row: number;
+  name: string;
+  ok: boolean;
+  error: string | null;
+  sectionName: string | null;
+}
+
+interface ImportCommitRow {
+  row: number;
+  student: ValidatedImportStudent;
+  section: { id: string; name: string };
+}
+
 /**
  * M3/M6 enrollment slice: assigning learners to sections, batch enrollment,
- * status movement, the registrar student directory, the 360° learner profile
- * and the DepEd SF1 (School Register) roster.
+ * status movement, the registrar student directory, the 360° learner profile,
+ * the DepEd SF1 (School Register) roster, bulk import (C13) and the
+ * transferee credit evaluation (C12).
  *
  * Tenant scoping: every statement runs inside withTenant() so RLS applies.
  * The 360° payload reuses the self-service payload builders in
@@ -322,6 +352,477 @@ export class EnrollmentService {
       created: result.created,
       skipped: result.skipped,
     };
+  }
+
+  /* ---------------------------- WP-E: bulk import --------------------------- */
+
+  /**
+   * Bulk student import (WP-E, item #14 C13) — parse → validate → resolve
+   * sections + duplicate guards → chunked commit. The grammar and the report
+   * shape are the legacy ones, verbatim; the two adaptations are named:
+   *
+   *  1. The movement ledger row now carries `enrollmentId` (this repo's
+   *     EnrollmentEvent has the column; the legacy one predates it).
+   *  2. Seat capacity is not checked per import row — the legacy behavior.
+   *     Bulk import is an onboarding act that fills a NEW year's sections;
+   *     the console's per-seat flows (create/batch/update) enforce capacity,
+   *     and registrar overrides exist there.
+   */
+  async importStudents(campusId: string, dto: ImportStudentsDto, caller: AuthUser) {
+    const parsed = parseStudentImportCsv(dto.csv);
+    if (parsed.missingColumns.length > 0) {
+      throw new BadRequestException(
+        `CSV header is missing required column(s): ${parsed.missingColumns.join(', ')}.`,
+      );
+    }
+    if (parsed.rows.length === 0) {
+      throw new BadRequestException(
+        'No data rows found — paste one learner per line (last_name, first_name, sex, birthdate, grade_level).',
+      );
+    }
+    if (parsed.rows.length > MAX_IMPORT_ROWS) {
+      throw new BadRequestException(
+        `Import is capped at ${MAX_IMPORT_ROWS} rows per run (got ${parsed.rows.length}). Split the file.`,
+      );
+    }
+
+    // Pass 1 — field-level validation (pure, no DB).
+    const outcomes = parsed.rows.map((row) => validateStudentImportRow(row));
+    const fieldValid = outcomes.filter(
+      (outcome): outcome is Extract<(typeof outcomes)[number], { ok: true }> => outcome.ok,
+    );
+
+    // Prep — academic year, its sections, and the identities already on the
+    // campus register that any row could collide with (same last+first+birthdate).
+    const prep = await withTenant(this.prisma, campusId, async (tx) => {
+      const year = await tx.academicYear.findFirst({
+        where: { id: dto.academicYearId, campusId },
+        select: { id: true, code: true },
+      });
+      if (!year) throw new NotFoundException('Academic year not found on this campus.');
+
+      const sections = await tx.section.findMany({
+        where: { academicYearId: year.id },
+        select: { id: true, name: true, gradeLevel: true },
+      });
+
+      if (dto.defaultSectionId && !sections.some((section) => section.id === dto.defaultSectionId)) {
+        throw new BadRequestException(
+          'The default section does not belong to the selected academic year.',
+        );
+      }
+
+      // Surnames narrow the query; the exact last+first+birthdate triple is
+      // matched in JS because Person.birthDate is nullable.
+      const surnames = [...new Set(fieldValid.map((o) => o.student.lastName.trim()))];
+      const existing = fieldValid.length
+        ? await tx.student.findMany({
+            where: {
+              campusId,
+              person: { OR: surnames.map((lastName) => ({ lastName })) },
+            },
+            select: {
+              person: { select: { lastName: true, firstName: true, birthDate: true } },
+            },
+          })
+        : [];
+      const existingKeys = new Set(
+        existing
+          .filter((row) => row.person.birthDate)
+          .map((row) =>
+            importDuplicateKey(
+              row.person.lastName,
+              row.person.firstName,
+              isoDay(row.person.birthDate as Date),
+            ),
+          ),
+      );
+      return { year, sections, existingKeys };
+    });
+
+    // Pass 2 — section resolution + duplicate guards, in memory.
+    const report: ImportReportRow[] = [];
+    const validRows: ImportCommitRow[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const outcome of outcomes) {
+      if (isImportRowError(outcome)) {
+        // Best-effort label from the raw cells — the row never validated.
+        const raw = parsed.rows[outcome.row - 1]?.values;
+        const name =
+          [(raw?.last_name ?? '').trim(), (raw?.first_name ?? '').trim()]
+            .filter(Boolean)
+            .join(', ') || `Row ${outcome.row}`;
+        report.push({ row: outcome.row, name, ok: false, error: outcome.error, sectionName: null });
+        continue;
+      }
+      const student = outcome.student;
+      const name = describeImportStudent(student);
+
+      const matched = student.sectionName
+        ? matchSectionByName(student.sectionName, prep.sections)
+        : null;
+      const section =
+        matched ??
+        (dto.defaultSectionId
+          ? prep.sections.find((s) => s.id === dto.defaultSectionId) ?? null
+          : null);
+      if (!section) {
+        report.push({
+          row: outcome.row,
+          name,
+          ok: false,
+          error: student.sectionName
+            ? `Section "${student.sectionName}" not found in SY ${prep.year.code} and no default section is set.`
+            : 'No section_name given and no default section is set.',
+          sectionName: student.sectionName,
+        });
+        continue;
+      }
+
+      const key = importDuplicateKey(student.lastName, student.firstName, student.birthdateIso);
+      if (prep.existingKeys.has(key)) {
+        report.push({
+          row: outcome.row,
+          name,
+          ok: false,
+          error: 'A learner with the same name and birthdate is already on this campus register.',
+          sectionName: section.name,
+        });
+        continue;
+      }
+      if (seenKeys.has(key)) {
+        report.push({
+          row: outcome.row,
+          name,
+          ok: false,
+          error: 'Duplicate line — the same learner appears earlier in this file.',
+          sectionName: section.name,
+        });
+        continue;
+      }
+      seenKeys.add(key);
+      validRows.push({ row: outcome.row, student, section });
+      report.push({ row: outcome.row, name, ok: true, error: null, sectionName: section.name });
+    }
+
+    const summary = {
+      total: parsed.rows.length,
+      valid: validRows.length,
+      invalid: report.length - validRows.length,
+    };
+    const failed = report
+      .filter((row) => !row.ok)
+      .map((row) => ({ row: row.row, error: row.error ?? '' }));
+
+    if (dto.dryRun) {
+      return {
+        dryRun: true,
+        academicYear: { id: prep.year.id, code: prep.year.code },
+        created: 0,
+        rows: report,
+        failed,
+        summary,
+      };
+    }
+
+    // Commit — one transaction per chunk (see chunkImportRows for why chunks,
+    // not one big transaction). A chunk that throws at the DB level is retried
+    // row-by-row so one culprit is reported instead of poisoning its 99
+    // neighbours; the chunk's failed attempt rolls back cleanly first.
+    let created = 0;
+    const commitFailed: Array<{ row: number; error: string }> = [];
+    const createOne = async (
+      tx: Tx,
+      item: ImportCommitRow,
+    ): Promise<void> => {
+      const person = await tx.person.create({
+        data: {
+          lastName: item.student.lastName,
+          firstName: item.student.firstName,
+          middleName: item.student.middleName,
+          sex: item.student.sex,
+          birthDate: item.student.birthDate,
+        },
+        select: { id: true },
+      });
+      // Student-number convention: Student carries no separate number column —
+      // the cuid id is the learner identifier and lrn stays null until DepEd
+      // assigns one (same as POST /students and the seed).
+      const studentRow = await tx.student.create({
+        data: { personId: person.id, campusId },
+        select: { id: true },
+      });
+      const enrollment = await tx.enrollment.create({
+        data: {
+          campusId,
+          studentId: studentRow.id,
+          sectionId: item.section.id,
+          academicYearId: prep.year.id,
+          status: EnrollmentStatus.ENROLLED,
+          source: 'IMPORT',
+        },
+        select: { id: true },
+      });
+      // Adaptation (named): this repo's EnrollmentEvent carries enrollmentId.
+      await tx.enrollmentEvent.create({
+        data: {
+          campusId,
+          enrollmentId: enrollment.id,
+          studentId: studentRow.id,
+          kind: 'IMPORTED',
+          actorId: caller.sub,
+          actorName: caller.name ?? caller.email,
+          meta: { sectionId: item.section.id, academicYearId: prep.year.id, row: item.row },
+        },
+      });
+      // Wave 6.2 (P0-2): a row that names a guardian leaves with a family —
+      // Guardian Person + GuardianStudent link created in the SAME transaction
+      // as the learner, so a June CSV import no longer produces a roster of
+      // unreachable parents. Deliberately NO User/login here: logins are an
+      // explicit, per-guardian act (POST /students/:id/guardians/:linkId/login),
+      // never a side effect of pasting a spreadsheet.
+      if (item.student.guardianName) {
+        await this.ensureImportGuardian(tx, campusId, person.id, studentRow.id, {
+          name: item.student.guardianName,
+          phone: item.student.guardianPhone,
+          relationship: item.student.guardianRelationship,
+        });
+      }
+    };
+
+    for (const chunk of chunkImportRows(validRows)) {
+      try {
+        await withTenant(this.prisma, campusId, async (tx) => {
+          for (const item of chunk) await createOne(tx, item);
+        });
+        created += chunk.length;
+      } catch {
+        for (const item of chunk) {
+          try {
+            await withTenant(this.prisma, campusId, (tx) => createOne(tx, item));
+            created += 1;
+          } catch (e) {
+            commitFailed.push({ row: item.row, error: (e as Error).message });
+          }
+        }
+      }
+    }
+
+    const allFailed = [...failed, ...commitFailed];
+    await this.record(campusId, caller, 'enrollment.import', 'Enrollment', null, {
+      academicYearCode: prep.year.code,
+      total: summary.total,
+      created,
+      failed: allFailed.length,
+      defaultSectionId: dto.defaultSectionId ?? null,
+    });
+
+    return {
+      dryRun: false,
+      academicYear: { id: prep.year.id, code: prep.year.code },
+      created,
+      rows: report.map((row) =>
+        commitFailed.some((failure) => failure.row === row.row)
+          ? {
+              ...row,
+              ok: false,
+              error:
+                commitFailed.find((failure) => failure.row === row.row)?.error ??
+                'Database write failed.',
+            }
+          : row,
+      ),
+      failed: allFailed,
+      summary,
+    };
+  }
+
+  /**
+   * The import's family half (Wave 6.2): find-or-create the guardian Person
+   * (matched case-insensitively on name, narrowed by phone when given), then
+   * the campus Guardian, then the GuardianStudent link. Relationship falls
+   * back to GUARDIAN — the import columns are optional, not graded.
+   */
+  private async ensureImportGuardian(
+    tx: Tx,
+    campusId: string,
+    studentPersonId: string,
+    studentId: string,
+    guardian: { name: string; phone: string | null; relationship: string | null },
+  ): Promise<void> {
+    const { firstName, lastName } = splitPersonName(guardian.name);
+    const phone = guardian.phone;
+
+    const matches = await tx.person.findMany({
+      where: {
+        id: { not: studentPersonId },
+        lastName: { equals: lastName, mode: 'insensitive' },
+        firstName: { equals: firstName, mode: 'insensitive' },
+        ...(phone ? { phone } : {}),
+      },
+      select: { id: true },
+      take: 2,
+    });
+    const person =
+      matches[0] ??
+      (await tx.person.create({
+        data: { firstName, lastName, phone },
+        select: { id: true },
+      }));
+
+    let guardianRow = await tx.guardian.findFirst({
+      where: { personId: person.id, campusId },
+      select: { id: true },
+    });
+    if (!guardianRow) {
+      guardianRow = await tx.guardian.create({
+        data: { personId: person.id, campusId },
+        select: { id: true },
+      });
+    }
+
+    const relationship = guardian.relationship?.trim() || 'GUARDIAN';
+    const link = await tx.guardianStudent.findUnique({
+      where: { guardianId_studentId: { guardianId: guardianRow.id, studentId } },
+      select: { guardianId: true },
+    });
+    if (!link) {
+      await tx.guardianStudent.create({
+        data: { guardianId: guardianRow.id, studentId, relationship },
+      });
+    }
+  }
+
+  /* --------------------- C12: transferee credit evaluation ------------------- */
+
+  /**
+   * GET /enrollment/students/:id/transferee-evaluation — the registrar's
+   * credit-evaluation sheet for one transferee, with its subject lines.
+   * NET-NEW (item #14, C12): the legacy repo noted the feature absent and
+   * this repo had no code either; the design is the honest minimum — one
+   * sheet per learner (edited in place, not stacked), credit lines replaced
+   * wholesale per save, and the COMPLETED signature stamped server-side.
+   */
+  async transfereeEvaluation(campusId: string, studentId: string) {
+    return withTenant(this.prisma, campusId, async (tx) => {
+      const student = await tx.student.findUnique({
+        where: { id: studentId },
+        select: { id: true, person: { select: { firstName: true, lastName: true } } },
+      });
+      if (!student) throw new NotFoundException('Student not found');
+
+      const evaluation = await tx.transfereeEvaluation.findUnique({
+        where: { campusId_studentId: { campusId, studentId } },
+        include: {
+          evaluatedBy: { select: { name: true } },
+          credits: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+      if (!evaluation) return { evaluation: null };
+
+      return {
+        evaluation: {
+          id: evaluation.id,
+          previousSchool: evaluation.previousSchool,
+          status: evaluation.status,
+          notes: evaluation.notes,
+          evaluatedByName: evaluation.evaluatedBy?.name ?? null,
+          evaluatedAt: evaluation.evaluatedAt,
+          updatedAt: evaluation.updatedAt,
+          credits: evaluation.credits.map((credit) => ({
+            id: credit.id,
+            subjectName: credit.subjectName,
+            gradeLevel: credit.gradeLevel,
+            grade: credit.grade,
+            units: credit.units,
+            credited: credit.credited,
+            note: credit.note,
+          })),
+        },
+      };
+    });
+  }
+
+  /**
+   * POST /enrollment/students/:id/transferee-evaluation — save (upsert) the
+   * whole sheet. The registrar submits the evaluation as one document; credit
+   * lines are replaced wholesale inside the same tenant transaction so a
+   * partial save can never half-exist. COMPLETED stamps the signature
+   * (evaluatedBy/evaluatedAt); PENDING clears it — a sheet back in draft is
+   * not a signed sheet, and the record must not claim otherwise.
+   */
+  async saveTransfereeEvaluation(
+    campusId: string,
+    studentId: string,
+    dto: SaveTransfereeEvaluationDto,
+    caller: AuthUser,
+  ) {
+    const result = await withTenant(this.prisma, campusId, async (tx) => {
+      const student = await tx.student.findUnique({
+        where: { id: studentId },
+        select: { id: true },
+      });
+      if (!student) throw new NotFoundException('Student not found');
+
+      const completed = dto.status === 'COMPLETED';
+      const evaluation = await tx.transfereeEvaluation.upsert({
+        where: { campusId_studentId: { campusId, studentId } },
+        create: {
+          campusId,
+          studentId,
+          previousSchool: dto.previousSchool,
+          status: dto.status,
+          notes: dto.notes ?? null,
+          evaluatedById: completed ? caller.sub : null,
+          evaluatedAt: completed ? new Date() : null,
+        },
+        update: {
+          previousSchool: dto.previousSchool,
+          status: dto.status,
+          notes: dto.notes ?? null,
+          evaluatedById: completed ? caller.sub : null,
+          evaluatedAt: completed ? new Date() : null,
+        },
+        select: { id: true, status: true },
+      });
+
+      // The sheet is one document: replace its lines wholesale. Any partial
+      // save would otherwise read as an evaluation the registrar never signed.
+      await tx.transfereeCredit.deleteMany({ where: { evaluationId: evaluation.id } });
+      if (dto.credits.length > 0) {
+        await tx.transfereeCredit.createMany({
+          data: dto.credits.map((credit) => ({
+            campusId,
+            evaluationId: evaluation.id,
+            subjectName: credit.subjectName,
+            gradeLevel: credit.gradeLevel ?? null,
+            grade: credit.grade ?? null,
+            units: credit.units ?? null,
+            credited: credit.credited ?? false,
+            note: credit.note ?? null,
+          })),
+        });
+      }
+
+      return { id: evaluation.id, status: evaluation.status };
+    });
+
+    await this.record(
+      campusId,
+      caller,
+      'enrollment.transferee_evaluation_saved',
+      'TransfereeEvaluation',
+      result.id,
+      {
+        studentId,
+        status: result.status,
+        previousSchool: dto.previousSchool,
+        creditLines: dto.credits.length,
+        creditedLines: dto.credits.filter((credit) => credit.credited).length,
+      },
+    );
+    return result;
   }
 
   async update(campusId: string, id: string, dto: UpdateEnrollmentDto, caller: AuthUser) {
