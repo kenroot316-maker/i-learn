@@ -65,6 +65,10 @@ export const ROUTES = [
   ['/admin/network', 'superadmin'],
   // Item #10 parity: the multi-org console is a network-owner view.
   ['/admin/organizations', 'superadmin'],
+  // Item #9 parity: the cross-campus learner directory + transfer console and
+  // the §5.5 operations comparison — both SUPER_ADMIN-only, the API 403s the rest.
+  ['/admin/learners', 'superadmin'],
+  ['/admin/network-overview', 'superadmin'],
   ['/admin/campuses', 'admin'],
   ['/admin/elections', 'admin'],
   ['/admin/elections', 'superadmin'],

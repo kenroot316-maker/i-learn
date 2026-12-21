@@ -7,9 +7,11 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { Role } from '@prisma/client';
+import { Response } from 'express';
 import { requireTenantCampusId } from '../../common/tenant-context';
 import { AuthUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -29,6 +31,7 @@ import {
   UpdateSectionDto,
 } from './academic.dto';
 import { AcademicService } from './academic.service';
+import { CampusPulseService } from './campus-pulse';
 
 /** Registrar + read-only academic leadership (PRINCIPAL / DEAN) + faculty. */
 const ACADEMIC_READ: Role[] = [
@@ -49,13 +52,39 @@ const ACADEMIC_WRITE: Role[] = [Role.SUPER_ADMIN, Role.CAMPUS_ADMIN, Role.REGIST
 @Controller('academic')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class AcademicController {
-  constructor(private readonly academic: AcademicService) {}
+  constructor(
+    private readonly academic: AcademicService,
+    private readonly pulse: CampusPulseService,
+  ) {}
 
   /** Registrar overview: enrollment counts per level + attendance for a day. */
   @Get('overview')
   @Roles(...ACADEMIC_READ)
   overview(@Query() query: OverviewQueryDto) {
     return this.academic.overview(requireTenantCampusId(), query.date);
+  }
+
+  /**
+   * Campus Pulse — the one-screen leadership aggregate (M14-lite): enrollment
+   * health, the attendance trend, the collection trend and the DepEd final-
+   * grade distribution, plus the accreditor-pack CSV twin.
+   */
+  @Get('campus-pulse')
+  @Roles(...ACADEMIC_READ)
+  campusPulse() {
+    return this.pulse.pulse(requireTenantCampusId());
+  }
+
+  /** The same aggregate as the sectioned accreditor-pack CSV download. */
+  @Get('campus-pulse.csv')
+  @Roles(...ACADEMIC_READ)
+  async campusPulseCsv(@Res({ passthrough: true }) res: Response) {
+    const context = await this.pulse.csv(requireTenantCampusId());
+    res.set({
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${context.filename}"`,
+    });
+    return context.body;
   }
 
   /* ---------------------------- academic years ----------------------------- */

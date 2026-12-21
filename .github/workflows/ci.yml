@@ -346,6 +346,12 @@ jobs:
       - name: Verify network and tenancy administration
         run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-tenancy.mjs
 
+      # Item #9 (A6/A7) moves the seeded learner Maria hr-main -> hr-north, so it
+      # runs AFTER network-tenancy (whose org/campus fixtures must stay seeded)
+      # and BEFORE the restore step, which reseeds either way.
+      - name: Run network overview, learner directory, and campus transfer matrix
+        run: npm run db:seed --workspace apps/api && node scripts/db/apply-rls.mjs && node scripts/verify/network-learners.mjs
+
       - name: Restore a clean seeded CI fixture after destructive verification
         if: always()
         run: |

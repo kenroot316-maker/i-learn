@@ -13,7 +13,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { Prisma, Role } from '@prisma/client';
+import { EnrollmentStatus, Prisma, Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { ROLE_KEYS } from '@aass/shared';
 import { Transform, Type } from 'class-transformer';
@@ -30,11 +30,22 @@ import {
 } from 'class-validator';
 import { PrismaService } from '../../common/prisma.service';
 import { tenantStorage } from '../../common/tenant-context';
+import { withTenant } from '../../common/with-tenant';
 import { AuthUser } from '../auth/jwt-auth.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import {
+  NETWORK_LEARNER_LIMIT,
+  NETWORK_LEARNER_PER_CAMPUS_LIMIT,
+  type LearnerTransferResult,
+  type NetworkLearnerRow,
+  learnerRefusalFromDbCode,
+  learnerRefusalMessage,
+  toNetworkLearnerRow,
+} from './users.network-learners';
 import { explicitPasswordError, generatePassword } from './passwords';
 
 const NETWORK_ROLES: readonly Role[] = [Role.SUPER_ADMIN, Role.HR_OFFICER];
@@ -134,6 +145,37 @@ export class UpdateUserDto {
   active?: boolean;
 }
 
+/** Filters for GET /users/network/learners — the cross-campus directory. */
+export class NetworkLearnerQueryDto {
+  /** Matches learner name (first/middle/last) or LRN (case-insensitive contains). */
+  @IsOptional()
+  @IsString()
+  q?: string;
+
+  /** Narrow to one campus; omitted = every campus in the caller's organization. */
+  @IsOptional()
+  @IsString()
+  campusId?: string;
+
+  /** Section grade level of the latest enrollment (e.g. "G7", "1st Year"). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  grade?: string;
+
+  /** Latest-enrollment status filter. */
+  @IsOptional()
+  @IsIn(Object.values(EnrollmentStatus) as string[])
+  status?: EnrollmentStatus;
+}
+
+export class TransferLearnerDto {
+  /** Destination campus — must exist and belong to the caller's organization. */
+  @IsString()
+  @IsNotEmpty()
+  targetCampusId!: string;
+}
+
 interface UserRow {
   id: string;
   email: string;
@@ -156,11 +198,12 @@ interface PasswordResetResult {
 }
 
 /**
- * User directory & account management (M2 slice). User/Campus carry no RLS
- * policies — visibility is enforced here: SUPER_ADMIN and HR_OFFICER see the
- * whole network; CAMPUS_ADMIN is restricted to their own campus. Password
- * hashes never leave this module; a generated password is returned once, in
- * the response that issued it, and never again.
+ * User directory & account management (M2 slice) plus the cross-campus
+ * learner directory and transfer (item #9). Visibility is enforced here:
+ * SUPER_ADMIN and HR_OFFICER see the whole network; CAMPUS_ADMIN is
+ * restricted to their own campus. Password hashes never leave this module; a
+ * generated password is returned once, in the response that issued it, and
+ * never again.
  */
 @Controller('users')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -168,6 +211,7 @@ export class UsersController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   @Get()
@@ -451,6 +495,234 @@ export class UsersController {
     return explicit === undefined ? { generatedPassword: password } : {};
   }
 
+  /* --------------------- cross-campus learner directory -------------------- */
+
+  /**
+   * GET /users/network/learners (item #9) — where is this learner enrolled
+   * network-wide. SUPER_ADMIN only. Each campus is probed inside its own RLS
+   * tenant session (Student is fail-closed, so a tenant-less scan sees
+   * nothing); the per-campus slice is capped and the merged, filtered,
+   * name-sorted result is capped again at the directory ceiling.
+   */
+  @Get('network/learners')
+  @Roles(Role.SUPER_ADMIN)
+  async listNetworkLearners(
+    @Query() query: NetworkLearnerQueryDto,
+    @Req() req: { user: AuthUser },
+  ): Promise<NetworkLearnerRow[]> {
+    const campuses = await this.networkCampuses(req.user.sub, query.campusId);
+    const q = query.q?.trim();
+
+    const perCampus = await Promise.all(
+      campuses.map((campus) =>
+        withTenant(this.prisma, campus.id, async (tx) => {
+          const students = await tx.student.findMany({
+            where: {
+              ...(q
+                ? {
+                    OR: [
+                      {
+                        person: {
+                          OR: [
+                            { firstName: { contains: q, mode: 'insensitive' } },
+                            { middleName: { contains: q, mode: 'insensitive' } },
+                            { lastName: { contains: q, mode: 'insensitive' } },
+                          ],
+                        },
+                      },
+                      { lrn: { contains: q, mode: 'insensitive' } },
+                    ],
+                  }
+                : {}),
+              // Grade narrows on any enrollment; the folded row below then
+              // reports the LATEST enrollment, which is what the UI shows.
+              ...(query.grade
+                ? { enrollments: { some: { section: { gradeLevel: query.grade } } } }
+                : {}),
+            },
+            select: this.learnerRowSelect(),
+            orderBy: { createdAt: 'asc' },
+            take: NETWORK_LEARNER_PER_CAMPUS_LIMIT,
+          });
+          return students.map((row) =>
+            toNetworkLearnerRow({
+              ...row,
+              campusName: campus.name,
+              enrollments: [...row.enrollments].sort(
+                (a, b) =>
+                  (b.academicYear?.startsAt.getTime() ?? 0) -
+                  (a.academicYear?.startsAt.getTime() ?? 0),
+              ),
+            }),
+          );
+        }),
+      ),
+    );
+
+    return perCampus
+      .flat()
+      .filter((row) => !query.status || row.enrollmentStatus === query.status)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, NETWORK_LEARNER_LIMIT);
+  }
+
+  /**
+   * Cross-campus learner transfer (item #9) — SUPER_ADMIN only, the
+   * learner-side twin of the network office's staff moves. Guards, in order:
+   *  1. Target campus exists and belongs to the caller's organization (an
+   *     unscoped network account may move within any org's campus — the same
+   *     rule validateCampusSelection applies to switching).
+   *  2. The learner exists and is not already on the target campus.
+   *  3. Active enrollments are CLOSED first — they are marked TRANSFERRED_OUT
+   *     (never deleted; history stays on the old campus's sections) inside the
+   *     source campus's tenant scope.
+   *  4. The Student row itself moves via the narrowly-scoped SECURITY DEFINER
+   *     function aass_network_transfer_student — Student's fail-closed RLS
+   *     policy makes a cross-campus rewrite impossible for any session GUC, and
+   *     scripts/db/003-network-learner-transfer.sql documents why this one
+   *     audited function is the sanctioned door. It re-validates campus,
+   *     organization, and same-campus guards inside the database.
+   *  5. The learner's own portal login (a STUDENT-role User) follows them.
+   *     Guardian logins deliberately stay — a parent may have children on both
+   *     campuses, and one child's move must not rewrite the parent's tenant.
+   *
+   * Everything is audited once, with before/after campus ids and the number of
+   * closed enrollments.
+   */
+  @Post('network/learners/:id/transfer')
+  @Roles(Role.SUPER_ADMIN)
+  async transferNetworkLearner(
+    @Param('id') id: string,
+    @Body() dto: TransferLearnerDto,
+    @Req() req: { user: AuthUser },
+  ): Promise<LearnerTransferResult> {
+    const caller = req.user;
+    const me = await this.prisma.user.findUnique({
+      where: { id: caller.sub },
+      select: { organizationId: true },
+    });
+
+    const target = await this.prisma.campus.findUnique({
+      where: { id: dto.targetCampusId },
+      select: { id: true, name: true, organizationId: true },
+    });
+    if (!target) {
+      throw new BadRequestException(learnerRefusalMessage('campus_not_found'));
+    }
+    if (me?.organizationId && target.organizationId !== me.organizationId) {
+      throw new ForbiddenException(learnerRefusalMessage('cross_organization'));
+    }
+
+    const learner = await this.findNetworkLearner(caller.sub, id);
+    if (!learner) {
+      throw new NotFoundException(learnerRefusalMessage('learner_not_found'));
+    }
+    if (learner.campusId === dto.targetCampusId) {
+      throw new BadRequestException(learnerRefusalMessage('same_campus'));
+    }
+
+    // 3. Close active enrollments under the source campus's tenant scope.
+    let closedEnrollments = 0;
+    if (learner.activeEnrollments > 0) {
+      closedEnrollments = await withTenant(this.prisma, learner.campusId, (tx) =>
+        tx.enrollment
+          .updateMany({
+            where: { studentId: id, status: EnrollmentStatus.ENROLLED },
+            data: { status: EnrollmentStatus.TRANSFERRED_OUT },
+          })
+          .then((r) => r.count),
+      );
+    }
+
+    // 4. The cross-campus row move. RLS cannot express it (see the SQL file);
+    // map the function's refusal codes to honest HTTP responses.
+    try {
+      await this.prisma.$queryRaw`SELECT aass_network_transfer_student(${id}::text, ${dto.targetCampusId}::text)`;
+    } catch (e) {
+      const raw = String((e as { message?: string }).message ?? '');
+      const code = (['learner_not_found', 'same_campus', 'campus_not_found', 'cross_organization'].find(
+        (c) => raw.includes(c),
+      ) ?? '') as
+        | 'learner_not_found'
+        | 'same_campus'
+        | 'campus_not_found'
+        | 'cross_organization'
+        | '';
+      if (code) {
+        throw new BadRequestException(learnerRefusalMessage(learnerRefusalFromDbCode(code)));
+      }
+      throw e;
+    }
+
+    // 5. The learner's own login follows the record (STUDENT-role users only).
+    if (learner.userId) {
+      const login = await this.prisma.user.findUnique({
+        where: { id: learner.userId },
+        select: { id: true, role: true, campusId: true },
+      });
+      if (login && login.role === Role.STUDENT && login.campusId !== dto.targetCampusId) {
+        // User RLS admits this tenant-less write (the same mechanics the
+        // account moves rely on) — the moved row lands on the destination.
+        await this.prisma.user.update({
+          where: { id: login.id },
+          data: { campusId: dto.targetCampusId },
+        });
+      }
+    }
+
+    await this.audit.write({
+      campusId: dto.targetCampusId,
+      userId: caller.sub,
+      actorName: caller.name ?? caller.email,
+      action: 'student.transferred',
+      entity: 'Student',
+      entityId: id,
+      meta: {
+        before: { campusId: learner.campusId },
+        after: { campusId: dto.targetCampusId },
+        studentName: learner.name,
+        lrn: learner.lrn,
+        toCampusName: target.name,
+        closedEnrollments,
+      },
+    });
+
+    // One tolerant fan-out to the learner's login on the DESTINATION campus, so
+    // the bell is there after their next sign-in.
+    if (learner.userId) {
+      await this.notifications.emit(
+        dto.targetCampusId,
+        [learner.userId],
+        {
+          type: 'ACCOUNT_TRANSFERRED',
+          title: `Your learner record was moved to ${target.name}`,
+          body: 'Sign out and back in if anything still shows your previous campus.',
+          link: null,
+        },
+      );
+    }
+
+    const row = await withTenant(this.prisma, dto.targetCampusId, (tx) =>
+      tx.student.findUniqueOrThrow({
+        where: { id },
+        select: this.learnerRowSelect(),
+      }),
+    );
+
+    return {
+      learner: toNetworkLearnerRow({
+        ...row,
+        campusName: target.name,
+        enrollments: [...row.enrollments].sort(
+          (a, b) =>
+            (b.academicYear?.startsAt.getTime() ?? 0) -
+            (a.academicYear?.startsAt.getTime() ?? 0),
+        ),
+      }),
+      closedEnrollments,
+    };
+  }
+
   /* ------------------------------- helpers -------------------------------- */
 
   private ownCampus(caller: AuthUser): string {
@@ -505,5 +777,98 @@ export class UsersController {
       active: row.active,
       createdAt: row.createdAt,
     };
+  }
+
+  /**
+   * The campuses the caller's learner surface may touch. Organization-clamped
+   * like the users directory; campusId narrows further (and a foreign-campus
+   * request simply yields an empty list rather than a leak).
+   */
+  private async networkCampuses(
+    callerId: string,
+    campusId?: string,
+  ): Promise<Array<{ id: string; name: string }>> {
+    const me = await this.prisma.user.findUnique({
+      where: { id: callerId },
+      select: { organizationId: true },
+    });
+    return this.prisma.campus.findMany({
+      where: {
+        ...(me?.organizationId ? { organizationId: me.organizationId } : {}),
+        ...(campusId ? { id: campusId } : {}),
+      },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  /** Shared select for a learner row + its foldable enrollment history. */
+  private learnerRowSelect() {
+    return {
+      id: true,
+      lrn: true,
+      status: true,
+      userId: true,
+      campusId: true,
+      person: { select: { firstName: true, middleName: true, lastName: true } },
+      enrollments: {
+        select: {
+          status: true,
+          section: { select: { name: true, gradeLevel: true, levelType: true } },
+          academicYear: { select: { code: true, startsAt: true } },
+        },
+        take: 8,
+      },
+    };
+  }
+
+  /**
+   * Locates ONE learner across the caller's campuses. Student is fail-closed
+   * under RLS, so the row is found by probing each campus inside its own
+   * tenant scope — two short transactions on this network — and the probe also
+   * returns the active-enrollment count the transfer needs from the SOURCE
+   * campus.
+   */
+  private async findNetworkLearner(
+    callerId: string,
+    studentId: string,
+  ): Promise<{
+    campusId: string;
+    userId: string | null;
+    lrn: string | null;
+    name: string;
+    activeEnrollments: number;
+  } | null> {
+    const campuses = await this.networkCampuses(callerId);
+    for (const campus of campuses) {
+      const found = await withTenant(this.prisma, campus.id, async (tx) => {
+        const row = await tx.student.findUnique({
+          where: { id: studentId },
+          select: {
+            campusId: true,
+            userId: true,
+            lrn: true,
+            person: { select: { firstName: true, middleName: true, lastName: true } },
+            enrollments: {
+              where: { status: EnrollmentStatus.ENROLLED },
+              select: { id: true },
+            },
+          },
+        });
+        if (!row) return null;
+        return {
+          campusId: row.campusId,
+          userId: row.userId,
+          lrn: row.lrn,
+          name: [row.person.firstName, row.person.middleName, row.person.lastName]
+            .filter((part) => !!part && part.trim().length > 0)
+            .map((part) => part!.trim())
+            .join(' '),
+          activeEnrollments: row.enrollments.length,
+        };
+      });
+      if (found) return found;
+    }
+    return null;
   }
 }
