@@ -303,6 +303,16 @@ function UserMenu() {
         </div>
         <div className="p-1.5">
           <Link
+            href="/settings"
+            onClick={() =>
+              (document.activeElement as HTMLElement)?.closest('details')?.removeAttribute('open')
+            }
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-surface"
+          >
+            <Icon name="gear" className="h-4 w-4" />
+            Settings
+          </Link>
+          <Link
             href="/account"
             onClick={() =>
               (document.activeElement as HTMLElement)?.closest('details')?.removeAttribute('open')
