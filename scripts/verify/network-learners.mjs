@@ -421,7 +421,7 @@ async function main() {
 
   // The sanctioned door re-validates INSIDE the database — direct calls to the
   // SECURITY DEFINER function answer the same refusals the API does.
-  const pedroId = sqlAsApp(hrNorth, `select id from "Student" where "lastName" = 'Ramos' limit 1;`);
+  const pedroId = sqlAsApp(hrNorth, `select s.id from "Student" s join "Person" p on p.id = s."personId" where p."lastName" = 'Ramos' limit 1;`);
   const sameCampusDb = sqlExpectFailure(hrNorth, `select aass_network_transfer_student('${pedroId}', '${hrNorth}');`);
   check('the SQL function itself refuses a same-campus move', sameCampusDb.failed && sameCampusDb.text.includes('same_campus'), sameCampusDb.text.slice(0, 200));
   const crossOrgDb = sqlExpectFailure(hrNorth, `select aass_network_transfer_student('${pedroId}', '${campus2Resolved}');`);
