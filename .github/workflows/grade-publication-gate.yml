@@ -1,0 +1,172 @@
+name: Grade Publication Gate QA
+
+on:
+  push:
+    branches:
+      - fix/student-grade-publication-gate
+  pull_request:
+    branches:
+      - test/11-role-tenant-qa
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grade-publication-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  grade-publication-gate:
+    name: Academic grading and student/guardian publication verification
+    runs-on: [self-hosted, Linux, X64, sfc-laptop-backend]
+    timeout-minutes: 45
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ilearn_grade_gate?schema=public
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGDATABASE: ilearn_grade_gate
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      API_BASE: http://127.0.0.1:4000/v1
+      UPLOAD_DIR: /tmp/ilearn-grade-gate-uploads
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build shared workspace
+        run: node scripts/build-shared.js
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Run API unit tests
+        run: npm run test --workspace apps/api -- --runInBand
+
+      - name: Build the API
+        run: npm run build --workspace apps/api
+
+      - name: Install user-space PostgreSQL 17 binaries
+        run: python3 -m pip install --disable-pip-version-check --no-warn-script-location --break-system-packages --target "$RUNNER_TEMP/celerp-postgres-python" celerp-postgres==17.10.0
+
+      - name: Initialize disposable PostgreSQL 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$RUNNER_TEMP/celerp-postgres-python${PYTHONPATH:+:$PYTHONPATH}"
+          PG_BIN_DIR="$(python3 -c 'from celerp_postgres import bin_dir; print(bin_dir())')"
+          PG_INSTALL_DIR="$(dirname "$PG_BIN_DIR")"
+          export LD_LIBRARY_PATH="$PG_INSTALL_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          DATA_DIR="$RUNNER_TEMP/ilearn-grade-gate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "$PG_BIN_DIR/initdb" --pgdata="$DATA_DIR" --username=postgres --auth-local=trust --auth-host=trust --encoding=UTF8 --locale-provider=libc --no-sync
+          "$PG_BIN_DIR/pg_ctl" --pgdata="$DATA_DIR" --log="$RUNNER_TEMP/ilearn-grade-gate-postgres-$GITHUB_RUN_ID.log" --options="-c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=80 -c shared_buffers=128MB" --wait start
+          "$PG_BIN_DIR/createdb" --host=127.0.0.1 --port=5432 --username=postgres "$PGDATABASE"
+          "$PG_BIN_DIR/pg_isready" --host=127.0.0.1 --port=5432 --username=postgres --dbname="$PGDATABASE"
+          {
+            echo "PG_BIN_DIR=$PG_BIN_DIR"
+            echo "PG_INSTALL_DIR=$PG_INSTALL_DIR"
+            echo "PGDATA=$DATA_DIR"
+            echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
+          } >> "$GITHUB_ENV"
+          echo "$PG_BIN_DIR" >> "$GITHUB_PATH"
+
+      - name: Prepare isolated database schema
+        run: npm run db:push --workspace apps/api
+
+      - name: Seed synthetic campus and role identities
+        run: npm run db:seed --workspace apps/api
+
+      - name: Create least-privilege runtime database role
+        run: |
+          psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aass_app') THEN
+              CREATE ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+                NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            END IF;
+          END $$;
+          ALTER ROLE aass_app LOGIN PASSWORD 'aass_app_pw'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+          GRANT CONNECT ON DATABASE ilearn_grade_gate TO aass_app;
+          GRANT USAGE ON SCHEMA public TO aass_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO aass_app;
+          GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO aass_app;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO aass_app;
+          SQL
+
+      - name: Apply tenant RLS policies
+        run: node scripts/db/apply-rls.mjs --dry-run && node scripts/db/apply-rls.mjs
+
+      - name: Start API with non-owner RLS enforcement
+        env:
+          NODE_ENV: production
+          PORT: "4000"
+          DATABASE_URL: postgresql://aass_app:aass_app_pw@127.0.0.1:5432/ilearn_grade_gate?schema=public
+          JWT_SECRET: ci-only-grade-gate-jwt-secret-never-used-in-deployments
+          MEDIA_SIGNING_SECRET: ci-only-grade-gate-media-secret-never-used-in-deployments
+          ADMISSIONS_IP_SECRET: ci-only-grade-gate-admissions-secret-never-used-in-deployments
+          CORS_ORIGIN: http://localhost:3000
+          PAYMENTS_MOCK: "true"
+          STORAGE_DRIVER: disk
+          UPLOAD_DIR: /tmp/ilearn-grade-gate-uploads
+        run: |
+          set -euo pipefail
+          mkdir -p "$UPLOAD_DIR"
+          npm run start --workspace apps/api > /tmp/ilearn-grade-gate-api.log 2>&1 &
+          echo $! > /tmp/ilearn-grade-gate-api.pid
+          API_PID="$(cat /tmp/ilearn-grade-gate-api.pid)"
+          for attempt in $(seq 1 45); do
+            if curl --connect-timeout 2 --max-time 5 --fail --silent --show-error http://127.0.0.1:4000/v1/health/ready; then
+              echo
+              echo "API readiness succeeded on attempt $attempt."
+              exit 0
+            fi
+            if ! kill -0 "$API_PID" 2>/dev/null; then
+              echo "API process exited before readiness became healthy."
+              break
+            fi
+            sleep 2
+          done
+          echo "API readiness did not succeed within the bounded startup window."
+          tail -n 300 /tmp/ilearn-grade-gate-api.log || true
+          exit 1
+
+      - name: Verify review, lock, student/guardian release and approved unlock
+        run: node scripts/verify/academic-grading.mjs
+
+      - name: Print API and PostgreSQL diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          for file in /tmp/ilearn-grade-gate-api.log "$RUNNER_TEMP/ilearn-grade-gate-postgres-$GITHUB_RUN_ID.log"; do
+            if [ -f "$file" ]; then
+              echo "===== $file ====="
+              tail -n 300 "$file" || true
+            fi
+          done
+
+      - name: Stop API and disposable PostgreSQL
+        if: always()
+        shell: bash
+        run: |
+          if [ -f /tmp/ilearn-grade-gate-api.pid ]; then
+            kill "$(cat /tmp/ilearn-grade-gate-api.pid)" 2>/dev/null || true
+          fi
+          if [ -n "${PGDATA:-}" ] && [ -n "${PG_BIN_DIR:-}" ] && [ -x "$PG_BIN_DIR/pg_ctl" ]; then
+            "$PG_BIN_DIR/pg_ctl" --pgdata="$PGDATA" --mode=fast --wait stop || true
+          fi

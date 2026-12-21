@@ -9,7 +9,7 @@ import {
   StatCard, TBody, TD, TH, THead, TR, Table, TableWrap,
 } from '@/components/ui';
 import { api } from '@/lib/api';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatPesoCompact } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import {
   entityTone, LEVEL_LABELS, shortRole,
@@ -69,6 +69,29 @@ interface ElectionSetupSnapshot {
   id: string;
 }
 
+interface NetworkCampusMetric {
+  id: string;
+  name: string;
+  slug: string;
+  levelTypes: string[];
+  academicYear: { id: string; code: string } | null;
+  enrolled: number;
+  capacity: number;
+  fillPct: number;
+  assessedTotal: number;
+  collectedTotal: number;
+  collectionRatePct: number;
+  attendanceMarks: number;
+  attendanceRatePct: number | null;
+  atRiskCount: number;
+}
+
+interface NetworkSnapshot {
+  generatedAt: string;
+  campuses: NetworkCampusMetric[];
+  totals: NetworkCampusMetric;
+}
+
 /** /admin — visual network command center using the existing live API data. */
 export default function AdminOverviewPage() {
   const { campuses, user, activeCampus, faithEnabled, hasFeature } = useSession();
@@ -77,6 +100,8 @@ export default function AdminOverviewPage() {
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [academicSetup, setAcademicSetup] = useState<AcademicSetupSnapshot | null>(null);
   const [electionCount, setElectionCount] = useState<number | null>(null);
+  const [networkSnapshot, setNetworkSnapshot] = useState<NetworkSnapshot | null>(null);
+  const [networkError, setNetworkError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
@@ -87,6 +112,8 @@ export default function AdminOverviewPage() {
       setLoading(true);
       setAcademicSetup(null);
       setElectionCount(null);
+      setNetworkSnapshot(null);
+      setNetworkError(null);
       try {
         const [userRows, announcementRows, auditRows] = await Promise.all([
           api<UserRow[]>('/users'),
@@ -99,18 +126,21 @@ export default function AdminOverviewPage() {
         setAudit(auditRows);
         setError(null);
 
-        // The launch checklist is tenant-specific. Refresh it whenever the
-        // network administrator switches the active campus; optional reads
-        // must not take down the core dashboard if a module is unavailable.
-        if (user?.role === 'SUPER_ADMIN' && activeCampus) {
-          const [academicResult, electionResult] = await Promise.allSettled([
-            api<AcademicSetupSnapshot>('/academic/overview'),
-            hasFeature('elections')
+        // Network metrics are a separate read-only endpoint with its own
+        // SUPER_ADMIN guard. The academic checklist stays scoped to the active
+        // campus; optional reads never take down the core dashboard.
+        if (user?.role === 'SUPER_ADMIN') {
+          const [networkResult, academicResult, electionResult] = await Promise.allSettled([
+            api<NetworkSnapshot>('/network/summary'),
+            activeCampus ? api<AcademicSetupSnapshot>('/academic/overview') : Promise.resolve(null),
+            activeCampus && hasFeature('elections')
               ? api<ElectionSetupSnapshot[]>('/elections/admin')
               : Promise.resolve([] as ElectionSetupSnapshot[]),
           ]);
           if (cancelled) return;
-          if (academicResult.status === 'fulfilled') setAcademicSetup(academicResult.value);
+          if (networkResult.status === 'fulfilled') setNetworkSnapshot(networkResult.value);
+          else setNetworkError((networkResult.reason as Error)?.message ?? 'Network metrics are unavailable.');
+          if (academicResult.status === 'fulfilled' && academicResult.value) setAcademicSetup(academicResult.value);
           if (electionResult.status === 'fulfilled') setElectionCount(electionResult.value.length);
         }
       } catch (e) {
@@ -204,6 +234,127 @@ export default function AdminOverviewPage() {
           )}
         </div>
       </section>
+
+      {user?.role === 'SUPER_ADMIN' && (
+        <section aria-label="Network operating metrics">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-[17px] font-semibold tracking-tight text-ink">Network operating metrics</h2>
+              <p className="mt-0.5 text-[13px] text-ink-3">
+                Enrollment, collections, attendance and learner risk across every campus in your organization
+              </p>
+            </div>
+            {networkSnapshot && (
+              <span className="text-[11px] text-ink-3">
+                Updated {formatDateTime(networkSnapshot.generatedAt)}
+              </span>
+            )}
+          </div>
+          {loading ? (
+            <Card className="space-y-3 p-5">
+              <Skeleton className="h-7 w-full" />
+              <Skeleton className="h-7 w-full" />
+              <Skeleton className="h-7 w-full" />
+            </Card>
+          ) : networkError ? (
+            <Card className="p-5">
+              <ErrorNote>Network metrics could not be loaded: {networkError}</ErrorNote>
+            </Card>
+          ) : !networkSnapshot || networkSnapshot.campuses.length === 0 ? (
+            <Card className="p-5">
+              <EmptyState
+                icon="building"
+                title="No campus metrics available"
+                body="Create or select a campus in your organization to begin monitoring school operations."
+                action={<Link href="/admin/campuses"><Button variant="secondary">Manage campuses</Button></Link>}
+              />
+            </Card>
+          ) : (
+            <Card className="overflow-hidden p-0">
+              <TableWrap>
+                <Table>
+                  <THead>
+                    <TR>
+                      <TH>Campus</TH>
+                      <TH>Academic year</TH>
+                      <TH>Enrollment</TH>
+                      <TH>Collections</TH>
+                      <TH>Attendance</TH>
+                      <TH>At-risk learners</TH>
+                    </TR>
+                  </THead>
+                  <TBody>
+                    {networkSnapshot.campuses.map((campus) => (
+                      <TR key={campus.id}>
+                        <TD>
+                          <Link href={'/admin/campuses/' + campus.id} className="font-semibold text-ink hover:text-accent">
+                            {campus.name}
+                          </Link>
+                          <span className="mt-0.5 block text-[11px] text-ink-3">
+                            {campus.levelTypes.length ? campus.levelTypes.join(' · ') : 'Academic levels not configured'}
+                          </span>
+                        </TD>
+                        <TD className="whitespace-nowrap text-ink-2">{campus.academicYear?.code ?? 'Not configured'}</TD>
+                        <TD className="whitespace-nowrap">
+                          <span className="font-semibold tabular-nums">{campus.enrolled.toLocaleString()} / {campus.capacity.toLocaleString()}</span>
+                          <span className="mt-0.5 block text-[11px] text-ink-3 tabular-nums">{campus.fillPct}% of capacity</span>
+                        </TD>
+                        <TD className="whitespace-nowrap">
+                          <span className="font-semibold tabular-nums">{formatPesoCompact(campus.collectedTotal)}</span>
+                          <span className="mt-0.5 block text-[11px] text-ink-3 tabular-nums">
+                            {campus.assessedTotal > 0
+                              ? campus.collectionRatePct + '% of ' + formatPesoCompact(campus.assessedTotal) + ' assessed'
+                              : 'No assessments yet'}
+                          </span>
+                        </TD>
+                        <TD className="whitespace-nowrap">
+                          <span className="font-semibold tabular-nums">
+                            {campus.attendanceRatePct === null ? '—' : campus.attendanceRatePct + '%'}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-ink-3 tabular-nums">
+                            {campus.attendanceMarks.toLocaleString()} marks in the last 30 days
+                          </span>
+                        </TD>
+                        <TD>
+                          <Badge tone={campus.atRiskCount > 0 ? 'amber' : 'green'}>
+                            {campus.atRiskCount.toLocaleString()}
+                          </Badge>
+                        </TD>
+                      </TR>
+                    ))}
+                    <TR className="bg-surface/70 font-semibold">
+                      <TD>Network total</TD>
+                      <TD>—</TD>
+                      <TD className="whitespace-nowrap tabular-nums">
+                        {networkSnapshot.totals.enrolled.toLocaleString()} / {networkSnapshot.totals.capacity.toLocaleString()}
+                        <span className="mt-0.5 block text-[11px] font-normal text-ink-3">{networkSnapshot.totals.fillPct}% of capacity</span>
+                      </TD>
+                      <TD className="whitespace-nowrap tabular-nums">
+                        {formatPesoCompact(networkSnapshot.totals.collectedTotal)}
+                        <span className="mt-0.5 block text-[11px] font-normal text-ink-3">
+                          {networkSnapshot.totals.assessedTotal > 0
+                            ? networkSnapshot.totals.collectionRatePct + '% collected'
+                            : 'No assessments yet'}
+                        </span>
+                      </TD>
+                      <TD className="whitespace-nowrap tabular-nums">
+                        {networkSnapshot.totals.attendanceRatePct === null
+                          ? '—'
+                          : networkSnapshot.totals.attendanceRatePct + '%'}
+                      </TD>
+                      <TD>
+                        <Badge tone={networkSnapshot.totals.atRiskCount > 0 ? 'amber' : 'green'}>
+                          {networkSnapshot.totals.atRiskCount.toLocaleString()}
+                        </Badge>
+                      </TD>
+                    </TR>
+                  </TBody>
+                </Table>
+              </TableWrap>
+            </Card>
+          )}
+        </section>
+      )}
 
       <section>
         <div className="mb-3">

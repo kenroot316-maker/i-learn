@@ -133,7 +133,7 @@ The checked-in schema and production schema still require a formal migration bas
 
 - The local/process rate limiter is a per-instance abuse control; it is not a distributed cross-instance rate limit.
 - Password change is available from Account settings. The current signed-in user still needs to perform the change; a deployed feature or passing test does not mean a user's password was changed.
-- A password change does not currently revoke already-issued JWTs immediately; existing tokens remain valid until expiry.
+- Authenticated requests re-read the current user record and verify the JWT `authVersion` against the stored password hash, role, campus assignment, and session generation. Password changes and role/campus changes invalidate older tokens on the next request; suspend/re-enable transitions are covered by `sessionGeneration`.
 - Neon Free-plan history, snapshots and branch protection do not provide a production-grade recovery guarantee.
 - Role-based production browser walkthroughs and real-school data workflows still require operational onboarding and acceptance testing.
 

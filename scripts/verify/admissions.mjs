@@ -77,10 +77,11 @@ async function signIn(username) {
 async function main() {
   console.log('\nI-LEARN Admissions public intake and registrar integration matrix');
 
-  const [registrar, northAdmin, faculty] = await Promise.all([
+  const [registrar, northAdmin, faculty, superAdmin] = await Promise.all([
     signIn('registrar'),
     signIn('northadmin'),
     signIn('faculty'),
+    signIn('superadmin'),
   ]);
 
   const [mainWindowsResult, northWindowsResult, facultyWindows] = await Promise.all([
@@ -101,6 +102,14 @@ async function main() {
   const campusCode = mainWindow.campusCode;
   const wrongCampusCode = 'CI-NOT-A-REAL-CAMPUS-CODE';
   const publicBase = '/admissions/public';
+
+  const campuses = expectStatus('network Super Admin can list campus settings for the operational-control test',
+    await call(superAdmin.accessToken, '/tenancy/campuses'), [200]);
+  const mainCampus = campuses.find((campus) => campus.admissionCode === campusCode);
+  if (!mainCampus?.id) {
+    throw new Error('The seeded Main Campus record could not be resolved from its admission code.');
+  }
+  const originalFeatureFlags = mainCampus.featureFlags ?? {};
 
   // Public campus landing: the correct endpoint is a GET to /campuses/:code.
   const resolved = expectStatus('anonymous applicants can resolve the public campus landing page',
@@ -401,6 +410,103 @@ async function main() {
       `${publicBase}/campuses/${encodeURIComponent(rotated.admissionCode)}`), [200]);
   check('replacement landing retains its original campus identity',
     replacementCode.campus?.name === resolved.campus?.name);
+
+  // Exercise the campus operational control through the real public API.
+  // Preserve the complete JSON object so this disposable fixture proves the
+  // pause does not erase other campus feature flags. Always restore it.
+  const pauseDraft = expectStatus('family can create a second draft before the pause test',
+    await call(null, `${publicBase}/applications`, {
+      method: 'POST',
+      body: { campusCode: rotated.admissionCode },
+    }), [201]);
+  const pauseMessage = 'CI matrix: public admissions are paused for this campus.';
+  const originalOperations =
+    originalFeatureFlags.operations && typeof originalFeatureFlags.operations === 'object'
+      ? originalFeatureFlags.operations
+      : {};
+  const originalAdmissions =
+    originalOperations.admissions && typeof originalOperations.admissions === 'object'
+      ? originalOperations.admissions
+      : {};
+  const pausedFeatureFlags = {
+    ...originalFeatureFlags,
+    operations: {
+      ...originalOperations,
+      admissions: {
+        ...originalAdmissions,
+        intakePaused: true,
+        intakePauseMessage: pauseMessage,
+      },
+    },
+  };
+
+  try {
+    const pauseUpdate = await call(superAdmin.accessToken, `/tenancy/campuses/${mainCampus.id}`, {
+      method: 'PATCH',
+      body: { featureFlags: pausedFeatureFlags },
+    });
+    check('SUPER_ADMIN can persist the campus admissions pause without replacing other flags',
+      pauseUpdate.status === 200 &&
+      pauseUpdate.body?.featureFlags?.operations?.admissions?.intakePaused === true &&
+      JSON.stringify(pauseUpdate.body?.featureFlags?.elections ?? null) ===
+        JSON.stringify(originalFeatureFlags.elections ?? null),
+      `${pauseUpdate.status}: ${message(pauseUpdate)}`);
+
+    const pausedLanding = await call(null,
+      `${publicBase}/campuses/${encodeURIComponent(rotated.admissionCode)}`);
+    check('public campus resolution exposes the pause state and configured applicant message',
+      pausedLanding.status === 200 &&
+      pausedLanding.body?.intakePaused === true &&
+      pausedLanding.body?.intakePauseMessage === pauseMessage,
+      `${pausedLanding.status}: ${message(pausedLanding)}`);
+
+    const blockedDraft = await call(null, `${publicBase}/applications`, {
+      method: 'POST',
+      body: { campusCode: rotated.admissionCode },
+    });
+    check('server rejects new public draft creation with HTTP 409 while paused',
+      blockedDraft.status === 409 && message(blockedDraft).includes(pauseMessage),
+      `${blockedDraft.status}: ${message(blockedDraft)}`);
+
+    const blockedSubmit = await call(null,
+      `${publicBase}/applications/${encodeURIComponent(pauseDraft.reference)}/submit`, {
+        method: 'POST',
+        draftToken: pauseDraft.draftToken,
+        body: { consentName: 'CI Guardian' },
+      });
+    check('server rejects final submission of an existing draft with HTTP 409 while paused',
+      blockedSubmit.status === 409 && message(blockedSubmit).includes(pauseMessage),
+      `${blockedSubmit.status}: ${message(blockedSubmit)}`);
+
+    const resumableDraft = await call(null,
+      `${publicBase}/applications/${encodeURIComponent(pauseDraft.reference)}`, {
+        draftToken: pauseDraft.draftToken,
+      });
+    check('an existing applicant can still resume a draft while intake is paused',
+      resumableDraft.status === 200 && resumableDraft.body?.status === 'DRAFT',
+      `${resumableDraft.status}: ${message(resumableDraft)}`);
+
+    const statusDuringPause = await call(null,
+      `${publicBase}/applications/${encodeURIComponent(reference)}/status`, { trackingCode });
+    check('existing submitted applicant status remains available while intake is paused',
+      statusDuringPause.status === 200 && statusDuringPause.body?.status === accepted.status,
+      `${statusDuringPause.status}: ${message(statusDuringPause)}`);
+
+    const reviewDuringPause = await call(registrar.accessToken,
+      `/admissions/applications/${application.id}`);
+    check('registrar review of an existing application remains available while intake is paused',
+      reviewDuringPause.status === 200 && reviewDuringPause.body?.applicationNo === reference,
+      `${reviewDuringPause.status}: ${message(reviewDuringPause)}`);
+  } finally {
+    const restored = await call(superAdmin.accessToken, `/tenancy/campuses/${mainCampus.id}`, {
+      method: 'PATCH',
+      body: { featureFlags: originalFeatureFlags },
+    });
+    check('campus operational settings are restored to their original CI fixture after the pause test',
+      restored.status === 200 &&
+      JSON.stringify(restored.body?.featureFlags ?? {}) === JSON.stringify(originalFeatureFlags),
+      `${restored.status}: ${message(restored)}`);
+  }
 
   console.log(`\nAdmissions integration result: ${passed} passed, ${failures.length} failed.`);
   if (failures.length) {

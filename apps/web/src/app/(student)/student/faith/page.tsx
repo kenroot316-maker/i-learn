@@ -9,13 +9,6 @@ import {
   ErrorNote,
   Skeleton,
   StatCard,
-  TBody,
-  TD,
-  TH,
-  THead,
-  Table,
-  TR,
-  TableWrap,
 } from '@/components/ui';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
@@ -25,7 +18,6 @@ import { M11Off } from '@/components/faith/M11Off';
 import {
   eventKindLabel,
   eventKindTone,
-  sacramentLabel,
   serviceLogLabel,
   serviceLogTone,
 } from '@/components/faith/status';
@@ -39,7 +31,7 @@ export default function StudentFaithPage() {
     <div>
       <PageHeader
         title="Faith Formation"
-        sub={`Sacramental records, retreats and service hours${activeCampus ? ` · ${activeCampus.name}` : ''}`}
+        sub={`Service hours and formation events${activeCampus ? ` · ${activeCampus.name}` : ''}`}
       />
 
       {!faithEnabled ? (
@@ -55,7 +47,15 @@ export default function StudentFaithPage() {
             </div>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            role="note"
+            className="mb-6 rounded-2xl border border-hairline px-4 py-3 text-[13px] text-ink-2"
+          >
+            Sacramental records are managed by the Faith Formation office and are not displayed
+            in this portal. Contact the office for an official copy or correction request.
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <StatCard
               label="Service hours approved"
               value={faith.loading ? '—' : (faith.data?.serviceHours.approved ?? 0)}
@@ -65,11 +65,6 @@ export default function StudentFaithPage() {
               label="Pending approval"
               value={faith.loading ? '—' : (faith.data?.serviceHours.pending ?? 0)}
               icon="clock"
-            />
-            <StatCard
-              label="Sacraments recorded"
-              value={faith.loading ? '—' : (faith.data?.sacraments.length ?? 0)}
-              icon="heart"
             />
             <StatCard
               label="Upcoming events"
@@ -82,7 +77,7 @@ export default function StudentFaithPage() {
             />
           </div>
 
-          <div className="mt-8 grid gap-6 lg:grid-cols-2">
+          <div className="mt-8">
             <Card>
               <CardHeader title="Service hours" sub="Submitted community service" />
               <div className="px-5 pb-5">
@@ -116,41 +111,6 @@ export default function StudentFaithPage() {
               </div>
             </Card>
 
-            <Card>
-              <CardHeader title="Sacramental records" sub="From your parish records" />
-              <div className="px-5 pb-5">
-                {faith.loading ? (
-                  <Skeleton className="h-40 rounded-2xl" />
-                ) : faith.data && faith.data.sacraments.length ? (
-                  <TableWrap>
-                    <Table>
-                      <THead>
-                        <TR>
-                          <TH>Sacrament</TH>
-                          <TH>Date</TH>
-                          <TH>Church</TH>
-                        </TR>
-                      </THead>
-                      <TBody>
-                        {faith.data.sacraments.map((s) => (
-                          <TR key={s.id}>
-                            <TD>{sacramentLabel(s.type)}</TD>
-                            <TD className="whitespace-nowrap tabular-nums">{formatDate(s.date)}</TD>
-                            <TD className="text-ink-2">{s.churchName ?? '—'}</TD>
-                          </TR>
-                        ))}
-                      </TBody>
-                    </Table>
-                  </TableWrap>
-                ) : (
-                  <EmptyState
-                    icon="heart"
-                    title="No sacramental records"
-                    body="Baptism, First Communion and Confirmation records will appear here once on file."
-                  />
-                )}
-              </div>
-            </Card>
           </div>
 
           <div className="mt-8">
