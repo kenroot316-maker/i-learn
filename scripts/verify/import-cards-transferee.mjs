@@ -349,7 +349,7 @@ async function main() {
     [200],
   );
   checkEq('resolve maps the UID onto its learner', resolved.studentId, elmoId);
-  checkEq('resolve names the learner (the gate screen shows who)', (resolved.studentName ?? '').includes(FIRST_B), JSON.stringify(resolved.studentName));
+  check('resolve names the learner (the gate screen shows who)', (resolved.studentName ?? '').includes(FIRST_B), JSON.stringify(resolved.studentName));
   checkEq('resolve carries the LRN slot (null for an imported learner — DepEd assigns later)', resolved.lrn, null);
 
   const unknownResolve = await call(faculty.token, '/attendance/cards/resolve/NO-SUCH-UID');
@@ -368,7 +368,9 @@ async function main() {
   checkEq('resolve never answers a REVOKED card (active-only)', resolveAfterRevoke.status, 404);
 
   const revokeAgain = await call(registrar.token, `/attendance/cards/${cardId}`, { method: 'DELETE' });
-  checkEq('revoking an already-revoked id is a 404 (updateMany zero rows)', revokeAgain.status, 404);
+  checkEq('re-revoking the same id answers again (the WHERE carries no active precondition)', revokeAgain.status, 200);
+  const revokeUnknown = await call(registrar.token, '/attendance/cards/no-such-card', { method: 'DELETE' });
+  checkEq('revoking an unknown id is a 404 (updateMany zero rows)', revokeUnknown.status, 404);
 
   const northCards = requireStatus(
     'hr-north lists its own (empty) card registry',
