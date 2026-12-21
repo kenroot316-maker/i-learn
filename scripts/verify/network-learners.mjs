@@ -408,7 +408,7 @@ async function main() {
   check('the transfer audit row landed on the destination campus', Number(auditCount) >= 1, `count=${auditCount}`);
   const auditMeta = sqlAsApp(
     hrNorth,
-    `select meta->>'closedEnrollments' || '|' || meta->'before'->>'campusId' || '|' || meta->'after'->>'campusId' from "AuditLog" where action = 'student.transferred' and "entityId" = '${mariaId}' order by "createdAt" desc limit 1;`,
+    `select (meta->>'closedEnrollments') || '|' || (meta->'before'->>'campusId') || '|' || (meta->'after'->>'campusId') from "AuditLog" where action = 'student.transferred' and "entityId" = '${mariaId}' order by "createdAt" desc limit 1;`,
   );
   checkEq('the audit meta carries before/after campus ids + the closed count', auditMeta, `1|${hrMain}|${hrNorth}`);
 
