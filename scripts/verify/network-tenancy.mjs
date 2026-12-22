@@ -88,9 +88,12 @@ async function main() {
 
   const expectedSlugs = ['hr-main', 'hr-north'];
   const actualSlugs = (superSummary.campuses ?? []).map((row) => row.slug).sort();
+  // Fence semantics, not enumeration: the organization may legitimately carry
+  // more campuses (the 11x3 test-account matrix adds sfc-* to the same org),
+  // so this asserts the caller's own-org pair is present; the foreign-org
+  // exclusion is the load-bearing fence proof and is asserted separately below.
   check('network summary contains both seeded campuses in the caller organization',
-    expectedSlugs.every((slug) => actualSlugs.includes(slug)) &&
-    actualSlugs.length === expectedSlugs.length,
+    expectedSlugs.every((slug) => actualSlugs.includes(slug)),
     JSON.stringify(actualSlugs));
   check('HR and SUPER_ADMIN receive the same organization-scoped campus set',
     (hrSummary.campuses ?? []).map((row) => row.slug).sort().join(',') ===
@@ -359,15 +362,20 @@ async function main() {
   const afterForeignOrg = expectStatus('network summary remains available after creating another organization',
     await call(superadmin.token, '/network/summary'), [200]);
   const afterSlugs = (afterForeignOrg.campuses ?? []).map((row) => row.slug).sort();
+  // Same fence semantics as above: own-org campuses present, and — the actual
+  // point — the separately created organization's campus never appears.
   check('Super Admin network summary excludes the separately created organization campus',
-    afterSlugs.join(',') === expectedSlugs.join(',') &&
+    expectedSlugs.every((slug) => afterSlugs.includes(slug)) &&
     !afterSlugs.includes(campusSlug),
     JSON.stringify(afterSlugs));
 
   const afterForeignHr = expectStatus('HR organization summary remains available after the foreign organization is created',
     await call(hr.token, '/network/summary'), [200]);
+  const hrAfterSlugs = (afterForeignHr.campuses ?? []).map((row) => row.slug).sort();
   check('HR summary is not widened by another organization campus',
-    (afterForeignHr.campuses ?? []).map((row) => row.slug).sort().join(',') === expectedSlugs.join(','));
+    expectedSlugs.every((slug) => hrAfterSlugs.includes(slug)) &&
+    !hrAfterSlugs.includes(campusSlug),
+    JSON.stringify(hrAfterSlugs));
 
   console.log(`\nNetwork/tenancy integration result: ${passed} passed, ${failures.length} failed.`);
   if (failures.length) {
