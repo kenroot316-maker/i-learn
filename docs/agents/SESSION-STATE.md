@@ -6,6 +6,28 @@ block on every stop. Keep it short and factual.
 
 ## Last checkpoint
 
+- **2026-12-22 — AI Phase 1 shipped: read-only, deterministic, citation-grounded
+  assistant integrated on dev.** Ported AGENT-AI's primitives verbatim
+  (`modules/ai/ai-tool-policy.ts` + `oauth-crypto.ts` with specs), registered
+  `AiModule` in `platform-portal.module.ts`, added the fail-closed `ai` campus
+  flag to `@aass/shared` (admin feature editor emits it; seeded
+  `ai.enabled` on sfc-jhs/sfc-college, sfc-shs deliberately OFF for the flip
+  proof), and built `modules/ai`: `POST /v1/ai/query` (deterministic intent
+  router over `who_am_i`/`announcements_list`, citations for every disclosed
+  record, `RateLimiter` 20/min/account, campus gate + re-audit #78 org fence),
+  `GET /v1/ai/tools`, one `ai.query` audit row per answered query.
+  `scripts/verify/ai-authorization.mjs` — 92 live checks (11 roles x 3
+  campuses: tool allowlist, self-disclosure, tenant walls incl. forged
+  campusId and question-text injection, flag 403 then enablement through the
+  real SUPER_ADMIN tenancy route, audit counts, unknown-tool 400, exact
+  20/21 429 boundary) + its CI step after the account-security matrix.
+  Unit suite 698/698; matrix green locally against the sandbox Postgres.
+  Repairs along the way: `scripts/db/psql-shim.mjs` is now a node/pg wrapper
+  (the hand-rolled wire shim deadlocked under bun 1.3.14) and
+  `docs/TEST-ACCOUNTS.md` emails corrected to the real `campus_admin.*`
+  prefixes. Phase 2 (OAuth persistence + MCP) stays owner-gated; AGENT-AI
+  ownership granted via `docs/agents/messages/to-AGENT-AI-from-ORCHESTRATOR-ai-phase1-integration.md`.
+
 - **2026-10-14 — the phone-overflow check was vacuous, and the corrected check then
   found two real overflows.** Both `shots.mjs` and `overflow.mjs` set the phone
   viewport with `Emulation.setDeviceMetricsOverride { width: 400, mobile: true }`.

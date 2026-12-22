@@ -90,6 +90,9 @@ export function FeatureFlagsEditor({
     if (nextResolved['attendance.idScan']) {
       next.attendance = { idScan: true };
     }
+    if (nextResolved.ai) {
+      next.ai = { enabled: true };
+    }
     onChange(next);
   }
 

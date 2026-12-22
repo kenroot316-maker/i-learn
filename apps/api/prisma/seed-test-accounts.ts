@@ -84,6 +84,15 @@ const FLAGS = {
   attendance: { idScan: true },
 };
 
+/**
+ * Per-campus AI gate. sfc-shs ships deliberately OFF so the AI authorization
+ * matrix can prove the fail-closed default AND the real enablement path
+ * (SUPER_ADMIN PATCH /tenancy/campuses/:id) against live data.
+ */
+function flagsFor(plan: CampusPlan) {
+  return { ...FLAGS, ai: { enabled: plan.aiEnabled } };
+}
+
 interface CampusPlan {
   slug: string;
   name: string;
@@ -113,6 +122,8 @@ interface CampusPlan {
   lrn: string | null;
   guardianOccupation: string;
   relationship: string;
+  /** Whether the campus AI assistant flag starts enabled (see flagsFor). */
+  aiEnabled: boolean;
 }
 
 const CAMPUSES: CampusPlan[] = [
@@ -141,6 +152,7 @@ const CAMPUSES: CampusPlan[] = [
     lrn: '136501234601',
     guardianOccupation: 'Nurse',
     relationship: 'Mother',
+    aiEnabled: true,
   },
   {
     slug: 'sfc-shs',
@@ -167,6 +179,8 @@ const CAMPUSES: CampusPlan[] = [
     lrn: '136501234602',
     guardianOccupation: 'Engineer',
     relationship: 'Father',
+    // Deliberately OFF: the AI matrix flips this through the real admin route.
+    aiEnabled: false,
   },
   {
     slug: 'sfc-college',
@@ -194,6 +208,7 @@ const CAMPUSES: CampusPlan[] = [
     lrn: null,
     guardianOccupation: 'Accountant',
     relationship: 'Mother',
+    aiEnabled: true,
   },
 ];
 
@@ -271,14 +286,14 @@ async function main() {
   for (const plan of CAMPUSES) {
     const campus = await prisma.campus.upsert({
       where: { slug: plan.slug },
-      update: { featureFlags: FLAGS, admissionCode: plan.admissionCode, levelTypes: [plan.levelType] },
+      update: { featureFlags: flagsFor(plan), admissionCode: plan.admissionCode, levelTypes: [plan.levelType] },
       create: {
         organizationId: org.id,
         name: plan.name,
         slug: plan.slug,
         levelTypes: [plan.levelType],
         faithFormationEnabled: true,
-        featureFlags: FLAGS,
+        featureFlags: flagsFor(plan),
         admissionCode: plan.admissionCode,
       },
     });

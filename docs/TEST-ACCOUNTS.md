@@ -27,7 +27,7 @@ so re-running it never duplicates rows and never touches the demo campuses
 
 | Role          | JHS campus                       | SHS campus                       | College campus                       |
 | ------------- | -------------------------------- | -------------------------------- | ------------------------------------ |
-| CAMPUS_ADMIN  | `admin.jhs@aass.local`           | `admin.shs@aass.local`           | `admin.college@aass.local`           |
+| CAMPUS_ADMIN  | `campus_admin.jhs@aass.local`           | `campus_admin.shs@aass.local`           | `campus_admin.college@aass.local`           |
 | REGISTRAR     | `registrar.jhs@aass.local`       | `registrar.shs@aass.local`       | `registrar.college@aass.local`       |
 | PRINCIPAL     | `principal.jhs@aass.local`       | `principal.shs@aass.local`       | `principal.college@aass.local`       |
 | DEAN          | `dean.jhs@aass.local`            | `dean.shs@aass.local`            | `dean.college@aass.local`            |

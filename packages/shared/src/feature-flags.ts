@@ -25,6 +25,8 @@ export interface CampusFeatureFlags {
   tasks?: { enabled?: boolean; onlineQuizzes?: boolean; analytics?: boolean };
   /** Kiosk attendance scanning (USB scanner primary, camera backup). */
   attendance?: { idScan?: boolean };
+  /** School-authorized AI assistant (Phase 1: read-only who_am_i + announcements_list). */
+  ai?: { enabled?: boolean };
 }
 
 /**
@@ -44,7 +46,8 @@ export type FeatureKey =
   | 'tasks'
   | 'tasks.onlineQuizzes'
   | 'tasks.analytics'
-  | 'attendance.idScan';
+  | 'attendance.idScan'
+  | 'ai';
 
 export const FEATURE_KEYS: readonly FeatureKey[] = [
   'elections',
@@ -53,6 +56,7 @@ export const FEATURE_KEYS: readonly FeatureKey[] = [
   'tasks.onlineQuizzes',
   'tasks.analytics',
   'attendance.idScan',
+  'ai',
 ];
 
 /** Human labels for 403 messages and the campus feature editor. */
@@ -63,6 +67,7 @@ export const FEATURE_LABELS: Readonly<Record<FeatureKey, string>> = {
   'tasks.onlineQuizzes': 'Online Quizzes',
   'tasks.analytics': 'Task Analytics',
   'attendance.idScan': 'ID Scanning',
+  ai: 'AI Assistant',
 };
 
 /**
@@ -77,6 +82,7 @@ export const FEATURE_DESCRIPTIONS: Readonly<Record<FeatureKey, string>> = {
   'tasks.onlineQuizzes': 'Timed, auto-graded online quizzes with a question builder.',
   'tasks.analytics': 'Per-question difficulty and score distributions.',
   'attendance.idScan': 'ID-scan kiosk for time-in and time-out.',
+  ai: 'School-authorized AI assistant with read-only account and announcement answers.',
 };
 
 /** True when `value` is a plain object (not null, not an array). */
@@ -120,6 +126,11 @@ export function campusFeatures(raw: unknown): CampusFeatureFlags {
     out.attendance = { idScan: isOn(attendance.idScan) };
   }
 
+  const ai = raw.ai;
+  if (isFlagRecord(ai)) {
+    out.ai = { enabled: isOn(ai.enabled) };
+  }
+
   return out;
 }
 
@@ -138,6 +149,8 @@ export function hasFeature(flags: CampusFeatureFlags, key: FeatureKey): boolean 
       return flags.tasks?.enabled === true && flags.tasks.analytics === true;
     case 'attendance.idScan':
       return flags.attendance?.idScan === true;
+    case 'ai':
+      return flags.ai?.enabled === true;
   }
 }
 
