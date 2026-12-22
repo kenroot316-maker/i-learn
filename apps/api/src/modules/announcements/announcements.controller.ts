@@ -200,6 +200,9 @@ export class AnnouncementsController {
       }
     } else {
       campusId = dto.campusId ?? null;
+      // Re-audit #78: the SA campus target is validated (exists + org fence)
+      // before any write — never trusted raw from the DTO.
+      if (campusId) await this.assertCampusTarget(campusId, caller);
     }
 
     const data = {
@@ -269,6 +272,9 @@ export class AnnouncementsController {
       // The author's own campus is null (network scope), so the default is
       // network-wide; a SUPER_ADMIN may narrow the broadcast to one campus.
       campusId = dto.campusId ?? null;
+      // Re-audit #78: same fence as create — the explicit target must exist
+      // and stay inside the caller's organization.
+      if (campusId) await this.assertCampusTarget(campusId, caller);
     } else {
       campusId = tenantStorage.getStore()?.campusId ?? caller.campusId ?? null;
       if (!campusId) {
@@ -393,7 +399,17 @@ export class AnnouncementsController {
     if (plain) {
       row = plain;
     } else if (caller.role === Role.SUPER_ADMIN) {
-      const campuses = await this.prisma.campus.findMany({ select: { id: true } });
+      // Re-audit #78: organization fence — the probe enumerates only the
+      // caller's own org's campuses (network.service pattern), so an
+      // org-bound SA cannot delete into another organization's scope.
+      const me = await this.prisma.user.findUnique({
+        where: { id: caller.sub },
+        select: { organizationId: true },
+      });
+      const campuses = await this.prisma.campus.findMany({
+        where: me?.organizationId ? { organizationId: me.organizationId } : undefined,
+        select: { id: true },
+      });
       for (const campus of campuses) {
         const found = await withTenant(this.prisma, campus.id, (tx) =>
           tx.announcement.findUnique({ where: { id } }),
@@ -438,6 +454,30 @@ export class AnnouncementsController {
       meta: { title: row.title },
     });
     return { ok: true };
+  }
+
+  /**
+   * Re-audit #78: a SUPER_ADMIN's explicit campus target is validated before
+   * any write — a nonexistent campusId would otherwise surface as an FK 500,
+   * and a foreign organization's campus would receive another org's
+   * broadcast. Cross-org targeting is a 400 (the assertFlagsCopySource
+   * precedent in tenancy.rules.ts).
+   */
+  private async assertCampusTarget(campusId: string, caller: AuthUser): Promise<void> {
+    const [campus, me] = await Promise.all([
+      this.prisma.campus.findUnique({
+        where: { id: campusId },
+        select: { id: true, organizationId: true },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: caller.sub },
+        select: { organizationId: true },
+      }),
+    ]);
+    if (!campus) throw new BadRequestException('Campus not found.');
+    if (me?.organizationId && campus.organizationId !== me.organizationId) {
+      throw new BadRequestException('Campus belongs to a different organization.');
+    }
   }
 
   /** Map to the fixed cross-agent response shape. */

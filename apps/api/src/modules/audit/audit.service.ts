@@ -73,8 +73,11 @@ export class AuditService {
    *   falling back to the JWT campus claim). PRINCIPAL joins here (C5): the
    *   principal signs off on what the campus actually did, so the trail they
    *   audit is their own campus's — never the network's.
-   * - SUPER_ADMIN / HR_OFFICER: every campus plus network rows (campusId null),
-   *   computed as a per-campus union because RLS hides campus rows without a tenant session.
+   * - SUPER_ADMIN / HR_OFFICER: their organization's campuses (an un-org-bound
+   *   caller still enumerates every campus) plus network rows (campusId null),
+   *   computed as a per-campus union because RLS hides campus rows without a
+   *   tenant session. Re-audit #78: the campus enumeration is organization-
+   *   fenced like every other network surface.
    */
   async readVisible(
     caller: AuthUser,
@@ -124,13 +127,28 @@ export class AuditService {
     }
 
     // Network-level roles (SUPER_ADMIN, HR_OFFICER).
+    // Re-audit #78: organization fence — network roles enumerate only their
+    // own org's campuses (the users.controller networkCampuses /
+    // network.service pattern), so an org-bound SA/HR cannot read or export
+    // another organization's audit rows. An un-org-bound caller keeps the
+    // unfiltered enumeration, preserving today's behavior for them.
+    const me = await this.prisma.user.findUnique({
+      where: { id: caller.sub },
+      select: { organizationId: true },
+    });
+    const campuses = await this.prisma.campus.findMany({
+      where: me?.organizationId ? { organizationId: me.organizationId } : undefined,
+      select: { id: true },
+    });
     if (filters.campusId) {
+      // Fail closed: a campus outside the org fence yields an empty feed —
+      // not an error, and never the foreign campus's rows.
+      if (!campuses.some((campus) => campus.id === filters.campusId)) return [];
       const campusId = filters.campusId;
       return withTenant(this.prisma, campusId, (tx) =>
         tx.auditLog.findMany({ where: { ...where, campusId }, orderBy, take }),
       );
     }
-    const campuses = await this.prisma.campus.findMany({ select: { id: true } });
     const perCampus = await Promise.all(
       campuses.map((campus) =>
         withTenant(this.prisma, campus.id, (tx) =>

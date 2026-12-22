@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { isoDay, manilaDayOf } from '../academic/academic.util';
 import { PrismaService } from '../../common/prisma.service';
@@ -15,6 +15,7 @@ import { SUSPENSION_CLOSING_LINE, suspensionTitle } from './suspension.util';
  */
 
 const CAMPUS_ID = 'campus-main';
+const ORG_ID = 'org-main';
 const TODAY = isoDay(manilaDayOf(new Date()));
 
 interface Row {
@@ -42,8 +43,29 @@ function row(overrides: Partial<Row>): Row {
   };
 }
 
-async function buildController(txAnnouncement: Record<string, jest.Mock>, plainAnnouncement: Record<string, jest.Mock>) {
+/**
+ * Re-audit #78 defaults: the Campus lookup echoes the requested id back as a
+ * same-org campus and the caller resolves as un-org-bound, so every legacy
+ * test keeps its old reach; org-fence tests override campus/user explicitly.
+ */
+async function buildController(
+  txAnnouncement: Record<string, jest.Mock>,
+  plainAnnouncement: Record<string, jest.Mock>,
+  overrides: { campus?: Record<string, jest.Mock>; user?: Record<string, jest.Mock> } = {},
+) {
   const tx = { $executeRaw: jest.fn().mockResolvedValue(1), announcement: txAnnouncement };
+  const campus: Record<string, jest.Mock> = {
+    findUnique: jest.fn(async (args: { where: { id: string } }) => ({
+      id: args.where.id,
+      organizationId: ORG_ID,
+    })),
+    findMany: jest.fn(async () => [{ id: CAMPUS_ID }]),
+    ...overrides.campus,
+  };
+  const user: Record<string, jest.Mock> = {
+    findUnique: jest.fn(async () => ({ organizationId: null })),
+    ...overrides.user,
+  };
   const moduleRef = await Test.createTestingModule({
     controllers: [AnnouncementsController],
   })
@@ -52,6 +74,8 @@ async function buildController(txAnnouncement: Record<string, jest.Mock>, plainA
         return {
           $transaction: jest.fn(async (cb: (t: typeof tx) => unknown) => cb(tx)),
           announcement: plainAnnouncement,
+          campus,
+          user,
         };
       }
       if (token === AuditService) {
@@ -63,6 +87,8 @@ async function buildController(txAnnouncement: Record<string, jest.Mock>, plainA
   return {
     controller: moduleRef.get(AnnouncementsController),
     audit: moduleRef.get(AuditService) as unknown as { write: jest.Mock },
+    campus,
+    user,
   };
 }
 
@@ -183,7 +209,7 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue(created),
     };
-    const { controller } = await buildController(txAnn, {});
+    const { controller, campus } = await buildController(txAnn, {});
 
     await controller.createSuspension(
       { date: TODAY, reason: 'Flooding', campusId: CAMPUS_ID },
@@ -191,6 +217,33 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
     );
     expect(txAnn.create).toHaveBeenCalledTimes(1);
     expect(txAnn.create.mock.calls[0][0].data.campusId).toBe(CAMPUS_ID);
+    // Re-audit #78: the explicit target campus is validated before the write.
+    expect(campus.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: CAMPUS_ID } }),
+    );
+  });
+
+  it('cannot narrow the suspension broadcast to a foreign-organization campus (Re-audit #78)', async () => {
+    const txAnn = {
+      findFirst: jest.fn(),
+      create: jest.fn(),
+    };
+    const { controller } = await buildController(txAnn, {}, {
+      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: ORG_ID }) },
+      campus: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'campus-foreign', organizationId: 'org-other' }),
+      },
+    });
+
+    await expect(
+      controller.createSuspension(
+        { date: TODAY, reason: 'Flooding', campusId: 'campus-foreign' },
+        user({ role: 'SUPER_ADMIN', campusId: null }),
+      ),
+    ).rejects.toThrow('Campus belongs to a different organization.');
+    expect(txAnn.create).not.toHaveBeenCalled();
+    // The fence fires before the duplicate check or any write.
+    expect(txAnn.findFirst).not.toHaveBeenCalled();
   });
 
   it('a campus role with no campus is refused, and an impossible day is a 400', async () => {
@@ -208,6 +261,134 @@ describe('AnnouncementsController — POST /announcements/suspension', () => {
         controller.createSuspension({ date: '2026-02-30', reason: 'x' }, user()),
       ).rejects.toThrow(/real calendar day/),
     );
+  });
+});
+
+describe('AnnouncementsController — POST /announcements (create)', () => {
+  it('a SUPER_ADMIN publishing to a nonexistent campus gets a 400 and no announcement write (Re-audit #78)', async () => {
+    const txAnn = { create: jest.fn() };
+    const plain = { create: jest.fn() };
+    const { controller, campus } = await buildController(txAnn, plain, {
+      campus: { findUnique: jest.fn().mockResolvedValue(null) },
+    });
+
+    await expect(
+      controller.create(
+        { title: 'Hello', body: 'Body', campusId: 'campus-ghost' },
+        user({ role: 'SUPER_ADMIN', campusId: null }),
+      ),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      controller.create(
+        { title: 'Hello', body: 'Body', campusId: 'campus-ghost' },
+        user({ role: 'SUPER_ADMIN', campusId: null }),
+      ),
+    ).rejects.toThrow('Campus not found.');
+    expect(campus.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'campus-ghost' } }),
+    );
+    expect(txAnn.create).not.toHaveBeenCalled();
+    expect(plain.create).not.toHaveBeenCalled();
+  });
+
+  it('a SUPER_ADMIN cannot publish into another organization’s campus (Re-audit #78)', async () => {
+    const txAnn = { create: jest.fn() };
+    const plain = { create: jest.fn() };
+    const { controller } = await buildController(txAnn, plain, {
+      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: ORG_ID }) },
+      campus: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'campus-foreign', organizationId: 'org-other' }),
+      },
+    });
+
+    await expect(
+      controller.create(
+        { title: 'Hello', body: 'Body', campusId: 'campus-foreign' },
+        user({ role: 'SUPER_ADMIN', campusId: null }),
+      ),
+    ).rejects.toThrow('Campus belongs to a different organization.');
+    expect(txAnn.create).not.toHaveBeenCalled();
+    expect(plain.create).not.toHaveBeenCalled();
+  });
+
+  it('a SUPER_ADMIN publishing to a same-organization campus succeeds (the fence passes it through)', async () => {
+    const created = row({ id: 'ann-org' });
+    const txAnn = { create: jest.fn().mockResolvedValue(created) };
+    const { controller, audit, campus } = await buildController(txAnn, {}, {
+      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: ORG_ID }) },
+    });
+
+    const result = await controller.create(
+      { title: 'Hello', body: 'Body', campusId: CAMPUS_ID },
+      user({ role: 'SUPER_ADMIN', campusId: null }),
+    );
+    expect(campus.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: CAMPUS_ID } }),
+    );
+    expect(txAnn.create).toHaveBeenCalledTimes(1);
+    expect(txAnn.create.mock.calls[0][0].data.campusId).toBe(CAMPUS_ID);
+    expect(result.scope).toBe('campus');
+    expect(audit.write).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'announcement.published', campusId: CAMPUS_ID }),
+    );
+  });
+
+  it('a campus admin posting for their own campus never triggers the campus-target validation', async () => {
+    const created = row({ id: 'ann-ca' });
+    const txAnn = { create: jest.fn().mockResolvedValue(created) };
+    const { controller, campus } = await buildController(txAnn, {});
+
+    await tenantStorage.run({ campusId: CAMPUS_ID }, async () =>
+      controller.create({ title: 'Hello', body: 'Body' }, user()),
+    );
+    // The CAMPUS_ADMIN branch resolves its own campus from tenant context —
+    // the Re-audit #78 validation only guards the SUPER_ADMIN target lookup.
+    expect(campus.findUnique).not.toHaveBeenCalled();
+    expect(txAnn.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AnnouncementsController — DELETE /announcements/:id (SUPER_ADMIN probe)', () => {
+  it('the probe enumerates only the caller’s own org campuses (Re-audit #78)', async () => {
+    const found = { id: 'ann-del', campusId: CAMPUS_ID, authorId: 'user-1', title: 'Notice' };
+    const txAnn = {
+      findUnique: jest.fn(async (args: { where: { id: string } }) =>
+        args.where.id === 'ann-del' ? found : null,
+      ),
+      delete: jest.fn().mockResolvedValue(found),
+    };
+    const plain = { findUnique: jest.fn().mockResolvedValue(null) };
+    const { controller, audit, campus } = await buildController(txAnn, plain, {
+      user: { findUnique: jest.fn().mockResolvedValue({ organizationId: ORG_ID }) },
+    });
+
+    const result = await controller.remove('ann-del', user({ role: 'SUPER_ADMIN', campusId: null }));
+
+    expect(result).toEqual({ ok: true });
+    const args = campus.findMany.mock.calls[0][0];
+    expect(args.where).toEqual({ organizationId: ORG_ID });
+    expect(args.select).toEqual({ id: true });
+    expect(txAnn.delete).toHaveBeenCalledTimes(1);
+    expect(audit.write).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'announcement.deleted', campusId: CAMPUS_ID }),
+    );
+  });
+
+  it('an un-org-bound SUPER_ADMIN keeps the unfiltered probe', async () => {
+    const found = { id: 'ann-del', campusId: CAMPUS_ID, authorId: 'user-1', title: 'Notice' };
+    const txAnn = {
+      findUnique: jest.fn(async () => found),
+      delete: jest.fn().mockResolvedValue(found),
+    };
+    const plain = { findUnique: jest.fn().mockResolvedValue(null) };
+    const { controller, campus } = await buildController(txAnn, plain, {
+      campus: { findMany: jest.fn().mockResolvedValue([{ id: CAMPUS_ID }, { id: 'campus-north' }]) },
+    });
+
+    await controller.remove('ann-del', user({ role: 'SUPER_ADMIN', campusId: null }));
+
+    const args = campus.findMany.mock.calls[0][0];
+    expect(args.where).toBeUndefined();
   });
 });
 

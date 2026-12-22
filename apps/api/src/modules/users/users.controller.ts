@@ -455,8 +455,10 @@ export class UsersController {
       );
     }
 
-    // Self-service password change does not exist yet; this endpoint administers
-    // other accounts. update() guards its dangerous self-actions the same way.
+    // Self-service password change lives at PATCH /auth/password
+    // (auth.controller.ts); this admin route is the deliberate counterpart
+    // that skips current-password re-auth but is role-gated and audited.
+    // update() guards its dangerous self-actions the same way.
     if (id === caller.sub) {
       throw new ForbiddenException(
         'You cannot reset your own password here — ask another admin instead.',

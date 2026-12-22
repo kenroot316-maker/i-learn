@@ -654,6 +654,9 @@ export class EnrollmentService {
     const { firstName, lastName } = splitPersonName(guardian.name);
     const phone = guardian.phone;
 
+    // Person is a shared identity table (production-readiness.md §3); the
+    // attached Guardian is always resolved/created with { personId, campusId }
+    // so no access path widens.
     const matches = await tx.person.findMany({
       where: {
         id: { not: studentPersonId },
