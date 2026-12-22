@@ -1672,7 +1672,12 @@ async function main() {
       : {};
     return prisma.user.upsert({
       where: { email },
-      update: { ...common, ...staff },
+      // Reseeding always restores the documented credential (the seed's
+      // closing note promises "Password for every account: ChangeMe_123").
+      // Without this, a rotated test-account password (e.g. the self-service
+      // password-change matrix) survives the reseed and every later matrix
+      // step fails its sign-in — verify matrices must be order-independent.
+      update: { passwordHash, ...common, ...staff },
       create: { email, passwordHash, ...common, ...staff },
     });
   }

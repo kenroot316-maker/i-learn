@@ -236,7 +236,9 @@ async function main() {
   /* ── The two network-scoped roles — usable on every campus ─────────────── */
   await prisma.user.upsert({
     where: { email: 'superadmin@aass.local' },
-    update: { role: Role.SUPER_ADMIN, organizationId: org.id },
+    // Reseeding restores the documented credential (see seed.ts ensureUser —
+    // rotated test-account passwords must not survive a reseed).
+    update: { passwordHash, role: Role.SUPER_ADMIN, organizationId: org.id },
     create: {
       email: 'superadmin@aass.local',
       passwordHash,
@@ -249,7 +251,7 @@ async function main() {
   });
   await prisma.user.upsert({
     where: { email: 'hr@aass.local' },
-    update: { role: Role.HR_OFFICER, organizationId: org.id },
+    update: { passwordHash, role: Role.HR_OFFICER, organizationId: org.id },
     create: {
       email: 'hr@aass.local',
       passwordHash,
@@ -286,7 +288,7 @@ async function main() {
     for (const role of STAFF_ROLES) {
       users[role] = await prisma.user.upsert({
         where: { email: emailFor(role, plan.suffix) },
-        update: { name: plan.staff[role], role, campusId: campus.id },
+        update: { passwordHash, name: plan.staff[role], role, campusId: campus.id },
         create: {
           email: emailFor(role, plan.suffix),
           passwordHash,
