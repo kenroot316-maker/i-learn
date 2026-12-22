@@ -137,7 +137,13 @@ function round2(value) {
 }
 
 function todayIso() {
-  const now = new Date();
+  // The API mints the first installment's due date on the MANILA calendar day
+  // (finance.controller.ts: manilaDayOf(new Date())) — this assertion must
+  // read the same calendar, or it fails whenever CI runs between Manila
+  // midnight and 08:00 Manila (16:00–24:00 UTC). The Philippines has no DST,
+  // so a fixed UTC+8 shift is the whole story (attendance.mjs's manilaDay
+  // helper uses the same convention).
+  const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
 }
 
