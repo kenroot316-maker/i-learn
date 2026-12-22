@@ -284,7 +284,12 @@ export class TenancyController {
       data: { featureFlags: flagsCopyPayload(source.featureFlags) },
     });
     await this.audit.write({
-      campusId: id,
+      // Network-plane governance row, same class as organization.renamed
+      // (campusId null): the actor is a network role and the target campus may
+      // belong to another organization — re-audit #78's org fence on the audit
+      // read would otherwise hide the row from the very actor who performed
+      // the action. The meta still carries both campus ids for provenance.
+      campusId: null,
       userId: req.user.sub,
       actorName: req.user.name ?? req.user.email,
       action: 'campus.flags.copied',
