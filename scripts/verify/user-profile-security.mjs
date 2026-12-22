@@ -6,8 +6,16 @@
  * synthetic accounts. It creates one throwaway user and changes only seed data
  * in the ephemeral fixture; the workflow reseeds after this matrix.
  */
+import { execFileSync } from 'node:child_process';
+
 const API = process.env.API_BASE ?? 'http://127.0.0.1:4000/v1';
 const PASSWORD = 'ChangeMe_123';
+// Owner-level SQL read (same env block the other verify matrices use; CI sets
+// PSQL/DB_USER explicitly — see .github/workflows/ci.yml).
+const PSQL = process.env.PSQL ?? 'psql';
+const DB = process.env.DB ?? 'aass';
+const DB_USER = process.env.DB_USER ?? 'aass_owner';
+const PGPASSWORD = process.env.PGPASSWORD ?? 'postgres';
 let passed = 0;
 const failures = [];
 
@@ -66,6 +74,29 @@ async function login(username, password = PASSWORD) {
 async function currentUser(token) {
   return expectStatus('authenticated account resolves its current identity',
     await call(token, '/auth/me'), [200]);
+}
+
+/**
+ * Owner-level SQL read, the materials.mjs helper verbatim. "AuditLog" is FORCE
+ * ROW LEVEL SECURITY'd even against the owner, so the read carries the admin's
+ * tenant id to see the rows written under that campus. `-q` keeps the SET
+ * command tag out of the captured value; the last line is taken defensively.
+ */
+function sql(campusId, statement) {
+  const out = execFileSync(
+    PSQL,
+    [
+      '-U', DB_USER,
+      '-d', DB,
+      '-h', 'localhost',
+      '-t', '-A', '-q',
+      '-v', 'ON_ERROR_STOP=1',
+      '-c', `SET app.tenant_id = '${campusId}'; ${statement}`,
+    ],
+    { env: { ...process.env, PGPASSWORD }, encoding: 'utf8' },
+  );
+  const lines = out.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.length ? lines[lines.length - 1] : '';
 }
 
 async function main() {
@@ -401,6 +432,55 @@ async function main() {
 
   check('Main Campus administrator cannot read a North Campus student profile',
     (await call(campusAdmin.token, `/profiles/${encodeURIComponent(pedroProfile.personId)}`)).status === 404);
+
+  /* ------------ self-service password change (re-audit #78 item 4) ----------- */
+
+  // Deliberately the LAST thing this matrix does: rotating the campusadmin
+  // password changes the authVersion fingerprint, so every token issued above
+  // (used by the earlier sections) would 401 from here on.
+  const selfPasswordToken = campusAdmin.token;
+
+  const wrongCurrent = await call(selfPasswordToken, '/auth/password', {
+    method: 'PATCH',
+    body: { currentPassword: 'WrongCurrent_9', newPassword: 'ReAudit_2026_Pw!' },
+  });
+  check('self-service password change rejects a wrong current password',
+    wrongCurrent.status === 401);
+
+  const rotated = await call(selfPasswordToken, '/auth/password', {
+    method: 'PATCH',
+    body: { currentPassword: PASSWORD, newPassword: 'ReAudit_2026_Pw!' },
+  });
+  check('self-service password change accepts the correct current password',
+    rotated.status === 200 || rotated.status === 201);
+
+  const passwordAuditRows = sql(mainIdentity.campusId,
+    `SELECT count(*)::int FROM "AuditLog" WHERE action = 'user.password_changed' ` +
+    `AND "entityId" = '${mainIdentity.sub}' AND meta->>'method' = 'self-service';`);
+  check('self-service password change wrote its self-service audit row',
+    Number(passwordAuditRows) >= 1, `audit rows=${passwordAuditRows}`);
+
+  check('self-service password change invalidates the token issued before the rotation',
+    (await call(selfPasswordToken, '/auth/me')).status === 401);
+
+  // PATCH /auth/password returns { success: true } and never a token, so the
+  // only way back in is a fresh sign-in with the new credential.
+  const rotatedSession = await loginWithEmail('campusadmin@aass.local', 'ReAudit_2026_Pw!');
+
+  const rotatedBack = await call(rotatedSession.token, '/auth/password', {
+    method: 'PATCH',
+    body: { currentPassword: 'ReAudit_2026_Pw!', newPassword: PASSWORD },
+  });
+  check('the rotated password can be changed back to the seeded credential',
+    rotatedBack.status === 200 || rotatedBack.status === 201);
+
+  check('the change-back rotation invalidates the token that performed it',
+    (await call(rotatedSession.token, '/auth/me')).status === 401);
+
+  const restoredIdentity = await currentUser(
+    (await loginWithEmail('campusadmin@aass.local', PASSWORD)).token);
+  check('fresh sign-in with the restored seeded password resolves the same administrator',
+    restoredIdentity.sub === mainIdentity.sub && restoredIdentity.role === mainIdentity.role);
 
   console.log(`\nAccount/profile security integration result: ${passed} passed, ${failures.length} failed.`);
   if (failures.length) {
