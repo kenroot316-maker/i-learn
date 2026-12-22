@@ -445,14 +445,14 @@ async function main() {
     body: { currentPassword: 'WrongCurrent_9', newPassword: 'ReAudit_2026_Pw!' },
   });
   check('self-service password change rejects a wrong current password',
-    wrongCurrent.status === 401);
+    wrongCurrent.status === 401, `status=${wrongCurrent.status}`);
 
   const rotated = await call(selfPasswordToken, '/auth/password', {
     method: 'PATCH',
     body: { currentPassword: PASSWORD, newPassword: 'ReAudit_2026_Pw!' },
   });
   check('self-service password change accepts the correct current password',
-    rotated.status === 200 || rotated.status === 201);
+    rotated.status === 200 || rotated.status === 201, `status=${rotated.status}`);
 
   const passwordAuditRows = sql(mainIdentity.campusId,
     `SELECT count(*)::int FROM "AuditLog" WHERE action = 'user.password_changed' ` +
@@ -467,19 +467,24 @@ async function main() {
   // only way back in is a fresh sign-in with the new credential.
   const rotatedSession = await loginWithEmail('campusadmin@aass.local', 'ReAudit_2026_Pw!');
 
-  const rotatedBack = await call(rotatedSession.token, '/auth/password', {
+  // Finish with a SECOND rotation: re-auth with the rotated credential proves
+  // the endpoint still requires the current password, and every rotation keeps
+  // invalidating prior tokens. (Restoring the seeded ChangeMe_123 via the API
+  // is deliberately impossible — explicitPasswordError rejects the known
+  // default — and the workflow reseeds after this matrix anyway.)
+  const rotatedAgain = await call(rotatedSession.token, '/auth/password', {
     method: 'PATCH',
-    body: { currentPassword: 'ReAudit_2026_Pw!', newPassword: PASSWORD },
+    body: { currentPassword: 'ReAudit_2026_Pw!', newPassword: 'ReAudit_2026_Pw2!' },
   });
-  check('the rotated password can be changed back to the seeded credential',
-    rotatedBack.status === 200 || rotatedBack.status === 201);
+  check('re-auth with the rotated credential allows a second rotation',
+    rotatedAgain.status === 200 || rotatedAgain.status === 201, `status=${rotatedAgain.status}: ${message(rotatedAgain)}`);
 
-  check('the change-back rotation invalidates the token that performed it',
-    (await call(rotatedSession.token, '/auth/me')).status === 401);
+  check('the second rotation invalidates the token that performed it',
+    (await call(rotatedSession.token, '/auth/me')).status === 401, 'expected 401');
 
   const restoredIdentity = await currentUser(
-    (await loginWithEmail('campusadmin@aass.local', PASSWORD)).token);
-  check('fresh sign-in with the restored seeded password resolves the same administrator',
+    (await loginWithEmail('campusadmin@aass.local', 'ReAudit_2026_Pw2!')).token);
+  check('fresh sign-in with the second credential resolves the same administrator',
     restoredIdentity.sub === mainIdentity.sub && restoredIdentity.role === mainIdentity.role);
 
   console.log(`\nAccount/profile security integration result: ${passed} passed, ${failures.length} failed.`);
